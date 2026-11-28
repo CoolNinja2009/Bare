@@ -159,6 +159,20 @@ then update `bench/README.md` and the **Optimizations** list below. Keep `docs/G
 
 ## Current status
 
+**2026-11-28 (later): denoiser phase 3 and upsampling (docs/DENOISER.md §0).** Seven guides (`specular`,
+`reflection_motion` added; metalness in `albedo.a`; `BARE_DENOISE_TARGETS(g)`; `bare_denoise_write` demodulates by
+base × (1 − metal) and F0). Every pass runs diffuse and specular side by side; specular follows the reflection's
+virtual motion on smooth surfaces (the app writes it), falls back to the surface's motion with a short history, and is
+blurred by roughness. `BARE_DENOISE_SPECULAR` view. Upsampling: `bare_denoise(.width, .height, .jitter)` (up to 4×,
+only the resolve runs at the picture's size) and `bare_denoise_jitter()` (Halton). `examples/pathtrace/`: glossy
+coated floor, metal written as specular, virtual motion by the mirror equation, the gold ball seen through as a
+mirror when ray traced, `merged` (phase 2's single signal) and `scale=`. On the new scene, split vs merged: 34.1 vs
+31.2 dB still at 64 frames, 33.4 vs 30.0 orbiting, 33.7 vs 33.4 ball moving; traced at 0.75: 33.3-34.0 dB, at 0.5:
+31.1-33.0. Cost 1.8 ms native at 1280×800 (one signal was 1 ms), ~0.5 ms with 640×400 guides; D3D12 = Vulkan within
+1/255 (scratch bench on plain `bare`). 21 suites on GCC and MSVC, warning-free. Not done: ReSTIR (phase 4's other
+half), skipping specular where there is none, sub-pixel detail through glass when upsampling, the Arch VM, a real
+mouse.
+
 **2026-11-28: compute shaders and a real denoiser (docs/DENOISER.md, phases 1-2 of 5).** `bare_compute` /
 `BareBuffer` / `.storage` canvases (`src/core/compute.c`; SDL3 GPU and Diligent; `examples/compute/`,
 reaction-diffusion). `BARE_MAX_TARGETS` 8. `hit.prev_position` (scenes keep last frame's transforms, binding 19).
@@ -172,8 +186,7 @@ TAA), state per call site, `BareDenoiser` to plug in another (DLSS RR and our ow
 `view=`); `bench/denoise_eval.py`. Against the old SVGF it wins every scene measured (PSNR 33.0 vs 26.3 dB after 4
 frames still, 32.7 vs 30.6 orbiting, 32.9 vs 30.9 with the ball moving); ~1 ms at 1280×800, D3D12 = Vulkan within
 1/255. Tests: `test_denoise.c`, `test_noise.c`, compute in `test_gpu.c` / `test_spirv.c`; 21 suites pass on GCC and
-MSVC, warning-free. Not done: phase 3 (specular signal, virtual motion: the gold ball's reflection lags while it
-moves), residual flicker ~2.5/255, bright box edges under jitter; the Arch VM not run; not checked by hand with a
+MSVC, warning-free. Not done then: phase 3 (done later the same day), residual flicker ~2.5/255, bright box edges under jitter; the Arch VM not run; not checked by hand with a
 real mouse.
 
 **2026-11-27 (later): ray tracing, opt-in.** `-DBARE_RT=ON` builds a second library, `bare_rt`: Bare on Diligent

@@ -4,6 +4,7 @@
 #include "bare_test.h"
 #include "bare.h"
 #include "internal.h"
+#include <math.h>
 #include <string.h>
 
 static BareContext *ctx;
@@ -43,19 +44,24 @@ static const BareGpuPass *nth_pass(const BareDrawList *l, int n) {
 
 static BareImage denoise_here(BareDenoiseGuides g) { return bare_denoise(.guides = g); }
 
-TEST(guides_are_five_canvases) {
+static BareImage denoise_sized(BareDenoiseGuides g, int w, int h, float jx, float jy) {
+    return bare_denoise(.guides = g, .width = w, .height = h, .jitter = { jx, jy });
+}
+
+TEST(guides_are_seven_canvases) {
     setup();
     BareDenoiseGuides g = { 0 };
     bare_denoise_guides(&g, 64, 48);
     const BareImage *all = &g.diffuse;
-    for (int i = 0; i < 5; i++) CHECK(all[i] && bare_image_size(all[i]).x == 64 && bare_image_size(all[i]).y == 48);
+    for (int i = 0; i < 7; i++) CHECK(all[i] && bare_image_size(all[i]).x == 64 && bare_image_size(all[i]).y == 48);
     CHECK(bare__image(ctx, g.depth_motion)->format == BARE_RGBA32F);
-    CHECK(bare__image(ctx, g.diffuse)->format == BARE_RGBA16F);
+    CHECK(bare__image(ctx, g.diffuse)->format == BARE_RGBA16F && bare__image(ctx, g.specular)->format == BARE_RGBA16F);
+    CHECK(bare__image(ctx, g.reflection_motion)->format == BARE_RG16F);
     frame();
     bare_denoise_guides(&g, 32, 32);   /* remade: the old ones are freed */
-    CHECK(bare_image_size(g.diffuse).x == 32 && count_ops(frame(), BARE_GPU_IMAGE_DESTROY) == 5);
+    CHECK(bare_image_size(g.diffuse).x == 32 && count_ops(frame(), BARE_GPU_IMAGE_DESTROY) == 7);
     bare_denoise_guides(&g, 0, 0);
-    CHECK(g.diffuse == 0 && g.emission == 0);
+    CHECK(g.diffuse == 0 && g.emission == 0 && g.reflection_motion == 0);
     CHECK(log_count == 0);
     teardown();
 }
@@ -71,13 +77,15 @@ TEST(bares_own_queues_its_passes_and_keeps_its_state) {
     const BareDrawList *l = frame();
     CHECK(count_ops(l, BARE_GPU_SHADER_CREATE) == 5);
     CHECK(count_ops(l, BARE_GPU_PASS) == 6);
-    CHECK(count_ops(l, BARE_GPU_IMAGE_CREATE) == 16);   /* 15 of its own + the blue noise */
+    CHECK(count_ops(l, BARE_GPU_IMAGE_CREATE) == 26);   /* 25 of its own + the blue noise */
     const BareGpuPass *pre = nth_pass(l, 0), *resolve = nth_pass(l, 5);
-    CHECK(pre->inputs[0] == g.diffuse && pre->inputs[1] == g.surface && pre->inputs[2] == g.depth_motion);
-    CHECK(resolve->target == out && resolve->inputs[1] == g.albedo && resolve->inputs[2] == g.emission);
+    CHECK(pre->inputs[0] == g.diffuse && pre->inputs[1] == g.specular && pre->inputs[2] == g.surface &&
+          pre->inputs[3] == g.depth_motion);
+    CHECK(nth_pass(l, 1)->inputs[4] == g.reflection_motion);   /* specular follows its reflection */
+    CHECK(resolve->target == out && resolve->inputs[2] == g.albedo && resolve->inputs[3] == g.emission);
     /* the post-blur writes the history the next frame's temporal pass reads */
-    BareImage history = nth_pass(l, 4)->target;
-    CHECK(resolve->inputs[0] == history);
+    BareImage history = nth_pass(l, 4)->target, spec_history = nth_pass(l, 4)->extra_targets[0];
+    CHECK(resolve->inputs[0] == history && resolve->inputs[1] == spec_history);
     float reset = ((const float *)pre->params)[6];
     CHECK(reset == 1.0f);   /* the first frame has no history */
 
@@ -85,7 +93,7 @@ TEST(bares_own_queues_its_passes_and_keeps_its_state) {
     l = frame();
     CHECK(out2 != out && log_count == 0);   /* two results, alternating */
     CHECK(count_ops(l, BARE_GPU_IMAGE_CREATE) == 0 && count_ops(l, BARE_GPU_PASS) == 6);
-    CHECK(nth_pass(l, 1)->inputs[3] == history);   /* last frame's history */
+    CHECK(nth_pass(l, 1)->inputs[7] == history && nth_pass(l, 1)->inputs[8] == spec_history);   /* last frame's */
     CHECK(((const float *)nth_pass(l, 0)->params)[6] == 0.0f);
     CHECK(((const float *)nth_pass(l, 0)->params)[4] == 1.0f);   /* frame 1 */
     CHECK(denoise_here(g) == out);
@@ -103,7 +111,7 @@ TEST(resized_guides_rebuild_it) {
     BareImage out = denoise_here(g);
     const BareDrawList *l = frame();
     CHECK(bare_image_size(out).x == 80 && bare_image_size(out).y == 40);
-    CHECK(count_ops(l, BARE_GPU_IMAGE_DESTROY) == 5 + 15 && count_ops(l, BARE_GPU_IMAGE_CREATE) == 5 + 15);
+    CHECK(count_ops(l, BARE_GPU_IMAGE_DESTROY) == 7 + 25 && count_ops(l, BARE_GPU_IMAGE_CREATE) == 7 + 25);
     CHECK(((const float *)nth_pass(l, 0)->params)[6] == 1.0f);   /* the history is gone */
     CHECK(log_count == 0);
     teardown();
@@ -119,7 +127,7 @@ TEST(an_unused_call_site_is_freed) {
     const BareDrawList *l = frame();   /* not called this frame */
     CHECK(ctx->denoise_count == 0);
     l = frame();
-    CHECK(count_ops(l, BARE_GPU_IMAGE_DESTROY) == 15);
+    CHECK(count_ops(l, BARE_GPU_IMAGE_DESTROY) == 25);
     /* two pictures in one frame: an id each */
     bare_denoise(.id = BARE_ID("left"), .guides = g);
     bare_denoise(.id = BARE_ID("right"), .guides = g);
@@ -165,6 +173,40 @@ TEST(a_denoiser_of_your_own) {
     CHECK(m.frees == 2);   /* the context ended */
 }
 
+TEST(it_upsamples_to_a_larger_picture) {
+    setup();
+    BareDenoiseGuides g = { 0 };
+    bare_denoise_guides(&g, 32, 20);
+    BareImage out = denoise_sized(g, 64, 40, 0.25f, -0.25f);
+    const BareDrawList *l = frame();
+    CHECK(out != 0 && log_count == 0);
+    CHECK(bare_image_size(out).x == 64 && bare_image_size(out).y == 40);
+    const BareGpuPass *resolve = nth_pass(l, 5), *temporal = nth_pass(l, 1);
+    CHECK(resolve->target == out && bare_image_size(temporal->target).x == 32);   /* the rest at the guides' size */
+    const float *pr = resolve->params;   /* size, frame, pass, picture */
+    CHECK(pr[12] == 64 && pr[13] == 40 && pr[14] == 0.25f && pr[15] == -0.25f);
+    denoise_sized(g, 64, 40, 0, 0);
+    CHECK(count_ops(frame(), BARE_GPU_IMAGE_CREATE) == 0);
+    denoise_sized(g, 0, 0, 0, 0);   /* back to the guides' size: remade */
+    l = frame();
+    CHECK(count_ops(l, BARE_GPU_IMAGE_DESTROY) == 25 && ((const float *)nth_pass(l, 0)->params)[6] == 1.0f);
+    CHECK(log_count == 0);
+    teardown();
+}
+
+TEST(the_jitter_covers_the_pixel) {
+    float sx = 0, sy = 0;
+    for (uint32_t i = 0; i < 16; i++) {
+        BareVec2 j = bare_denoise_jitter(i);
+        CHECK(j.x >= -0.5f && j.x < 0.5f && j.y >= -0.5f && j.y < 0.5f);
+        BareVec2 k = bare_denoise_jitter(i + 16);
+        CHECK(j.x == k.x && j.y == k.y);   /* cycles every 16 */
+        for (uint32_t m = 0; m < i; m++) CHECK(bare_denoise_jitter(m).x != j.x || bare_denoise_jitter(m).y != j.y);
+        sx += j.x, sy += j.y;
+    }
+    CHECK(fabsf(sx / 16) < 0.05f && fabsf(sy / 16) < 0.05f);   /* centred */
+}
+
 TEST(mistakes_are_reported) {
     setup();
     BareDenoiseGuides g = { 0 };
@@ -182,20 +224,24 @@ TEST(mistakes_are_reported) {
     BareDenoiser empty = { 0 };
     CHECK(bare_denoise(.guides = g, .denoiser = &empty) == 0);
     CHECK(strstr(last_log, "run"));
+    CHECK(bare_denoise(.guides = g, .width = 8, .height = 16) == 0);   /* smaller than the guides */
+    CHECK(strstr(last_log, "4 times"));
     BareImage first = denoise_here(g);
     CHECK(denoise_here(g) == first);   /* twice in a frame: logged, last result */
     CHECK(strstr(last_log, "twice"));
-    CHECK(log_count == 5);
+    CHECK(log_count == 6);
     frame();
     teardown();
 }
 
 int main(void) {
-    RUN(guides_are_five_canvases);
+    RUN(guides_are_seven_canvases);
     RUN(bares_own_queues_its_passes_and_keeps_its_state);
     RUN(resized_guides_rebuild_it);
     RUN(an_unused_call_site_is_freed);
     RUN(a_denoiser_of_your_own);
+    RUN(it_upsamples_to_a_larger_picture);
+    RUN(the_jitter_covers_the_pixel);
     RUN(mistakes_are_reported);
     return test_report();
 }

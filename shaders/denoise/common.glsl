@@ -14,6 +14,7 @@ layout(set = 3, binding = 0) uniform Params {
     vec4 size;    // width, height, 1 / width, 1 / height
     vec4 frame;   // x frame number, y strength, z 1 = forget the history, w the view (BareDenoiseView)
     vec4 pass;    // x blur radius (pixels), y longest history (frames), z 1 = the post-blur
+    vec4 picture; // xy the result's size (the resolve draws it; larger = upsampling), zw this frame's jitter
 };
 
 const float PI = 3.14159265359;
@@ -54,6 +55,18 @@ float gloss_scale(float roughness) {
 }
 
 float normal_weight(vec3 n, vec3 m, float power) { return pow(clamp(dot(n, m), 0.0, 1.0), power); }
+
+// How sharply neighbours must face the same way: diffuse light changes slowly
+// with the normal; a reflection on a smooth surface turns with it.
+float normal_power(bool specular, float roughness) {
+    return specular ? mix(256.0, 32.0, clamp(roughness / 0.6, 0.0, 1.0)) : 32.0;
+}
+
+// How far light of this kind may be blurred here (0..1): hit distance for
+// both, the reflection's roughness for specular.
+float blur_scale(bool specular, float hit, float depth, float roughness) {
+    return hit_scale(hit, depth) * (specular ? gloss_scale(roughness) : 1.0);
+}
 
 // A Poisson disk (unit radius), shuffled so any prefix covers the disk.
 const int DISK = 12;

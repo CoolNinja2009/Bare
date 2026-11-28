@@ -1,19 +1,22 @@
 #version 460
-// One sample for every pixel, written as bare_denoise's guides: the light
-// leaving the surface the pixel shows (divided by its albedo), how far the
-// first bounce went, the surface's normal, depth, id and motion since last
-// frame, its albedo and anything it emits.
+// One sample for every pixel, written as bare_denoise's guides: the diffuse
+// and the reflected light leaving the surface the pixel shows, how far each
+// travelled, the surface's normal, roughness, depth, id and motion since last
+// frame, where its reflection was last frame, its colour, metalness and
+// anything it emits.
 //
 // Glass is seen through: the camera ray refracts through the glass ball and
 // the guides describe the surface behind it (the ball's tint in the albedo,
 // the distance travelled as the depth), so the denoiser accumulates that
 // surface like any other; the light the ball reflects goes in as emission.
+// Ray traced, mirrors are seen through the same way (the gold ball is one).
 //
-// Path traced (mode 0): diffuse, rough metal and glass, next-event estimation
-// on the ceiling light, Russian roulette after three bounces. Ray traced
-// (mode 1): four light samples + shadow rays per diffuse hit, mirrors and
-// glass followed, a flat ambient instead of bounced light.
-// The first bounce takes its random numbers from blue noise; deeper ones from PCG.
+// Materials: diffuse, rough metal, glass and a glossy coat over diffuse (the
+// floor). Path traced (mode 0): next-event estimation on the ceiling light,
+// Russian roulette after three bounces. Ray traced (mode 1): four light
+// samples + shadow rays per diffuse hit, mirrors and glass followed, a flat
+// ambient instead of bounced light. The first bounce takes its random numbers
+// from blue noise; deeper ones from PCG.
 #extension GL_GOOGLE_include_directive : require
 #include "bare_rt.glsl"
 #include "bare_noise.glsl"
@@ -26,11 +29,12 @@ layout(set = 3, binding = 0) uniform Params {
     vec4 cam_pos;      // xyz, w = tan(fov / 2)
     vec4 cam_right, cam_up, cam_fwd;
     vec4 prev_pos, prev_right, prev_up, prev_fwd;   // last frame's camera
-    vec4 frame;        // x frame number, y mode, z bounces
-    vec4 size;         // xy pixels
+    vec4 frame;        // x frame number, y mode, z bounces, w 1 = all light as diffuse (phase 2's way)
+    vec4 size;         // xy pixels, zw this frame's jitter for every pixel (upsampling; z < -1: blue noise)
     vec4 light_corner, light_u, light_v;   // the area light: a parallelogram
-    vec4 albedo[MESHES];                   // rgb, w = kind (0 diffuse, 1 metal, 2 glass)
-    vec4 emission[MESHES];                 // rgb radiance, w = metal roughness
+    vec4 albedo[MESHES];                   // rgb, w = kind (0 diffuse, 1 metal, 2 glass, 3 coated)
+    vec4 emission[MESHES];                 // rgb radiance, w = roughness (metal, coat)
+    vec4 shape[MESHES];                    // x radius of curvature (0 = flat)
 };
 #include "camera.glsl"
 
@@ -61,7 +65,7 @@ vec3 cosine_dir(vec3 n, vec2 u) {
     return normalize(t * (r * cos(a)) + b * (r * sin(a)) + n * sqrt(max(1.0 - u.x, 0.0)));
 }
 
-float fresnel(float c) { return 0.04 + 0.96 * pow(1.0 - c, 5.0); }   // glass, ior 1.5 (Schlick)
+float fresnel(float c) { return 0.04 + 0.96 * pow(1.0 - clamp(c, 0.0, 1.0), 5.0); }   // ior 1.5 (Schlick)
 
 // A path from o along d: the light coming back. `emissive` says whether light
 // sources it hits count (not after a diffuse bounce, which sampled them
@@ -81,34 +85,35 @@ vec3 path(vec3 o, vec3 d, bool emissive, int depth, inout uint seed, out float f
         vec4 a = albedo[h.mesh], e = emission[h.mesh];
         if (emissive) L += tp * e.rgb;
         if (dot(e.rgb, e.rgb) > 0.0) break;   // lights don't reflect
-        vec3 p = h.position;
+        vec3 p = h.position, lp = p + h.face_normal * 1e-4, dn = normalize(d);
         int kind = int(a.w + 0.5);
-        if (kind == 0) {
-            vec3 lp = p + h.face_normal * 1e-4;
+        // The coat reflects F of the light (its share of the paths) and lets
+        // the rest through to the diffuse layer under it.
+        float F = kind == 3 ? fresnel(-dot(dn, h.normal)) : 0.0;
+        bool diffuse = kind == 0 || (kind == 3 && (rt || bare_random(seed) >= F));
+        if (diffuse) {
             if (rt) {
                 vec3 direct = vec3(0);
                 for (int k = 0; k < 4; k++) direct += sample_light(lp, h.normal, vec2(bare_random(seed), bare_random(seed)));
-                L += tp * a.rgb * (direct * 0.25 / PI + 0.06);   // + ambient for the bounces it doesn't trace
-                break;
+                L += tp * (1.0 - F) * a.rgb * (direct * 0.25 / PI + 0.06);   // + ambient for the bounces it doesn't trace
+                if (kind == 0) break;
+                tp *= F;   // and on as the coat's mirror reflection
+                o = lp, d = reflect(dn, h.normal), emissive = true;
+            } else {
+                L += tp * a.rgb / PI * sample_light(lp, h.normal, vec2(bare_random(seed), bare_random(seed)));
+                tp *= a.rgb;   // cosine sampling: brdf * cos / pdf = albedo
+                o = lp, d = bare_cosine_dir(h.normal, seed), emissive = false;
             }
-            L += tp * a.rgb / PI * sample_light(lp, h.normal, vec2(bare_random(seed), bare_random(seed)));
-            tp *= a.rgb;   // cosine sampling: brdf * cos / pdf = albedo
-            o = lp;
-            d = bare_cosine_dir(h.normal, seed);
-            emissive = false;
-        } else if (kind == 1) {
-            vec3 r = reflect(d, h.normal) + (rt ? 0.0 : e.w) * sphere_dir(vec2(bare_random(seed), bare_random(seed)));
+        } else if (kind == 1 || kind == 3) {
+            vec3 r = reflect(dn, h.normal) + (rt ? 0.0 : e.w) * sphere_dir(vec2(bare_random(seed), bare_random(seed)));
             if (dot(r, h.face_normal) <= 0.0) break;
-            tp *= a.rgb;
-            o = p + h.face_normal * 1e-4;
-            d = normalize(r);
-            emissive = true;
+            if (kind == 1) tp *= a.rgb;
+            o = lp, d = normalize(r), emissive = true;
         } else {
-            vec3 dn = normalize(d);
             vec3 t = refract(dn, h.normal, h.front ? 1.0 / 1.5 : 1.5);
             if (dot(t, t) == 0.0 || bare_random(seed) < fresnel(-dot(dn, h.normal))) {
                 d = reflect(dn, h.normal);
-                o = p + h.face_normal * 1e-4;
+                o = lp;
             } else {
                 d = t;
                 o = p - h.face_normal * 1e-4;
@@ -129,38 +134,53 @@ void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
     uint seed = bare_seed(uvec2(px), uint(frame.x));
     uint fr = uint(frame.x);
-    bool rt = frame.y > 0.5;
-    vec2 jitter = bare_blue2(u_blue, px, fr, 0);   // antialiasing: the resolve averages it over frames
+    bool rt = frame.y > 0.5, merged = frame.w > 0.5;
+    // Antialiasing: the resolve averages the jitter over frames. Upsampling
+    // needs the same offset in every pixel (the resolve knows where rays went).
+    vec2 jitter = size.z < -1.0 ? bare_blue2(u_blue, px, fr, 0) : size.zw + 0.5;
     vec2 at = vec2(px) + jitter;
     vec3 d0 = camera_dir(cam_pos, cam_right, cam_up, cam_fwd, at, size.xy);
     // Through curved glass a tiny change of ray lands far away, so jittered
     // rays would see a different surface every frame and never build a
-    // history: a pixel whose ray meets glass first looks through its centre.
+    // history: a pixel whose ray meets glass (or, ray traced, a curved
+    // mirror) first looks through its centre.
     BareHit h;
-    if (bare_trace(cam_pos.xyz, d0, 1e-4, 1e4, h) && int(albedo[h.mesh].w + 0.5) == 2) {
-        at = vec2(px) + 0.5;
-        d0 = camera_dir(cam_pos, cam_right, cam_up, cam_fwd, at, size.xy);
+    if (bare_trace(cam_pos.xyz, d0, 1e-4, 1e4, h)) {
+        int k0 = int(albedo[h.mesh].w + 0.5);
+        if (k0 == 2 || (rt && k0 == 1 && shape[h.mesh].x > 0.0)) {
+            at = vec2(px) + 0.5;
+            d0 = camera_dir(cam_pos, cam_right, cam_up, cam_fwd, at, size.xy);
+        }
     }
     BareDenoiseOut o = bare_denoise_out();
 
     // Follow the camera ray through glass (refraction only: the reflection is
-    // traced on its own and added as emission) to the surface behind it.
+    // traced on its own and added as emission) and, ray traced, mirrors, to
+    // the surface seen in them.
     vec3 org = cam_pos.xyz, d = d0, tp = vec3(1.0), extra = vec3(0.0);
     float travelled = 0.0;
     int chain = 0;
-    bool hit = false;
+    bool hit = false, mirrored = false;
     for (; chain < 8; chain++) {
         hit = bare_trace(org, d, 1e-4, 1e4, h);
         if (!hit) break;
         travelled += h.t;
-        if (int(albedo[h.mesh].w + 0.5) != 2) break;
+        int kind = int(albedo[h.mesh].w + 0.5);
+        vec3 side = h.face_normal * 1e-4;
+        if (rt && kind == 1 && !merged) {   // a mirror: what it shows has a history of its own
+            tp *= albedo[h.mesh].rgb;
+            org = h.position + side;
+            d = reflect(d, h.normal);
+            mirrored = true;
+            continue;
+        }
+        if (kind != 2) break;
         vec3 t = refract(d, h.normal, h.front ? 1.0 / 1.5 : 1.5);
         float f = dot(t, t) == 0.0 ? 1.0 : fresnel(-dot(d, h.normal));
         vec3 r = reflect(d, h.normal);
         // Follow whichever way most of the light goes (through, or reflected at
         // grazing angles and inside the ball); trace the other once as emission.
         bool through = f < 0.5;
-        vec3 side = h.face_normal * 1e-4;
         float ignored, w = through ? f : 1.0 - f;
         if (w > 0.0) extra += tp * w * albedo[h.mesh].rgb *
                               path(h.position + (through ? side : -side), through ? r : t, true, chain + 1, seed, ignored);
@@ -174,9 +194,9 @@ void main() {
         return;
     }
 
-    // Where the surface was last frame: through glass, the point that far
-    // along the camera ray (exact for flat glass, close for the ball); seen
-    // directly, the hit point carried by its mesh's last transform.
+    // Where the surface was last frame: through glass or a mirror, the point
+    // that far along the camera ray (exact for flat ones, close for the
+    // balls); seen directly, the hit point carried by its mesh's last transform.
     vec3 p = h.position, n = h.normal;
     vec3 seen = chain == 0 ? p : cam_pos.xyz + d0 * travelled;
     vec3 prev = chain == 0 ? h.prev_position : seen;
@@ -188,15 +208,18 @@ void main() {
 
     vec4 a = albedo[h.mesh], e = emission[h.mesh];
     int kind = int(a.w + 0.5);
+    vec3 base = tp * a.rgb;
     o.emission = extra + tp * e.rgb;
     if (dot(e.rgb, e.rgb) > 0.0) {   // the light itself
         bare_denoise_write(o);
         return;
     }
     vec3 lp = p + h.face_normal * 1e-4;
-    vec3 light = vec3(0.0);
-    float hit_dist = 0.0;
-    if (kind == 0) {
+    float F = kind == 3 ? fresnel(-dot(d, n)) : 0.0;
+    vec3 diffuse = vec3(0.0), specular = vec3(0.0);
+    float hit_dist = 0.0, spec_dist = 0.0;
+    if (kind == 0 || kind == 3) {
+        vec3 light = vec3(0.0);
         if (rt) {
             for (int k = 0; k < 4; k++) light += sample_light(lp, n, bare_blue2(u_blue, px, fr, 4 + 2 * k)) / PI * 0.25;
             light += vec3(0.06);
@@ -209,15 +232,36 @@ void main() {
         vec3 lc = light_corner.xyz + 0.5 * (light_u.xyz + light_v.xyz);
         float to_light = max(distance(p, lc) - 0.5 * length(light_u.xyz), 0.01);
         hit_dist = hit_dist > 0.0 ? min(hit_dist, to_light) : to_light;
-        o.roughness = 1.0;
-    } else {   // metal: the glossy reflection
-        vec2 u = bare_blue2(u_blue, px, fr, 2);
-        vec3 r = reflect(d, n) + (rt ? 0.0 : e.w) * sphere_dir(u);
-        if (dot(r, h.face_normal) > 0.0) light = path(lp, normalize(r), true, chain + 1, seed, hit_dist);
-        o.roughness = e.w;
+        diffuse = light * base * (1.0 - F);
     }
-    o.diffuse = min(light, vec3(64.0));   // only to keep half floats finite; the denoiser clamps fireflies
-    o.hit_distance = hit_dist;
-    o.albedo = tp * a.rgb;
+    float roughness = kind == 0 ? 1.0 : rt ? 0.0 : e.w;
+    if (kind == 1 || kind == 3) {   // the reflection: glossy (rough metal, the coat), a mirror ray traced
+        vec2 u = bare_blue2(u_blue, px, fr, kind == 1 ? 2 : 8);
+        vec3 r = reflect(d, n) + roughness * sphere_dir(u);
+        if (dot(r, h.face_normal) > 0.0) specular = path(lp, normalize(r), true, chain + 1, seed, spec_dist);
+        specular *= kind == 1 ? base : tp * F;
+    }
+    // Only to keep half floats finite; the denoiser bounds fireflies itself.
+    diffuse = min(diffuse, vec3(64.0)), specular = min(specular, vec3(64.0));
+
+    if (merged) {   // phase 2's way: all of it one signal, by the surface's colour
+        o.diffuse = diffuse + specular;
+        o.hit_distance = kind == 1 ? spec_dist : hit_dist;
+        o.albedo = base;
+    } else {
+        o.diffuse = diffuse, o.specular = specular;
+        o.hit_distance = hit_dist, o.specular_hit_distance = spec_dist;
+        o.albedo = base, o.metalness = kind == 1 ? 1.0 : 0.0;
+        // Where the reflection was last frame: the reflected point's image
+        // behind the mirror (as far behind as it is in front for a flat one;
+        // within half the radius for a convex one), moving with the surface.
+        if (spec_dist > 0.0) {
+            float R = shape[h.mesh].x, v = R > 0.0 ? spec_dist * 0.5 * R / (spec_dist + 0.5 * R) : spec_dist;
+            vec3 image = cam_pos.xyz + d0 * (travelled + v);
+            vec3 was = image + (chain == 0 ? h.prev_position - p : vec3(0.0));
+            o.reflection_motion = camera_project(prev_pos, prev_right, prev_up, prev_fwd, was, size.xy) - at;
+        }
+    }
+    o.roughness = roughness;
     bare_denoise_write(o);
 }

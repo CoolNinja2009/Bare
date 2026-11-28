@@ -1,8 +1,10 @@
 # Bare's denoiser: architecture
 
-Status: phases 1 and 2 built (2026-11-28): compute shaders, blue noise, `bare_denoise` (Bare's own denoiser plus a
-hook for others), and `examples/pathtrace/` moved onto it. Sections 2-4 are the design; **section 0 says where the
-build differs from it** and what it measured. Phases 3-5 are still design.
+Status: phases 1-3 built and phase 4 half built (2026-11-28): compute shaders, blue noise, `bare_denoise` (Bare's
+own denoiser plus a hook for others) with separate diffuse and specular signals, virtual motion for reflections,
+primary surface replacement through mirrors, and upsampling (TAAU); `examples/pathtrace/` runs on it. Sections 2-4
+are the design; **section 0 says where the build differs from it** and what it measured. ReSTIR (phase 4) and
+phase 5 are still design.
 
 ## 0. What's built, and how it measures
 
@@ -20,7 +22,11 @@ build differs from it** and what it measured. Phases 3-5 are still design.
 
 | Design | Built | Why |
 |---|---|---|
-| Six guides, with a separate specular signal | Five (`diffuse`, `surface`, `depth_motion`, `albedo`, `emission`); `bare_denoise_guides` makes them | Specular is phase 3. Glossy surfaces go in `diffuse` with their roughness, which shortens their history while they move and narrows their blur. |
+| Six guides, with a separate specular signal | Seven (`diffuse`, `specular`, `surface`, `depth_motion`, `albedo`, `emission`, `reflection_motion`); `bare_denoise_guides` makes them | Phase 3. The surface model is metal / roughness: `albedo.a` is metalness, diffuse light is divided by base × (1 − metal), specular by F0 = mix(0.04, base, metal) in `bare_denoise_write`, and the resolve multiplies them back. |
+| Virtual motion computed by the denoiser from the hit distance and a camera | The trace writes `reflection_motion` (the reflected point's image behind the mirror, projected into last frame) | The denoiser still needs no camera. The example finds the image at the mirror-equation distance (as far behind as in front for flat surfaces, within R/2 for its balls) and moves it with the surface. |
+| Specular history by virtual motion, blended to surface motion by roughness | As designed (surface motion fully from roughness 0.65 down to 0.25, virtual below), with no depth test on the virtual tap (only same surface and normals within ~18°); if that finds nothing, the surface's own spot with a 4-frame history; a moving reflection keeps at most 16-64 frames by roughness | The anti-lag does the rest. |
+| Roughness weights in every pass | Specular normal weights sharpen from 32 to 256 as roughness falls; the specular blur radius is × gloss (≈ roughness²); the specular blur also stops at roughness differences | Diffuse has no roughness terms at all now (phase 2 capped diffuse histories by roughness while moving; gone). |
+| Upsampling as TAAU in the resolve | `.width / .height` larger than the guides (up to 4×) and `.jitter` (the frame's offset, the same for every pixel; `bare_denoise_jitter(n)` is Halton 2, 3 over 16 frames). Every pass but the resolve runs at the guides' size; the resolve weights the 3 × 3 nearest samples by a Gaussian of their rays' distance to the picture pixel and blends at 0.04-0.2 by the nearest one's weight | |
 | Plane tests in view space (needs the camera) | The prepass stores the screen-space slope of 1/depth. 1/depth is linear across a plane on screen, so a neighbour is on the plane if its 1/depth is where the slope predicts. | The denoiser needs no camera or projection at all. The app writes depth, last frame's depth and motion. |
 | Firefly clamp in the prepass (3×3 mean + 3σ) | None in the prepass. The temporal pass bounds a sample at 10σ above the pixel's own last ~10 frames. | At 1 spp the glass ball's caustic and the gold ball's highlight *are* fireflies. The clamp removed them (measured: tighter bounds scored worse on every scene). |
 | History fix from a mip pyramid | Two rings of 12 Poisson taps (up to 30 px × hit distance × gloss), weighted by each tap's history length | Simpler, no mips, and good enough at this size. Bounding the taps against each other was tried and measured worse (it darkens). |
@@ -33,7 +39,7 @@ build differs from it** and what it measured. Phases 3-5 are still design.
 Not built yet from phase 2's design: Catmull-Rom in the temporal pass (it reads bilinear), the world-space kernel
 (the disk is on screen), and the debug view of the blur radius.
 
-### Measured (RTX 5070, 1280×800, path traced, 1 sample a pixel)
+### Phase 2, measured (RTX 5070, 1280×800, path traced, 1 sample a pixel)
 
 `bench/denoise_eval.py` against the `ref` mode's mean of 4096 frames, as displayed, panel masked. relMSE: lower is
 better; PSNR: higher; "blotch" is the RMS of the error blurred over 8 px (low-frequency error).
@@ -52,10 +58,33 @@ change while still (frames 63 → 64, RMS) is 0.010; the reference's is 0.
 D3D12 is close, but vsync quantises it), against the design's 1.7 ms budget. D3D12 and Vulkan agree within 1/255. It
 runs on plain `bare` (SDL GPU) and `bare_rt` (Diligent) alike. Memory: 15 canvases of its own, about 140 MB at 1280×800 (the five guides are 48 MB more).
 
+### Phase 3 and upsampling (same machine, a new scene)
+
+The floor now has a glossy coat (roughness 0.12, F0 0.04), so it reflects the room; references re-rendered. `merged`
+writes all light into `diffuse` as phase 2 did, through the same build:
+
+| Scene | `merged` relMSE / PSNR / blotch | Split signals | Split, traced at 0.75 | Split, traced at 0.5 |
+|---|---|---|---|---|
+| Still, frame 4 | 0.0071 / 32.4 / 0.014 | **0.0031 / 33.7 / 0.010** | 0.0039 / 33.1 / 0.013 | 0.0068 / 31.1 / 0.017 |
+| Still, frame 64 | 0.0138 / 31.2 / 0.020 | **0.0027 / 34.1 / 0.012** | 0.0040 / 33.3 / 0.015 | 0.0067 / 31.2 / 0.019 |
+| Orbiting, frame 314 | 0.0207 / 30.0 / 0.024 | 0.0042 / 33.4 / 0.013 | **0.0043 / 33.5 / 0.013** | 0.0061 / 32.4 / 0.014 |
+| Ball moving, frame 300 | 0.0042 / 33.4 / 0.015 | 0.0028 / 33.7 / 0.015 | **0.0030 / 34.0 / 0.014** | 0.0047 / 33.0 / 0.016 |
+
+Merged, the floor's reflections were averaged with its diffuse light and smeared (worse at 64 frames than at 4).
+The gold ball's reflection now moves with the ball instead of trailing it; ray traced, the ball is a mirror seen
+through (PSR), sharp while it moves. Frame-to-frame change while still: 0.010 (native), 0.006 (0.75). Traced at
+half the resolution (a quarter of the rays) it still beats the old SVGF at full resolution everywhere.
+
+**Cost** (scratch bench on plain `bare`, two signals, 1280×800): 1.8 ms native (Vulkan 1.82, D3D12 1.9; one signal
+was 1 ms), 0.46 ms (Vulkan) to 0.6 ms (D3D12) with 640×400 guides upsampled to 1280×800. D3D12 and Vulkan agree
+within 1/255. 25 canvases of its own (the picture's two at the output size).
+
 **Left for later phases**, visible in the error maps: a residual flicker of about 2.5/255; edges of the
 box a little bright (the surface id flips under jitter, so edge pixels restart their history); the caustic under the
-glass ball and what's seen through the ball's rim, which are the hardest light paths; and the gold ball's reflection
-while it moves (phase 3's specular signal and virtual motion).
+glass ball and what's seen through the ball's rim, which are the hardest light paths; speckle along a moving
+ball's silhouette (just-uncovered specular gets a narrow fix on smooth surfaces); upsampling: steps along the glass
+ball's rim (rays that meet glass go through the pixel centre, so they bring no sub-pixel detail) and 1.8 ms native
+is above the design's 1.7 ms budget (skipping specular where a pixel has none is the obvious saving).
 
 ### Reproducing
 
@@ -249,13 +278,12 @@ resolution (0.5 is 4× fewer rays) and is upscaled here.
 
 ```c
 BareDenoiseGuides g = { 0 };
-bare_denoise_guides(&g, w, h);   /* diffuse, surface, depth_motion, albedo, emission */
-bare_pass(.target = g.diffuse, .extra_targets = { g.surface, g.depth_motion, g.albedo, g.emission },
-          .shader = trace, .scene = scene, BARE_PARAMS(p));
-BareImage clean = bare_denoise(.guides = g);   /* .id, .reset, .strength, .view, .denoiser */
+bare_denoise_guides(&g, w, h);   /* the seven guides */
+bare_pass(BARE_DENOISE_TARGETS(g), .shader = trace, .scene = scene, BARE_PARAMS(p));
+BareImage clean = bare_denoise(.guides = g);   /* .id, .reset, .strength, .view, .denoiser, .width/.height, .jitter */
 ```
 
-`shaders/bare_denoise.glsl` declares the five outputs and `bare_denoise_write(BareDenoiseOut)` fills them, so the
+`shaders/bare_denoise.glsl` declares the seven outputs and `bare_denoise_write(BareDenoiseOut)` fills them, so the
 trace sets fields of a struct and never learns the layout. A `BareDenoiser` is `{ name, user, run, free_state }`:
 `run(user, &state, &input)` queues whatever it likes and returns a canvas; `free_state` is called when its call site
 goes a frame unused or the context ends. Bare's own is one of these (`src/core/denoise.c`), so a vendor's or a
@@ -278,9 +306,10 @@ of a moving camera path (the moving scenes are compared at one frame).
 1. **Foundations.** Done: `BARE_MAX_TARGETS` 8, `hit.prev_position`, blue noise, compute shaders, the harness.
 2. **The denoiser, diffuse.** Done: prepass, temporal with anti-lag, history fix, hit-distance blur + recurrent
    post-blur, resolve with TAA; the pluggable `BareDenoiser`; `pathtrace.c` on it, the SVGF gone.
-3. **Specular and glass.** A separate specular signal, virtual motion for reflections, roughness weights in every
-   pass; primary surface replacement through mirrors as well as glass.
-4. **Input boost.** ReSTIR GI (and DI) helpers; TAAU at `.scale` 0.5-0.75.
+3. **Specular and glass.** Done: a separate specular signal, virtual motion for reflections, roughness weights in
+   every pass; primary surface replacement through mirrors as well as glass (the example, ray traced).
+4. **Input boost.** Done: upsampling (TAAU) to `.width / .height`, measured at 0.5 and 0.75. Not done: ReSTIR GI
+   (and DI) helpers.
 5. **Learned.** (a) `bare_denoiser_nvidia()`: DLSS Ray Reconstruction via Streamline behind the `BareDenoiser`
    hook (a C++ shim; NVIDIA's closed DLLs, opt-in). (b) Our own model: a small recurrent U-Net predicting
    per-pixel kernels, trained offline on `ref` frames and run with `bare_compute` (cooperative matrices / fp16 where

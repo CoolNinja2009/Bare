@@ -949,26 +949,29 @@ void main() {
 ### Denoising (bare_denoise)
 
 One sample a pixel is mostly grain. Bare turns it into a clean picture that holds while the camera and objects move.
-The trace shader writes five guides: the light divided by the surface's colour, and the surface's normal, depth,
-motion, albedo and emission. One call does the rest:
+The trace shader writes the guides: the diffuse and the reflected light, and the surface's normal, roughness,
+depth, motion, colour, metalness and emission. One call does the rest:
 
 ```c
 BareDenoiseGuides g = { 0 };
 bare_denoise_guides(&g, w, h);                                   /* again when the size changes */
 ...
-bare_pass(.target = g.diffuse, .extra_targets = { g.surface, g.depth_motion, g.albedo, g.emission },
-          .shader = trace, .inputs = { bare_blue_noise() }, .scene = scene, BARE_PARAMS(p));
+bare_pass(BARE_DENOISE_TARGETS(g), .shader = trace, .inputs = { bare_blue_noise() }, .scene = scene,
+          BARE_PARAMS(p));
 BareImage clean = bare_denoise(.guides = g);                     /* RGBA16F, linear HDR: tone map it */
 ```
 
 ```glsl
 #include "bare_noise.glsl"                // bare_blue / bare_blue2: blue-noise random numbers
-#include "bare_denoise.glsl"              // declares outputs 0-4
+#include "bare_denoise.glsl"              // declares outputs 0-6
 ...
 BareDenoiseOut o = bare_denoise_out();
-o.diffuse = light;                        // what reaches the eye, divided by the albedo
+o.diffuse = diffuse_light;                // what reaches the eye from the diffuse lobe
+o.specular = reflected_light;             // ... and from the reflection (0 for a matte surface)
 o.hit_distance = bounce_t;                // how far the light travelled (contact shadows stay sharp)
-o.normal = hit.normal;  o.id = float(hit.mesh + 1);  o.albedo = albedo;
+o.specular_hit_distance = reflection_t;
+o.normal = hit.normal;  o.id = float(hit.mesh + 1);
+o.albedo = base_colour;  o.metalness = metal;  o.roughness = roughness;
 o.depth = dot(hit.position - cam_pos, cam_fwd);
 o.prev_depth = dot(hit.prev_position - prev_cam_pos, prev_cam_fwd);
 o.motion = last_frames_pixel_of(hit.prev_position) - pixel;      // hit.prev_position follows bare_scene_move
@@ -978,12 +981,22 @@ bare_denoise_write(o);
 - Bare's denoiser keeps each surface's history for up to 64 frames and follows it with the motion vectors. Where
   the lighting changes (a shadow moves) it starts that pixel's history again. Pixels that were just uncovered
   borrow from their own surface. It blurs only as wide as the light travelled, and the edges are antialiased over
-  frames. It costs about 1 ms at 1280x800.
+  frames. It costs about 1.8 ms at 1280x800.
+- Reflections are denoised apart from diffuse light and blurred only as much as the roughness spreads them. They
+  move with what they reflect, not with the surface: write `o.reflection_motion` (where the reflected point's image
+  behind the mirror was last frame, in pixels from this one) and smooth reflections keep their history while things
+  move. Left out, reflections follow the surface with a short history.
+- Upsampling: trace at 0.5-0.75 of the picture's size and ask for the full size. Every pixel takes the same offset
+  each frame: `BareVec2 j = bare_denoise_jitter(frame);` rays through `pixel + 0.5 + j`, then
+  `bare_denoise(.guides = g, .width = w, .height = h, .jitter = { j.x, j.y })`. At 0.5 it is a quarter of the rays
+  and about a third of the denoiser's cost.
 - `.reset = true` on a camera cut. `.strength` above 1 smooths more, below 1 keeps more detail.
-  `.view = BARE_DENOISE_HISTORY` (or `_VARIANCE`, `_HIT_DISTANCE`, `_MOTION`, `_NOISY`) shows what it sees.
+  `.view = BARE_DENOISE_HISTORY` (or `_VARIANCE`, `_HIT_DISTANCE`, `_MOTION`, `_NOISY`, `_SPECULAR`) shows what it
+  sees.
 - Two denoised pictures in one frame need an `.id` each. A call site's state is freed when it isn't called for a frame.
 - Through clear glass or a mirror, write the guides of the surface seen in it, with the glass's tint in the albedo.
-  That surface then gets a history of its own. `examples/pathtrace/` does this for its glass ball.
+  That surface then gets a history of its own. `examples/pathtrace/` does this for its glass ball, and ray traced
+  for the gold ball as a mirror.
 - It traces nothing itself, so it works in plain `bare` too, on any noisy signal written as guides.
 - Your own denoiser, or a vendor's, plugs in with `bare_denoise(.guides = g, .denoiser = &mine)`. A `BareDenoiser`
   has a `run(user, &state, input)` that queues passes or computes and returns a canvas, and a `free_state`.

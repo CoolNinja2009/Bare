@@ -6,18 +6,21 @@
  * orbits by bare_scene_move: only the top level of the scene is rebuilt.
  *
  * One sample is mostly grain. The trace writes bare_denoise's guides (the
- * light, how far it travelled, normal, depth, motion, albedo) and one call
+ * diffuse and reflected light, how far each travelled, normal, depth, motion,
+ * colour) and one call
  * makes a clean picture of them, following surfaces as the camera and the ball
  * move (docs/DENOISER.md).
  *
  *   drag      orbit          wheel     closer, further       D   denoiser on / off
  *   Space     path / ray traced        M   move the ball        H   panel
- *   V         the denoiser's views (history, noise, hit distance, motion)
+ *   V         the denoiser's views (history, noise, hit distance, motion, specular)
  *
  * Arguments: `ray` starts ray traced, `ball` with the ball moving, `raw`
  * without the denoiser, `spin` orbiting by itself (for recordings), `ref` the
  * plain running mean of every sample (the true picture, for measuring),
- * `nopanel`, `ballt=T` the ball held where it is at T seconds, `view=N`.
+ * `nopanel`, `ballt=T` the ball held where it is at T seconds, `view=N`, `merged` all light as one
+ * signal (no separate specular: how phase 2 of docs/DENOISER.md denoised it), `scale=S` traces S of the
+ * window's pixels on each axis (0.5 = a quarter of the rays) and lets the denoiser upsample.
  * Built only with -DBARE_RT=ON (it links bare_rt). */
 #include "bare.h"
 #include "pathtrace_shaders.h"
@@ -36,9 +39,11 @@ typedef struct Params {   /* trace.glsl */
     float light_corner[4], light_u[4], light_v[4];
     float albedo[MESHES][4];
     float emission[MESHES][4];
+    float shape[MESHES][4];
 } Params;
 
-static const char *const view_names[] = { "denoised", "noisy", "history", "noise left", "hit distance", "motion" };
+static const char *const view_names[] = { "denoised", "noisy", "history", "noise left", "hit distance", "motion",
+                                             "specular" };
 
 /* Mesh building: positions, indices and (for the spheres) normals. */
 typedef struct Mesh { float pos[MAX_VERTS * 3], nrm[MAX_VERTS * 3]; uint32_t idx[MAX_VERTS * 6]; int nv, ni; } Mesh;
@@ -106,7 +111,7 @@ static BareScene build_scene(void) {
 
 static void materials(Params *p) {
     static const float albedo[MESHES][4] = {
-        { 0.73f, 0.71f, 0.68f, 0 }, { 0.73f, 0.71f, 0.68f, 0 }, { 0.73f, 0.71f, 0.68f, 0 },
+        { 0.73f, 0.71f, 0.68f, 3 }, { 0.73f, 0.71f, 0.68f, 0 }, { 0.73f, 0.71f, 0.68f, 0 },
         { 0.63f, 0.065f, 0.05f, 0 }, { 0.14f, 0.45f, 0.091f, 0 }, { 0, 0, 0, 0 },
         { 0.73f, 0.71f, 0.68f, 0 }, { 0.98f, 0.98f, 0.98f, 2 }, { 1.0f, 0.71f, 0.29f, 1 },
     };
@@ -114,6 +119,9 @@ static void materials(Params *p) {
     memset(p->emission, 0, sizeof p->emission);
     p->emission[LIGHT][0] = 17, p->emission[LIGHT][1] = 12, p->emission[LIGHT][2] = 4;
     p->emission[BALL][3] = 0.18f;   /* the ball's roughness */
+    p->emission[0][3] = 0.12f;      /* the floor's coat */
+    memset(p->shape, 0, sizeof p->shape);
+    p->shape[7][0] = 0.36f, p->shape[BALL][0] = 0.17f;   /* radii: reflections in them are close behind */
     float lc[4] = { -0.3f, 1.985f, -0.3f, 0 }, lu[4] = { 0.6f, 0, 0, 0 }, lv[4] = { 0, 0, 0.6f, 0 };
     memcpy(p->light_corner, lc, sizeof lc), memcpy(p->light_u, lu, sizeof lu), memcpy(p->light_v, lv, sizeof lv);
 }
@@ -163,8 +171,8 @@ static void place_ball(BareScene scene, float t) {
 }
 
 int main(int argc, char **argv) {
-    bool ray_mode = false, move_ball = false, denoise = true, spin = false, reference = false, panel = true;
-    float ball_at = -1;
+    bool ray_mode = false, move_ball = false, merged = false, denoise = true, spin = false, reference = false, panel = true;
+    float ball_at = -1, trace_scale = 1;
     int view = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "ray")) ray_mode = true;
@@ -174,7 +182,9 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "ref")) reference = true;
         if (!strcmp(argv[i], "nopanel")) panel = false;
         if (!strncmp(argv[i], "ballt=", 6)) ball_at = (float)atof(argv[i] + 6);
-        if (!strncmp(argv[i], "view=", 5)) view = abs(atoi(argv[i] + 5)) % 6;
+        if (!strncmp(argv[i], "view=", 5)) view = abs(atoi(argv[i] + 5)) % 7;
+        if (!strcmp(argv[i], "merged")) merged = true;
+        if (!strncmp(argv[i], "scale=", 6)) trace_scale = fmaxf(0.25f, fminf(1, (float)atof(argv[i] + 6)));
     }
     if (!bare_window(1280, 800, "Bare: path tracing")) return 1;
     bool rt = bare_ray_tracing();
@@ -200,12 +210,13 @@ int main(int argc, char **argv) {
         float scale = bare_pixel_scale();
         int w = (int)lroundf(win.x * scale), h = (int)lroundf(win.y * scale);
         if (w < 1 || h < 1) continue;
+        int tw = (int)lroundf((float)w * trace_scale), th = (int)lroundf((float)h * trace_scale);
         if (w != cw || h != ch) {
-            bare_denoise_guides(&g, w, h);
+            bare_denoise_guides(&g, tw, th);
             if (display) bare_image_free(display), bare_image_free(ref[0]), bare_image_free(ref[1]);
             display = bare_canvas(.width = w, .height = h, .nearest = true);
-            ref[0] = bare_canvas(.width = w, .height = h, .format = BARE_RGBA32F, .nearest = true);
-            ref[1] = bare_canvas(.width = w, .height = h, .format = BARE_RGBA32F, .nearest = true);
+            ref[0] = bare_canvas(.width = tw, .height = th, .format = BARE_RGBA32F, .nearest = true);
+            ref[1] = bare_canvas(.width = tw, .height = th, .format = BARE_RGBA32F, .nearest = true);
             cw = w, ch = h, forget = true;
         }
         float dt = fminf(bare_dt(), 0.1f);
@@ -222,7 +233,7 @@ int main(int argc, char **argv) {
         if (bare_key_pressed(BARE_KEY_SPACE)) ray_mode = !ray_mode;
         if (bare_key_pressed(BARE_KEY_M)) move_ball = !move_ball;
         if (bare_key_pressed(BARE_KEY_D)) denoise = !denoise;
-        if (bare_key_pressed(BARE_KEY_V)) view = (view + 1) % 6;
+        if (bare_key_pressed(BARE_KEY_V)) view = (view + 1) % 7;
         if (ray_mode != was_ray) forget = true;   /* all the light changed at once: a cut */
         BareVec2 m = bare_mouse(), wheel = bare_wheel();
         if (box.pressed && (m.x != last_mouse.x || m.y != last_mouse.y)) {
@@ -240,25 +251,29 @@ int main(int argc, char **argv) {
         frames = still && !forget ? frames + 1 : 1;
 
         p.cam = cam, p.prev = forget ? cam : prev_cam;
-        p.frame[0] = (float)(frame_no++ & 0xffffff), p.frame[1] = ray_mode ? 1.f : 0.f, p.frame[2] = 8;
-        p.size[0] = (float)w, p.size[1] = (float)h;
-        bare_pass(.target = g.diffuse, .extra_targets = { g.surface, g.depth_motion, g.albedo, g.emission },
-                  .shader = trace, .inputs = { blue }, .scene = scene, BARE_PARAMS(p));
+        p.frame[0] = (float)(frame_no & 0xffffff), p.frame[1] = ray_mode ? 1.f : 0.f, p.frame[2] = 8;
+        p.frame[3] = merged ? 1.f : 0.f;
+        BareVec2 jitter = bare_denoise_jitter(frame_no);
+        bool upsample = tw != w || th != h;
+        p.size[0] = (float)tw, p.size[1] = (float)th;
+        p.size[2] = upsample ? jitter.x : -2, p.size[3] = upsample ? jitter.y : 0;
+        bare_pass(BARE_DENOISE_TARGETS(g), .shader = trace, .inputs = { blue }, .scene = scene, BARE_PARAMS(p));
 
         BareImage shown;
         if (reference) {   /* the running mean of every frame since the camera last moved */
             float count[4] = { (float)frames, 0, 0, 0 };
             int k = frames & 1;
-            bare_pass(.target = ref[k], .shader = mean, .inputs = { g.diffuse, g.albedo, g.emission, ref[1 - k] },
+            bare_pass(.target = ref[k], .shader = mean, .inputs = { g.diffuse, g.specular, g.albedo, g.emission, ref[1 - k] },
                       BARE_PARAMS(count));
             shown = ref[k];
         } else {
-            shown = bare_denoise(.guides = g, .reset = forget,
+            shown = bare_denoise(.guides = g, .reset = forget, .width = w, .height = h,
+                                 .jitter = { upsample ? jitter.x : 0, upsample ? jitter.y : 0 },
                                  .view = denoise ? (BareDenoiseView)view : BARE_DENOISE_NOISY);
         }
-        float look[4] = { 1.0f, denoise && view >= 2 && !reference ? 1.f : 0.f, 0, 0 };
+        float look[4] = { 1.0f, denoise && view >= 2 && view != BARE_DENOISE_SPECULAR && !reference ? 1.f : 0.f, 0, 0 };
         if (shown) bare_pass(.target = display, .shader = show, .inputs = { shown }, BARE_PARAMS(look));
-        prev_cam = cam, forget = false;
+        prev_cam = cam, forget = false, frame_no++;
         bare_continuous(ray_mode || move_ball || spin || frames < (reference ? 1 << 20 : 256));   /* idle once settled */
     }
     bare_quit();

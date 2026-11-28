@@ -163,8 +163,23 @@ Done 2026-11-28. Design and measurements: [DENOISER.md](DENOISER.md).
   `bench/denoise_eval.py`.
 
 **Tests:** `test_gpu.c` (compute, 8 targets), `test_spirv.c` (compute bindings), `test_noise.c`, `test_denoise.c`.
-**Still to do:** phase 3 (a separate specular signal, virtual motion for reflections), phase 4 (ReSTIR GI, TAAU),
-phase 5 (DLSS Ray Reconstruction through the `BareDenoiser` hook; our own trained model).
+**Still to do:** ReSTIR GI / DI (phase 4), phase 5 (DLSS Ray Reconstruction through the `BareDenoiser` hook; our
+own trained model).
+
+## [x] The denoiser, phase 3 and upsampling (phase 4, half)
+
+Done 2026-11-28. [DENOISER.md](DENOISER.md) §0 has the measurements.
+
+- Seven guides: `specular` and `reflection_motion` added, metalness in `albedo.a`; `BARE_DENOISE_TARGETS(g)`;
+  `bare_denoise_write` demodulates (diffuse by base × (1 − metal), specular by F0).
+- Every pass handles diffuse and specular apart; specular follows its virtual motion on smooth surfaces and is
+  weighted by roughness; `BARE_DENOISE_SPECULAR` view.
+- Upsampling: `bare_denoise(.width, .height, .jitter)`, `bare_denoise_jitter()`.
+- `examples/pathtrace/`: a glossy floor, specular written apart, virtual motion, mirrors seen through (ray traced),
+  `merged` and `scale=` arguments.
+
+**Tests:** `test_denoise.c` (seven guides, wiring of both signals, upsampling, the jitter, size mistakes).
+**Not done:** ReSTIR; specular skipped where there is none (cost); sub-pixel detail through glass when upsampling.
 
 ## [x] M4: Animation system
 

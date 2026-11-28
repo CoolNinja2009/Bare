@@ -609,48 +609,64 @@ typedef struct BareCompute {
 /* Denoising: a path traced picture at a sample or two a pixel is mostly grain.
  * The trace shader includes shaders/bare_denoise.glsl and writes, besides the
  * light it found, what the denoiser needs to know about the surface each pixel
- * shows (its guides: bare_denoise_write fills all five targets); one call
+ * shows (its guides: bare_denoise_write fills all seven targets); one call
  * then turns them into a clean picture, kept from frame to frame:
  *
  *   BareDenoiseGuides g = { 0 };
  *   bare_denoise_guides(&g, w, h);                     // again on resize
  *   ...
- *   bare_pass(.target = g.diffuse, .extra_targets = { g.surface, g.depth_motion, g.albedo, g.emission },
- *             .shader = trace, .scene = scene, BARE_PARAMS(p));
+ *   bare_pass(BARE_DENOISE_TARGETS(g), .shader = trace, .scene = scene, BARE_PARAMS(p));
  *   BareImage clean = bare_denoise(.guides = g);       // an RGBA16F canvas, linear HDR: tone map it
+ *
+ * Diffuse and specular light are denoised apart: specular (reflections) follows
+ * what's reflected (.reflection_motion), not the surface, and is blurred only
+ * as much as the surface's roughness spreads it.
  *
  * Bare's own denoiser (docs/DENOISER.md) accumulates each surface's light over
  * frames, following it by the motion vectors, drops history where the
  * lighting changed (a moving shadow) and refills just-uncovered pixels, blurs
  * by how far the light travelled (contact shadows stay sharp), and resolves
  * with temporal antialiasing. It traces nothing, so it denoises any noisy
- * signal given as guides. It keeps 15 canvases per call site (or .id),
+ * signal given as guides. It keeps 25 canvases per call site (or .id),
  * rebuilt when the guides' size changes and freed when the call isn't made
  * for a frame.
+ *
+ * Upscaling: trace at a lower resolution (guides 0.5-0.75 of the picture's
+ * size) and ask for the full size with .width / .height; the result then
+ * gathers detail over frames (temporal upsampling). Give every pixel the same
+ * sub-pixel offset each frame, a new one every frame (bare_denoise_jitter),
+ * and pass it as .jitter.
  *
  * Another denoiser (your own, or a vendor's) plugs in as a BareDenoiser:
  * bare_denoise(.guides = g, .denoiser = &mine) calls mine.run each frame
  * with the same guides and a state pointer of its own. */
-typedef struct BareDenoiseGuides {
-    BareImage diffuse;        /* RGBA16F: light from the surface / its albedo; a = distance to what the first
-                                 bounce hit (0 = nothing) */
+typedef struct BareDenoiseGuides {   /* in the order of the shader's outputs 0-6 */
+    BareImage diffuse;        /* RGBA16F: diffuse light / (base colour x (1 - metalness)); a = distance the
+                                 diffuse bounce travelled (0 = unknown) */
+    BareImage specular;       /* RGBA16F: specular light / F0 (mix(0.04, base colour, metalness)); a = distance
+                                 the reflection travelled */
     BareImage surface;        /* RGBA16F: normal (octahedral, 2), roughness, surface id (0 = nothing: sky) */
     BareImage depth_motion;   /* RGBA32F: view depth, motion to last frame (pixels, 2), last frame's depth */
-    BareImage albedo;         /* RGBA16F: albedo (the light is multiplied by it again at the end) */
+    BareImage albedo;         /* RGBA16F: base colour, metalness: the light is multiplied by them again */
     BareImage emission;       /* RGBA16F: light the surface gives off, added unfiltered */
+    BareImage reflection_motion; /* RG16F: motion of what the surface reflects (pixels) */
 } BareDenoiseGuides;
 
-/* (Re)makes the five canvases at this size (freeing those already in *g);
+/* A pass's targets for the guides: bare_pass(BARE_DENOISE_TARGETS(g), .shader = trace, ...). */
+#define BARE_DENOISE_TARGETS(g)     .target = (g).diffuse,     .extra_targets = { (g).specular, (g).surface, (g).depth_motion, (g).albedo, (g).emission, (g).reflection_motion }
+
+/* (Re)makes the seven canvases at this size (freeing those already in *g);
  * width or height 0 frees them. */
 void bare_denoise_guides(BareDenoiseGuides *g, int width, int height);
 
 typedef enum BareDenoiseView {   /* what bare_denoise returns, for tuning */
     BARE_DENOISE_RESULT = 0,     /* default: the clean picture */
     BARE_DENOISE_NOISY,          /* the guides recombined, unfiltered */
-    BARE_DENOISE_HISTORY,        /* frames of history per pixel: black none, white the most */
-    BARE_DENOISE_VARIANCE,       /* the noise left after accumulation */
+    BARE_DENOISE_HISTORY,        /* frames of history: diffuse green, specular magenta, both white */
+    BARE_DENOISE_VARIANCE,       /* the noise left after accumulation: diffuse green, specular magenta */
     BARE_DENOISE_HIT_DISTANCE,   /* how far the light travelled: dark = close (blurred little) */
-    BARE_DENOISE_MOTION          /* motion vectors as colour */
+    BARE_DENOISE_MOTION,         /* motion vectors as colour */
+    BARE_DENOISE_SPECULAR        /* the denoised specular light alone */
 } BareDenoiseView;
 
 typedef struct BareDenoiseInput {   /* what a denoiser is given each frame */
@@ -660,6 +676,8 @@ typedef struct BareDenoiseInput {   /* what a denoiser is given each frame */
     float    strength;              /* 1 by default; < 1 sharper and noisier, > 1 smoother */
     BareDenoiseView view;
     uint32_t frame;                 /* counts this state's frames, from 0 */
+    int      out_width, out_height; /* the picture to return: the guides' size or larger (upscaling) */
+    float    jitter[2];             /* where this frame's rays went in their pixels, -0.5..0.5 */
 } BareDenoiseInput;
 
 typedef struct BareDenoiser {
@@ -667,7 +685,7 @@ typedef struct BareDenoiser {
     void *user;
     /* Called from bare_denoise. *state starts NULL: keep what you need there
      * (canvases, shaders). Queue passes, draws or computes, and return the
-     * clean picture (a canvas the guides' size). */
+     * clean picture (a canvas out_width x out_height). */
     BareImage (*run)(void *user, void **state, const BareDenoiseInput *in);
     /* The call site went a frame unused, or the window closed: free *state. */
     void (*free_state)(void *user, void *state);
@@ -680,7 +698,15 @@ typedef struct BareDenoise {
     float strength;               /* 0 = default 1 */
     BareDenoiseView view;
     const BareDenoiser *denoiser; /* NULL = Bare's own */
+    int width, height;            /* the picture's size: 0 = the guides'; larger upscales */
+    float jitter[2];              /* this frame's ray offset in the pixel, -0.5..0.5 (0 = the centre);
+                                     the same for every pixel when upscaling */
 } BareDenoise;
+
+/* A sub-pixel offset for frame n, -0.5..0.5 on each axis (Halton 2, 3, cycling
+ * every 16 frames): rays shot through pixel + 0.5 + offset cover every pixel
+ * evenly over frames. Pass it to bare_denoise as .jitter. */
+BareVec2 bare_denoise_jitter(uint32_t frame);
 
 #define bare_denoise(...) bare_denoise_(&(BareDenoise){ __VA_ARGS__ }, __FILE__, __LINE__)
 
