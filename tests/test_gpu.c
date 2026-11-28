@@ -290,7 +290,103 @@ TEST(draws_test_and_write_depth) {
     teardown();
 }
 
+static const BareShaderCode compute_code = { .spirv = fake_spirv, .spirv_size = 4, .compute = 1,
+                                             .threads = { 8, 8, 1 }, .samplers = 1, .buffers = 1, .outputs = 1,
+                                             .rw_buffers = 1, .uniform_buffers = 1 };
+
+TEST(compute_queues_buffers_and_dispatches) {
+    setup();
+    BareImage in = bare_canvas(.width = 100, .height = 30);
+    BareImage out = bare_canvas(.width = 100, .height = 30, .format = BARE_RGBA16F, .storage = true);
+    float weights[4] = { 1, 2, 3, 4 };
+    BareBuffer w = bare_buffer(sizeof weights, weights), sums = bare_buffer(16, NULL);
+    BareShader cs = bare_shader(&compute_code);
+    Params p = { { 0, 0 }, 0, 7 };
+    bare_compute(.shader = cs, .inputs = { in }, .buffers = { w }, .outputs = { out }, .rw_buffers = { sums },
+                 BARE_PARAMS(p));
+    weights[0] = 99;   /* copied at the call */
+    float more[2] = { 5, 6 };
+    bare_buffer_update(w, 8, more, sizeof more);
+    const BareDrawList *l = frame();
+    CHECK(log_count == 0);
+    CHECK(l->op_count == 7);
+    CHECK(l->ops[1].as.image.storage && !l->ops[0].as.image.storage);
+    CHECK(l->ops[2].kind == BARE_GPU_BUFFER_CREATE && l->ops[2].as.buffer.size == 16);
+    CHECK_NEAR(((const float *)l->ops[2].as.buffer.data)[0], 1, 0);
+    CHECK(l->ops[3].kind == BARE_GPU_BUFFER_CREATE && l->ops[3].as.buffer.data == NULL);
+    const BareGpuCompute *g = &l->ops[5].as.compute;
+    CHECK(l->ops[5].kind == BARE_GPU_COMPUTE && g->shader == cs);
+    CHECK(g->groups[0] == 13 && g->groups[1] == 4 && g->groups[2] == 1);   /* 100 / 8 and 30 / 8, rounded up */
+    CHECK(g->inputs[0] == in && g->buffers[0] == w && g->outputs[0] == out && g->rw_buffers[0] == sums);
+    CHECK(g->input_count == 1 && g->buffer_count == 1 && g->output_count == 1 && g->rw_buffer_count == 1);
+    CHECK_NEAR(((const Params *)g->params)->gain, 7, 0);
+    CHECK(l->ops[6].kind == BARE_GPU_BUFFER_UPDATE && l->ops[6].as.buffer.offset == 8);
+    CHECK_NEAR(((const float *)l->ops[6].as.buffer.data)[1], 6, 0);
+    /* explicit groups; an input left out is bound to a placeholder */
+    bare_compute(.shader = cs, .buffers = { w }, .outputs = { out }, .rw_buffers = { sums }, .groups = { 2, 3, 4 },
+                 BARE_PARAMS(p));
+    l = frame();
+    CHECK(l->op_count == 1 && l->ops[0].as.compute.groups[2] == 4 && l->ops[0].as.compute.inputs[0] == 0);
+    bare_buffer_free(w);
+    CHECK(frame()->ops[0].kind == BARE_GPU_BUFFER_DESTROY);
+    teardown();
+}
+
+TEST(compute_mistakes_are_reported) {
+    setup();
+    BareImage plain = bare_canvas(.width = 16, .height = 16);
+    BareImage out = bare_canvas(.width = 16, .height = 16, .storage = true);
+    BareBuffer b = bare_buffer(64, NULL);
+    BareShader cs = bare_shader(&compute_code), fs = bare_shader(&no_params);
+    Params p = { { 0, 0 }, 0, 0 };
+    frame();
+    log_count = 0;
+    bare_compute(.shader = fs, .outputs = { out }, BARE_PARAMS(p));
+    CHECK(strstr(last_log, "compute shader") != NULL);
+    bare_pass(.target = plain, .shader = cs, BARE_PARAMS(p));
+    CHECK(strstr(last_log, "bare_compute") != NULL);
+    bare_compute(.shader = cs, .buffers = { b }, .outputs = { plain }, .rw_buffers = { b }, BARE_PARAMS(p));
+    CHECK(strstr(last_log, ".storage") != NULL);
+    BareBuffer c = bare_buffer(64, NULL);
+    bare_compute(.shader = cs, .buffers = { b }, .outputs = { out }, .rw_buffers = { b }, BARE_PARAMS(p));
+    CHECK(strstr(last_log, "also in .buffers") != NULL);
+    bare_compute(.shader = cs, .buffers = { b }, .outputs = { out }, BARE_PARAMS(p));
+    CHECK(strstr(last_log, "declares") != NULL);
+    bare_compute(.shader = cs, .inputs = { out }, .buffers = { b }, .outputs = { out }, .rw_buffers = { c },
+                 BARE_PARAMS(p));
+    CHECK(strstr(last_log, "also an input") != NULL);
+    bare_compute(.shader = cs, .buffers = { b }, .outputs = { out }, .rw_buffers = { c });
+    CHECK(strstr(last_log, "params") != NULL);
+    bare_compute(.shader = cs, .buffers = { b }, .outputs = { out }, .rw_buffers = { c }, .groups = { 70000 },
+                 BARE_PARAMS(p));
+    CHECK(strstr(last_log, "groups") != NULL);
+    bare_buffer(6, NULL);
+    CHECK(strstr(last_log, "multiple of 4") != NULL);
+    bare_buffer_update(b, 60, &p, 8);
+    CHECK(strstr(last_log, "fit") != NULL);
+    CHECK(log_count == 10);
+    const BareDrawList *l = frame();
+    CHECK(l->op_count == 1 && l->ops[0].kind == BARE_GPU_BUFFER_CREATE);   /* only c */
+    teardown();
+}
+
+TEST(eight_targets) {
+    setup();
+    BareImage t[8];
+    for (int i = 0; i < 8; i++) t[i] = bare_canvas(.width = 8, .height = 8);
+    BareShader sh = bare_shader(&no_params);
+    frame();
+    bare_pass(.target = t[0], .shader = sh, .extra_targets = { t[1], t[2], t[3], t[4], t[5], t[6], t[7] });
+    const BareDrawList *l = frame();
+    CHECK(log_count == 0 && l->op_count == 1 && l->ops[0].as.pass.extra_targets[6] == t[7]);
+    teardown();
+}
+
+
 int main(void) {
+    RUN(compute_queues_buffers_and_dispatches);
+    RUN(compute_mistakes_are_reported);
+    RUN(eight_targets);
     RUN(a_pass_takes_sixteen_inputs);
     RUN(canvases_ask_for_mipmaps);
     RUN(draws_test_and_write_depth);

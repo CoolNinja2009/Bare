@@ -1,0 +1,295 @@
+# Bare's denoiser: architecture
+
+Status: phases 1 and 2 built (2026-11-28): compute shaders, blue noise, `bare_denoise` (Bare's own denoiser plus a
+hook for others), and `examples/pathtrace/` moved onto it. Sections 2-4 are the design; **section 0 says where the
+build differs from it** and what it measured. Phases 3-5 are still design.
+
+## 0. What's built, and how it measures
+
+### Decisions taken along the way (with the user)
+
+- **Compute shaders are in Bare** (`bare_compute`, `BareBuffer`, `.storage` canvases), done in phase 1. Bare's own
+  denoiser doesn't need them (fragment passes run everywhere), but the neural phase does, and so do apps.
+- **Denoisers are pluggable.** `bare_denoise(.denoiser = &mine)` hands the same guides to any `BareDenoiser`: an
+  app's own, a vendor's, or a future `bare_denoiser_nvidia()` (DLSS Ray Reconstruction through Streamline; closed
+  DLLs are acceptable to the user, opt-in like `bare_rt`). NULL means Bare's own.
+- **We train our own ray reconstruction model** (phase 5): a recurrent kernel-predicting network that plugs in
+  through the same hook, trained on the `ref` mode's reference frames.
+
+### Where the build differs from the design
+
+| Design | Built | Why |
+|---|---|---|
+| Six guides, with a separate specular signal | Five (`diffuse`, `surface`, `depth_motion`, `albedo`, `emission`); `bare_denoise_guides` makes them | Specular is phase 3. Glossy surfaces go in `diffuse` with their roughness, which shortens their history while they move and narrows their blur. |
+| Plane tests in view space (needs the camera) | The prepass stores the screen-space slope of 1/depth. 1/depth is linear across a plane on screen, so a neighbour is on the plane if its 1/depth is where the slope predicts. | The denoiser needs no camera or projection at all. The app writes depth, last frame's depth and motion. |
+| Firefly clamp in the prepass (3×3 mean + 3σ) | None in the prepass. The temporal pass bounds a sample at 10σ above the pixel's own last ~10 frames. | At 1 spp the glass ball's caustic and the gold ball's highlight *are* fireflies. The clamp removed them (measured: tighter bounds scored worse on every scene). |
+| History fix from a mip pyramid | Two rings of 12 Poisson taps (up to 30 px × hit distance × gloss), weighted by each tap's history length | Simpler, no mips, and good enough at this size. Bounding the taps against each other was tried and measured worse (it darkens). |
+| Anti-lag removes the noise it explains | Slow vs fast (4-frame) history; beyond 1.5σ + 5 %, the slow length scales down by the ratio and the slow value moves towards the fast one | Tighter (1σ, squared ratio) kept cutting histories on the gold ball and in shadows, and the history fix then smeared them. |
+| Stabilization and TAA as two passes | One resolve pass: ×albedo + emission, then Catmull-Rom history clamped to the 3×3 YCoCg neighbourhood, blended at 0.1 in tone-mapped space | One pass fewer; nothing measured worse. |
+| Blue noise: 32 slices, stepped by the golden ratio | One 64×64 texture, 4 independent channels, read at a fresh random shift per frame and per group of 4 dimensions | Stepping every dimension by the same golden-ratio amount put a pixel's 2D samples on a line: the reference never converged. |
+| Hit distance of the first bounce | min(first bounce, distance to the light) in the example | Direct light changes over about the distance to the light. Without it the ceiling beside the lamp got a bright halo. |
+| Primary surface replacement through glass | The trace follows the dominant branch (through, or reflected at grazing angles and inside), traces the other once as emission, and shoots the camera ray through the pixel centre when it meets glass first | Jittered rays through a curved ball land somewhere new every frame and never built a history. |
+
+Not built yet from phase 2's design: Catmull-Rom in the temporal pass (it reads bilinear), the world-space kernel
+(the disk is on screen), and the debug view of the blur radius.
+
+### Measured (RTX 5070, 1280×800, path traced, 1 sample a pixel)
+
+`bench/denoise_eval.py` against the `ref` mode's mean of 4096 frames, as displayed, panel masked. relMSE: lower is
+better; PSNR: higher; "blotch" is the RMS of the error blurred over 8 px (low-frequency error).
+
+| Scene | Old SVGF relMSE / PSNR / blotch | bare_denoise relMSE / PSNR / blotch |
+|---|---|---|
+| Still, frame 4 | 0.0118 / 26.3 dB / 0.040 | **0.0038 / 33.0 dB / 0.014** |
+| Still, frame 64 | 0.0048 / 30.7 dB / 0.025 | **0.0037 / 33.2 dB / 0.016** |
+| Orbiting (`spin`, frame 314) | 0.0058 / 30.6 dB / 0.024 | **0.0049 / 32.7 dB / 0.016** |
+| Ball moving (frame 300) | 0.0053 / 30.9 dB / 0.023 | **0.0039 / 32.9 dB / 0.017** |
+
+It is ahead in every column. The biggest gain is early: after 4 frames it beats the old SVGF after 64. Frame-to-frame
+change while still (frames 63 → 64, RMS) is 0.010; the reference's is 0.
+
+**Cost:** about 1 ms a frame at 1280×800 (Vulkan: 0.94 ms, measured as the frame time added by 10 more denoisers;
+D3D12 is close, but vsync quantises it), against the design's 1.7 ms budget. D3D12 and Vulkan agree within 1/255. It
+runs on plain `bare` (SDL GPU) and `bare_rt` (Diligent) alike. Memory: 15 canvases of its own, about 140 MB at 1280×800 (the five guides are 48 MB more).
+
+**Left for later phases**, visible in the error maps: a residual flicker of about 2.5/255; edges of the
+box a little bright (the surface id flips under jitter, so edge pixels restart their history); the caustic under the
+glass ball and what's seen through the ball's rim, which are the hardest light paths; and the gold ball's reflection
+while it moves (phase 3's specular signal and virtual motion).
+
+### Reproducing
+
+```sh
+# BARE_FIXED_DT makes every run identical; BARE_CAPTURE saves frame N.
+BARE_FIXED_DT=0.0166666667 BARE_CAPTURE=ref.bmp  BARE_CAPTURE_FRAMES=4096 pathtrace ref
+BARE_FIXED_DT=0.0166666667 BARE_CAPTURE=s4.bmp   BARE_CAPTURE_FRAMES=4    pathtrace
+BARE_FIXED_DT=0.0166666667 BARE_CAPTURE=spin.bmp BARE_CAPTURE_FRAMES=314  pathtrace spin
+BARE_FIXED_DT=0.0166666667 BARE_CAPTURE=refb.bmp BARE_CAPTURE_FRAMES=4096 pathtrace ref ballt=4.9833333
+BARE_FIXED_DT=0.0166666667 BARE_CAPTURE=ball.bmp BARE_CAPTURE_FRAMES=300  pathtrace ball
+python bench/denoise_eval.py ref.bmp s4.bmp spin.bmp     # and refb.bmp against ball.bmp
+```
+
+The old SVGF was measured the same way, from its own build, before it was removed (the example had never been
+committed, so its source is gone).
+
+Goal: one or two samples a pixel in, a picture that holds up next to a converged reference out, in real time
+(about 2-3 ms at 1280x800 on the RTX 5070), while the camera and objects move. Contact shadows and corners stay
+crisp, reflections and what's seen through glass are clean, edges are antialiased, a moving shadow follows its object
+without a trail.
+
+## 1. Why the old SVGF smudged
+
+Read against the screenshot of 2026-11-28 (raw on the left, SVGF on the right):
+
+| What shows | Cause in the code |
+|---|---|
+| Blotchy walls and ceiling | With "Move the ball" on, **every** pixel's history is capped at 24 frames (`pathtrace.c:256`), not just the ball's. White 1-spp noise through five à-trous blurs turns into low-frequency blotches, and 24 frames can't average them away. |
+| Corners, the box's foot and contact shadows washed out | The blur radius doesn't depend on anything in the scene. It is 1-16 px everywhere. Near a contact the indirect light comes from a few cm away and varies fast, but the filter only knows normals, planes and luminance. |
+| The glass sphere is a field of sparkles | Glass and mirrors get id < 0: a history of 4 frames while moving and only the two finest blur steps. What you see *through* the glass is a diffuse surface, but the denoiser never learns which one. |
+| Jagged silhouettes (box top, the light, room edges) with white specks | The G-buffer is one jittered ray per pixel with nearest canvases and nothing resolves it. Edge pixels find no neighbours on their surface, so they keep their raw noise. |
+| The glass ball's shadow smears behind it | No motion for moving meshes and no test for "the lighting here changed", only the history cap. |
+| Fireflies, a darker picture overall | `min(c, 4.0)` in `trace.glsl` throws energy away instead of handling outliers in the filter. |
+| A noisy input to begin with | White-noise random numbers (PCG): the error has energy at every frequency, the worst case for any filter. |
+
+None of this is fixed by tuning SVGF. The design below follows what production real-time path tracers do
+(NVIDIA's ReBLUR / ReLAX, A-SVGF, DLSS Ray Reconstruction's inputs, primary surface replacement in Portal RTX).
+
+## 2. Shape
+
+Two halves. The **input** half is GLSL helpers the app's trace shader includes. They make the noise smaller and
+better behaved and write a fixed set of guides. The **denoiser** half is Bare's own passes behind one call.
+
+```
+app's trace pass (bare_rt.glsl + bare_denoise.glsl)
+  │  blue-noise samples · primary surface replacement through mirrors/glass · split diffuse/specular
+  │  writes: diffuse+hitdist, specular+hitdist, normal/roughness/id, depth/motion, albedo/F0, emission
+  ▼
+bare_denoise(...)                                      Bare's shaders (shaders/denoise/*.glsl), plain passes
+  1 prepass      fireflies clamped, a small pre-blur sized by hit distance
+  2 temporal     reproject (surface motion for diffuse, virtual motion for specular), history length,
+                 a fast history beside the slow one: anti-lag
+  3 history fix  pixels with < 4 frames (disocclusions) filled from a mip pyramid of their own surface
+  4 blur         Poisson disk, radius from history length × hit distance × roughness, rotated per frame
+  5 post-blur    smaller and rotated again; its result is the next frame's history (recurrent)
+  6 stabilize    temporal again, clamped to the neighbourhood's spread (YCoCg): kills the last flicker
+  7 resolve      × albedo, + specular × its reflectance, + emission; TAA / upscale to the output size
+  ▼
+an RGBA16F canvas, linear HDR (the app tone maps it)
+```
+
+The denoiser traces no rays, so it is in plain `bare` and works on any noisy signal: AO in `lasttrain`, stochastic
+effects in the ocean, a rasterised renderer with ray-traced shadows.
+
+## 3. Input half (`shaders/bare_denoise.glsl`, `bare_rt.glsl`)
+
+### 3.1 Samples with blue-noise error
+
+`bare_sample1/2(pixel, frame, dimension)`: a spatiotemporal blue-noise texture (64×64, 32 slices, scalar and
+vec2) offset per dimension and advanced along the golden ratio per frame. Each pixel's error ends up
+high-frequency, which the blur removes almost completely, and the error isn't correlated across frames, which the
+temporal passes remove. Measured elsewhere, this is worth about 2-4× the samples at the same quality before any
+filter runs. The texture is made by our own void-and-cluster generator (`tools/bluenoise.c`, run at build time like
+the shader blobs, result committed in `src/generated/`), so nothing is vendored. `bare_random` stays for the deeper
+bounces where it doesn't matter.
+
+### 3.2 Primary surface replacement (PSR)
+
+When the camera ray hits a perfect mirror or smooth glass, the trace shader keeps going along the specular chain
+(up to 4 delta bounces) and writes the guides of the **first rough surface** it reaches, not of the glass:
+
+- normal, roughness, albedo and id: that surface's;
+- depth: the distance travelled along the chain (the "virtual" depth);
+- motion: where that virtual point was last frame (for a flat mirror this is exact; for the curved glass ball it
+  is close, and the history tests reject the rest);
+- the chain's throughput (glass tint × Fresnel) goes into the albedo, so it's put back at the end.
+
+The red wall seen through the glass ball becomes a red wall to the denoiser, with its own long history and full
+blur. The ball's own surface (its reflection, the rim highlight) goes into the specular signal. `bare_psr(...)` in
+`bare_denoise.glsl` does the bookkeeping; the app supplies its material test.
+
+### 3.3 Split signals, with hit distance
+
+The trace writes, per pixel, at the primary (or replaced) surface:
+
+| Target | Format | Contents |
+|---|---|---|
+| 0 diffuse | RGBA16F | diffuse radiance ÷ albedo (demodulated); a = distance to the first bounce's hit |
+| 1 specular | RGBA16F | specular radiance ÷ reflectance; a = distance to the specular bounce's hit |
+| 2 surface | RGBA16F | normal (octahedral, 2), roughness, material id |
+| 3 depth / motion | RGBA32F | view-space depth, motion in pixels to last frame (2), spare |
+| 4 albedo | RGBA8 | diffuse albedo (rgb), metalness |
+| 5 emission | RGBA16F | light emitted at the surface (never filtered) |
+
+Six outputs, so `BARE_MAX_TARGETS` goes from 4 to 8 (D3D12, Vulkan and Metal all guarantee 8 colour
+attachments). `bare_denoise_write(BareDenoiseOut)` fills them all, so the app sets fields of a struct and never
+learns the layout.
+
+The hit distances are the key to sharp contact shadows. A bounce that hit something 2 cm away sampled light that
+changes over centimetres, so the blur there must be centimetres wide. One that hit the far wall can be blurred
+widely. ReBLUR's rule: blur radius ∝ hit distance / (hit distance + view depth), scaled by roughness for specular.
+
+### 3.4 Motion for moving meshes
+
+`bare_scene_move` keeps each mesh's previous transform (one more storage binding, 19). `BareHit` gains
+`prev_position` (the hit point carried through last frame's transform). `bare_motion(hit.prev_position,
+prev_view_proj, size)` gives the motion vector. Camera motion needs nothing extra: it's the same projection with
+last frame's camera.
+
+### 3.5 Optional, later: ReSTIR
+
+Phase 4. ReSTIR GI (reusing good indirect paths across pixels and frames) cuts indirect noise by around an
+order of magnitude in scenes like this. ReSTIR DI matters once there are many lights. Both need the app's material
+evaluation inside the reuse passes, so they come as `bare_restir.glsl` with reservoirs and reuse loops, plus
+callbacks the app defines (`BARE_RESTIR_EVAL`), not as part of `bare_denoise`.
+
+## 4. Denoiser half
+
+All passes are fragment-shader `bare_pass`es on Bare's canvases. Nothing needs compute shaders. Diffuse and
+specular go through the same passes side by side (MRT), with their own weights.
+
+### 4.1 Prepass
+
+- **Fireflies:** a sample whose luminance is more than k·σ above its 3×3 neighbourhood (k ≈ 3, without the centre)
+  is clamped to that bound. This is local and keeps the energy of real bright features, unlike a global `min`.
+- **Pre-blur:** 8 Poisson taps, radius from hit distance (§3.3), plane-distance and normal weights only. It takes
+  the worst of the 1-spp variance off before anything is reprojected, so the history starts cleaner.
+
+### 4.2 Temporal accumulation
+
+- Reprojection by the motion vector. History is read with a **Catmull-Rom** filter when all 4×4 taps are on the
+  same surface and **bilinear** with per-tap rejection otherwise. Tests: id, plane distance (relative to depth),
+  normal.
+- Diffuse follows the surface. Specular blends between surface motion (rough) and **virtual motion**, the motion of
+  the reflected point found from the specular hit distance, which a smooth reflection follows. The blend is weighted by
+  roughness, as in ReBLUR. This is what stops the gold ball's reflections smearing.
+- **History length** per pixel, up to 64 frames (diffuse) and 32 × f(roughness) (specular). It's stored with the
+  signal and drives everything after it.
+- **Anti-lag:** a second history with a 4-frame window runs alongside the slow one. Where the slow and fast
+  histories disagree by more than the noise explains, the slow history's length drops at that pixel. The moving
+  ball's shadow and toggled lights then update in a few frames while the rest of the room keeps 64. No global cap
+  and no `forget`, except on `.reset` (camera cuts).
+- Luminance moments (mean, mean of squares) for the variance, as now.
+
+### 4.3 History fix
+
+Pixels with fewer than 4 frames of history (just disoccluded) are filled from a mip pyramid of the accumulated
+signal (`.mipmaps` canvases already exist). The fill walks up the levels until it finds enough samples on the same
+surface (id + plane test), so a strip of wall uncovered behind the moving box isn't raw noise for a few frames.
+
+### 4.4 Blur and post-blur (replace the five à-trous steps)
+
+- 8-16 Poisson-disk taps per pass, the disk rotated per pixel and per frame. The leftover error is uncorrelated
+  across frames, so the next frame's temporal pass averages it out instead of freezing it into blotches.
+- **Radius** = base × f(history length) × hit-distance factor × roughness factor. Young histories blur wide, old
+  ones narrow (at 64 frames the blur is almost off and the picture converges to the true one). Near contacts the
+  radius is small whatever the age.
+- **Weights:** plane distance (geometry), normal (power falls with roughness), roughness similarity (specular),
+  hit-distance similarity (keeps contact shadows), id. There is **no luminance edge-stopping at wide radii**: it's
+  what turns noise into blotches in SVGF. A mild one stays at the smallest radius.
+- The taps lie on the surface's tangent plane, not in screen space, so they don't stretch on walls seen at grazing
+  angles (ReBLUR's "kernel in world space").
+- The post-blur's output becomes the **next frame's history** (recurrent, as ReBLUR does): each frame adds a few
+  taps to an already-filtered history, which is why 8-16 taps are enough.
+
+### 4.5 Stabilization
+
+A last temporal pass on the blurred result. Its history is clamped to the 3×3 neighbourhood's mean ± γσ in YCoCg
+(γ from history length and anti-lag). It removes the residual shimmer of the rotated kernels without ghosting.
+This history is separate from the one in §4.2 and isn't fed back into the blur.
+
+### 4.6 Resolve and antialiasing
+
+Recompose: diffuse × albedo + specular × reflectance (F0 and roughness through a split-sum approximation, or the
+app's own value if it writes one) + emission. Then a **TAA / TAAU resolve**:
+the trace jitters its primary ray in a Halton(2,3) pattern, Bare un-jitters and resolves with a Catmull-Rom history
+and variance clipping. Silhouettes become antialiased, and with `.scale < 1` the path tracer runs at lower
+resolution (0.5 is 4× fewer rays) and is upscaled here.
+
+## 5. API (as built)
+
+```c
+BareDenoiseGuides g = { 0 };
+bare_denoise_guides(&g, w, h);   /* diffuse, surface, depth_motion, albedo, emission */
+bare_pass(.target = g.diffuse, .extra_targets = { g.surface, g.depth_motion, g.albedo, g.emission },
+          .shader = trace, .scene = scene, BARE_PARAMS(p));
+BareImage clean = bare_denoise(.guides = g);   /* .id, .reset, .strength, .view, .denoiser */
+```
+
+`shaders/bare_denoise.glsl` declares the five outputs and `bare_denoise_write(BareDenoiseOut)` fills them, so the
+trace sets fields of a struct and never learns the layout. A `BareDenoiser` is `{ name, user, run, free_state }`:
+`run(user, &state, &input)` queues whatever it likes and returns a canvas; `free_state` is called when its call site
+goes a frame unused or the context ends. Bare's own is one of these (`src/core/denoise.c`), so a vendor's or a
+trained one replaces it without the app changing anything else.
+
+Core / backend split as designed: `src/core/denoise.c` queues passes and is tested headlessly (`test_denoise.c`:
+passes and their wiring, state kept and ping-ponged, resize, eviction, a custom denoiser, mistakes). The shaders are
+`shaders/denoise/*.glsl`, compiled into `shaders/generated/denoise_shaders.h` by `bare_add_shaders(bare_core ...)`.
+
+## 6. Measuring
+
+`examples/pathtrace` has `ref` (the running mean of every raw sample since the camera last moved), `ballt=T` (the
+ball held still where it is at T seconds, for a reference of the moving-ball scene), `view=N` and `nopanel`.
+`bench/denoise_eval.py` gives relMSE, PSNR and the low-frequency error. Section 0 lists the commands and the
+results. Not built yet: FLIP, scenes for contact shadows close up and a disocclusion sweep, and a reference per frame
+of a moving camera path (the moving scenes are compared at one frame).
+
+## 7. Phases
+
+1. **Foundations.** Done: `BARE_MAX_TARGETS` 8, `hit.prev_position`, blue noise, compute shaders, the harness.
+2. **The denoiser, diffuse.** Done: prepass, temporal with anti-lag, history fix, hit-distance blur + recurrent
+   post-blur, resolve with TAA; the pluggable `BareDenoiser`; `pathtrace.c` on it, the SVGF gone.
+3. **Specular and glass.** A separate specular signal, virtual motion for reflections, roughness weights in every
+   pass; primary surface replacement through mirrors as well as glass.
+4. **Input boost.** ReSTIR GI (and DI) helpers; TAAU at `.scale` 0.5-0.75.
+5. **Learned.** (a) `bare_denoiser_nvidia()`: DLSS Ray Reconstruction via Streamline behind the `BareDenoiser`
+   hook (a C++ shim; NVIDIA's closed DLLs, opt-in). (b) Our own model: a small recurrent U-Net predicting
+   per-pixel kernels, trained offline on `ref` frames and run with `bare_compute` (cooperative matrices / fp16 where
+   the GPU has them), also behind the hook.
+
+## 8. Limits to expect
+
+- Caustics (the bright spot the glass ball focuses onto the floor) are paths a path tracer finds rarely. At 1 spp
+  they stay blurred or dim until the camera stops. Fixing that is a sampling problem (path guiding, photons), not a
+  filtering one.
+- Curved glass reprojects approximately. A fast pan across the glass ball will briefly look softer than the walls.
+- Very glossy surfaces with low roughness keep the shortest histories and show the most residual noise in motion.

@@ -43,10 +43,15 @@
 #   void main() { o_color = tint * (1.0 - length(v_local)); }
 #   #endif
 #
+# Ray tracing (bare_rt): `#include "bare_rt.glsl"` right after #version (and
+# the include extension) gives bare_trace / bare_occluded against the pass's
+# .scene. Such a shader is compiled for Vulkan only (see shaders/bare_rt.glsl).
+#
 # Needs glslc (Vulkan SDK) and SDL_shadercross. Without them the header that's
 # already there is used, so commit it and others can build without the tools.
 
 set(BARE_SHADER_SCRIPT ${CMAKE_CURRENT_LIST_DIR}/bare_shader_header.cmake CACHE INTERNAL "")
+set(BARE_SHADER_INCLUDE ${CMAKE_CURRENT_LIST_DIR}/../shaders CACHE INTERNAL "")   # bare_rt.glsl
 
 function(bare_add_shaders target)
     cmake_parse_arguments(ARG "" "OUTPUT" "SOURCES" ${ARGN})
@@ -65,6 +70,8 @@ function(bare_add_shaders target)
         file(GLOB near ${dir}/*.glsl)   # files they #include
         list(APPEND deps ${near})
     endforeach()
+    list(APPEND deps ${BARE_SHADER_INCLUDE}/bare_rt.glsl ${BARE_SHADER_INCLUDE}/bare_noise.glsl
+                     ${BARE_SHADER_INCLUDE}/bare_denoise.glsl)
     list(REMOVE_DUPLICATES deps)
 
     if(BARE_GLSLC AND BARE_SHADERCROSS)
@@ -73,6 +80,7 @@ function(bare_add_shaders target)
             OUTPUT ${ARG_OUTPUT}
             COMMAND ${CMAKE_COMMAND} -DGLSLC=${BARE_GLSLC} -DSHADERCROSS=${BARE_SHADERCROSS}
                     "-DSOURCES=${packed}" -DOUT=${ARG_OUTPUT} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/${target}_shaders
+                    -DBARE_INCLUDE=${BARE_SHADER_INCLUDE}
                     -P ${BARE_SHADER_SCRIPT}
             DEPENDS ${sources} ${deps} ${BARE_SHADER_SCRIPT}
             COMMENT "Compiling ${target} shaders"

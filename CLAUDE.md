@@ -68,7 +68,8 @@ src/picture.c, video.c    background loaders (bare_picture, bare_video_load); th
 src/backend/              media_win32.c (system decoders), record_win32.c (BARE_RECORD encoder), backdrop_win32.c
 src/backend/sdl3/         SDL3 platform + SDL3 GPU renderer
 src/backend/sokol/        (M9)
-shaders/                  bare.glsl (boxes, glyphs, images), glass.glsl (liquid glass); generated/ = compiled blobs
+shaders/                  bare.glsl (boxes, glyphs, images), glass.glsl (liquid glass); generated/ = compiled blobs;
+                          denoise/ = bare_denoise's passes; bare_rt / bare_noise / bare_denoise.glsl for apps' shaders
 cmake/compile_shaders.cmake  the bare_shaders target's script (glslc + shadercross -> generated/bare_shaders.h)
 cmake/BareShaders.cmake   bare_add_shaders(): apps' own GLSL -> a header of BareShaderCode (canvas passes)
 assets/fonts/             default font (Inter Latin subset, OFL)
@@ -157,6 +158,53 @@ then update `bench/README.md` and the **Optimizations** list below. Keep `docs/G
 - GCC and MSVC Debug builds and headless suites passed before the final document regression; see current audit validation for the final run. MSVC reports existing CRT deprecation and Singularity C4701 warnings.
 
 ## Current status
+
+**2026-11-28: compute shaders and a real denoiser (docs/DENOISER.md, phases 1-2 of 5).** `bare_compute` /
+`BareBuffer` / `.storage` canvases (`src/core/compute.c`; SDL3 GPU and Diligent; `examples/compute/`,
+reaction-diffusion). `BARE_MAX_TARGETS` 8. `hit.prev_position` (scenes keep last frame's transforms, binding 19).
+`bare_blue_noise()` (`src/core/bluenoise.c`, void-and-cluster at run time) + `shaders/bare_noise.glsl` (a random
+shift per frame and per 4 dimensions: stepping all dimensions by the golden ratio put 2D samples on a line and the
+reference never converged). `bare_denoise` (`src/core/denoise.c`, `shaders/denoise/`, `shaders/bare_denoise.glsl`):
+five guides, six fragment passes (prepass with the 1/depth slope so no camera is needed; temporal with a fast history
+for anti-lag; history fix; blur and recurrent post-blur sized by hit distance, history and roughness; resolve with
+TAA), state per call site, `BareDenoiser` to plug in another (DLSS RR and our own trained model are phase 5).
+`examples/pathtrace/` uses it (SVGF removed; glass seen through by primary surface replacement; `ref`, `ballt=`,
+`view=`); `bench/denoise_eval.py`. Against the old SVGF it wins every scene measured (PSNR 33.0 vs 26.3 dB after 4
+frames still, 32.7 vs 30.6 orbiting, 32.9 vs 30.9 with the ball moving); ~1 ms at 1280×800, D3D12 = Vulkan within
+1/255. Tests: `test_denoise.c`, `test_noise.c`, compute in `test_gpu.c` / `test_spirv.c`; 21 suites pass on GCC and
+MSVC, warning-free. Not done: phase 3 (specular signal, virtual motion: the gold ball's reflection lags while it
+moves), residual flicker ~2.5/255, bright box edges under jitter; the Arch VM not run; not checked by hand with a
+real mouse.
+
+**2026-11-27 (later): ray tracing, opt-in.** `-DBARE_RT=ON` builds a second library, `bare_rt`: Bare on Diligent
+Engine 2.5.6 (Vulkan, FetchContent, MinGW only so far: MSVC needs ATL) instead of SDL's GPU API; plain `bare` is
+unchanged and downloads nothing. `src/backend/diligent/renderer_diligent.c` matches the SDL renderer pixel for pixel
+(hello, shapes, glass, text, cards, fluid, draw, ocean); `dg_defaults.cpp` is the one C++ file (Diligent's struct
+defaults); `src/backend/spirv_names.c` names SPIR-V bindings for Diligent. API: `BareMesh`, `bare_scene` /
+`bare_scene_move` / `bare_scene_free` (`src/core/scene.c`, ops `BARE_GPU_SCENE_*`), `.scene` on passes and draws,
+`bare_ray_tracing()`, `BareRenderer.ray_tracing`; `shaders/bare_rt.glsl` (`bare_trace`, `bare_occluded`, PCG
+random, cosine directions; inline ray queries, so path tracing is an ordinary pass); `bare_add_shaders` compiles
+shaders that include it for Vulkan 1.2 only. `scene_diligent.c`: a BLAS per mesh, a TLAS rebuilt lazily after
+moves, triangle / mesh storage buffers. `examples/pathtrace/` (Cornell-style room, glass and metal, progressive path
+tracing or real-time ray traced) with an SVGF-style denoiser made of passes (reprojected history, luminance moments,
+five edge-avoiding a-trous blurs; ~0.3 ms at 1280x800). Tests: `test_scene.c`, `test_spirv.c` (a ray-query shader).
+Not done: glass stays grainy while moving (filtered lightly to keep refraction sharp), MSVC / Linux / macOS for `bare_rt`
+(Metal is commercial-only in Diligent), Vulkan validation (no layer installed here), Release size of `bare_rt` exes
+(Debug: ~108 MB vs 19 MB). `C:\dil-msvc` is a leftover clone to delete by hand.
+
+**2026-11-27:** `examples/lasttrain/`: a walkable J-horror scene after a three.js short the user showed ("Last Train ·
+01:17 AM"), in its MiniDV look but not a copy: a train car (48 fluorescent tubes as line lights, some flickering or
+dead), a door display that glitches from "???" to 東京, the doors opening onto a flooded platform with a rusty sign, a
+huge flooded hall with a car hanging in a skylight beam (its shadow cut from the beam), rain, falling water, mist; a
+camcorder HUD, lens, grain and tape tears. Deferred-ish: instanced shapes into colour + normals + depth, SSR (only on
+near-mirror surfaces: wet patches, glass, chrome), AO pass, analytic lamp in-scatter, bloom. Signs are painted at
+startup with `bare_text_pixels` (Yu Gothic). WASD / drag / E (doors) / F (fly) / H (HUD) / wheel (zoom); drop a sound
+file or pass `sound=`. ~10 ms a frame at 1600×900 whatever the render scale (the `draw` example measures 7.6 ms
+the same way, so this looks like a pacing floor, not GPU load; not investigated). GCC = MSVC pixel for pixel; D3D12 vs
+Vulkan differ by 0.3/255 on average. Found: on D3D12, a no-UV `bare_pass` whose shader `texelFetch`es a depth canvas at
+`gl_FragCoord` fails pipeline creation (Vulkan is fine); the example samples by UV instead. Bare itself not fixed yet.
+Lesson: per-instance ids (material numbers) passed as varyings must be `flat`, or interpolation lands a hair off and
+`==` picks the wrong branch on scattered pixels. Not checked: a real mouse / keyboard, the sound by ear.
 
 **2026-11-26, Linux:** built and run on Arch Linux (the user's VirtualBox VM, `ssh -p 2222 coolninja@localhost`,
 repo in `~/src/Bare`): GCC builds warning-free, all 14 test suites pass, and 17 examples render correctly when captured

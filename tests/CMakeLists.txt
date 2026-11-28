@@ -1,4 +1,4 @@
-foreach(name arena id emit layout input gpu anim text scroll style edit doc widgets)
+foreach(name arena id emit layout input gpu scene anim text scroll style edit doc widgets noise denoise)
     add_executable(test_${name} test_${name}.c)
     target_link_libraries(test_${name} PRIVATE bare_core)
     target_include_directories(test_${name} PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
@@ -45,3 +45,16 @@ add_executable(test_sound test_sound.c)
 target_link_libraries(test_sound PRIVATE bare ${BARE_SDL3_TARGET})
 target_compile_options(test_sound PRIVATE ${BARE_WARNINGS})
 add_test(NAME sound COMMAND test_sound)
+
+# Binding names for Diligent (bare_rt), on the SPIR-V Bare ships.
+add_executable(test_spirv test_spirv.c ${PROJECT_SOURCE_DIR}/src/backend/spirv_names.c)
+target_include_directories(test_spirv PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/shaders/generated)
+target_compile_options(test_spirv PRIVATE ${BARE_WARNINGS})
+if(MSVC)
+    target_compile_definitions(test_spirv PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+# A ray-query shader (Vulkan-only SPIR-V) and one with every kind of compute
+# binding, through bare_add_shaders; the header is committed.
+bare_add_shaders(test_spirv OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/generated/probe_shaders.h
+                 SOURCES shaders/rt_probe.glsl shaders/compute_probe.glsl)
+add_test(NAME spirv COMMAND test_spirv)

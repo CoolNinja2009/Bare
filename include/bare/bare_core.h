@@ -122,7 +122,14 @@ typedef enum BareGpuOpKind {
     BARE_GPU_SHADER_CREATE,
     BARE_GPU_SHADER_DESTROY,
     BARE_GPU_PASS,
-    BARE_GPU_DRAW              /* pass, with the draw fields */
+    BARE_GPU_DRAW,             /* pass, with the draw fields */
+    BARE_GPU_SCENE_CREATE,     /* scene: id, meshes (their arrays copied with them) */
+    BARE_GPU_SCENE_MOVE,       /* scene: id, mesh, transform */
+    BARE_GPU_SCENE_DESTROY,
+    BARE_GPU_BUFFER_CREATE,    /* buffer: id, size, data (NULL = zeros) */
+    BARE_GPU_BUFFER_UPDATE,    /* buffer: id, offset, size, data */
+    BARE_GPU_BUFFER_DESTROY,
+    BARE_GPU_COMPUTE           /* compute */
 } BareGpuOpKind;
 
 typedef struct BareGpuImage {
@@ -134,6 +141,7 @@ typedef struct BareGpuImage {
     bool        mipmaps;       /* a canvas with a mip chain, rebuilt after each pass or draw into it;
                                   an image (bare_texture): rebuilt after each upload */
     bool        srgb;          /* bare_texture: sRGB, decoded to linear when sampled */
+    bool        storage;       /* a canvas compute shaders write (imageStore) */
     const void *pixels;        /* IMAGE_UPLOAD */
 } BareGpuImage;
 
@@ -142,9 +150,35 @@ typedef struct BareGpuShader {
     const BareShaderCode *code;
 } BareGpuShader;
 
+typedef struct BareGpuScene {
+    uint32_t        id;
+    const BareMesh *meshes;      /* CREATE */
+    int             mesh_count;
+    int             mesh;        /* MOVE */
+    float           transform[12];
+} BareGpuScene;
+
+typedef struct BareGpuBuffer {
+    uint32_t    id;
+    int         offset, size;  /* bytes */
+    const void *data;
+} BareGpuBuffer;
+
+/* A dispatch: arrays are packed (the core checked them); counts are what the
+ * shader declares, so inputs past the app's are bound to a placeholder. */
+typedef struct BareGpuCompute {
+    uint32_t    shader;
+    uint32_t    inputs[BARE_MAX_INPUTS];
+    uint32_t    buffers[BARE_MAX_STORAGE], outputs[BARE_MAX_STORAGE], rw_buffers[BARE_MAX_STORAGE];
+    int         input_count, buffer_count, output_count, rw_buffer_count;
+    const void *params;
+    int         params_size;
+    int         groups[3];
+} BareGpuCompute;
+
 typedef struct BareGpuPass {
     uint32_t    target, shader;
-    uint32_t    extra_targets[BARE_MAX_TARGETS - 1];   /* the shader's outputs 1..3; 0 = none */
+    uint32_t    extra_targets[BARE_MAX_TARGETS - 1];   /* the shader's outputs 1..7; 0 = none */
     uint32_t    inputs[BARE_MAX_INPUTS];
     int         input_count;   /* inputs after the last non-zero one are unbound */
     const void *params;
@@ -159,6 +193,7 @@ typedef struct BareGpuPass {
     BareDepthTest depth_test;
     bool        depth_write, clear_depth;
     float       depth_clear;                     /* the value itself (1 = far) */
+    uint32_t    scene;                           /* for ray queries, 0 = none */
 } BareGpuPass;
 
 typedef struct BareGpuOp {
@@ -167,6 +202,9 @@ typedef struct BareGpuOp {
         BareGpuImage  image;
         BareGpuShader shader;
         BareGpuPass   pass;
+        BareGpuScene  scene;
+        BareGpuBuffer buffer;
+        BareGpuCompute compute;
     } as;
 } BareGpuOp;
 

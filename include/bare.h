@@ -407,6 +407,7 @@ typedef struct BareCanvas {
                              with anisotropic filtering: fine detail stays crisp up close and calm far away or
                              at grazing angles (WebGL's generateMipmap + EXT_texture_filter_anisotropic).
                              Not for BARE_DEPTH; with .nearest only the full-size level is read */
+    bool storage;         /* compute shaders may write it (an .outputs of bare_compute). Not for BARE_DEPTH */
 } BareCanvas;
 
 #define bare_canvas(...)  bare_canvas_(&(BareCanvas){ __VA_ARGS__ })
@@ -427,6 +428,13 @@ typedef struct BareShaderCode {
     int vert_inputs;            /* vertex attributes it reads (each one vec4 slot) */
     int vert_uniform_buffers;   /* 0 or 1: whether its vertex half reads the params */
     int vert_samplers;          /* inputs its vertex half reads (set 0, binding = the input's index) */
+    /* A compute shader (bare_compute): its .glsl declares layout(local_size_x = ...) in;
+     * spirv / dxil / msl / dxbc hold its code, samplers and uniform_buffers count as above. */
+    int compute;                /* 1: a compute shader */
+    int threads[3];             /* its workgroup size (local_size_x, y, z) */
+    int buffers;                /* read-only storage buffers it reads (.buffers) */
+    int outputs;                /* storage images it writes (.outputs) */
+    int rw_buffers;             /* read-write storage buffers (.rw_buffers) */
 } BareShaderCode;
 
 typedef uint32_t BareShader;   /* 0 = none */
@@ -443,7 +451,9 @@ typedef enum BareBlend {
 } BareBlend;
 
 #define BARE_MAX_INPUTS 16   /* samplers per shader stage, as WebGL2 guarantees */
-#define BARE_MAX_TARGETS 4
+#define BARE_MAX_TARGETS 8   /* what D3D12, Vulkan and Metal all guarantee */
+
+typedef uint32_t BareScene;   /* triangles for ray queries (bare_scene below); 0 = none */
 
 typedef struct BarePass {
     BareImage target;                   /* a canvas; not one of the inputs */
@@ -456,6 +466,7 @@ typedef struct BarePass {
      * shader's outputs 1, 2, 3 (layout(location = 1) out ...), as WebGL's
      * drawBuffers: one pass, several results. */
     BareImage extra_targets[BARE_MAX_TARGETS - 1];
+    BareScene scene;                    /* what the shader's ray queries hit (#include "bare_rt.glsl") */
 } BarePass;
 
 #define bare_pass(...)    bare_pass_(&(BarePass){ __VA_ARGS__ }, __FILE__, __LINE__)
@@ -514,11 +525,164 @@ typedef struct BareDraw {
     bool depth_read_only;               /* test against it, don't write it (blended things over a scene) */
     bool clear_depth;                   /* clear it to .depth_clear first (WebGL's DEPTH_BUFFER_BIT) */
     float depth_clear;                  /* 0 = 1 (far); BARE_ZERO for 0 (reversed depth) */
+    BareScene scene;                    /* what the shader's ray queries hit (#include "bare_rt.glsl") */
 } BareDraw;
 
 #define bare_draw(...)    bare_draw_(&(BareDraw){ __VA_ARGS__ }, __FILE__, __LINE__)
 #define BARE_VERTICES(array, count)  .vertices = (array), .vertex_size = (int)sizeof((array)[0]), .vertex_count = (count)
 #define BARE_INSTANCES(array, count) .instances = (array), .instance_size = (int)sizeof((array)[0]), .instance_count = (count)
+
+/* Ray tracing (bare_rt). A scene is triangles on the GPU, built into an
+ * acceleration structure once; a pass or draw given `.scene` can trace rays
+ * through it from its shader (#include "bare_rt.glsl": bare_trace, bare_occluded),
+ * so path tracing, shadows and reflections are a pass shader like any other.
+ * Needs the bare_rt library (CMake -DBARE_RT=ON, link bare_rt instead of bare:
+ * Diligent Engine on Vulkan) and a GPU with ray queries; plain bare has none of
+ * it. Elsewhere bare_ray_tracing() is false and passes with a scene are skipped. */
+typedef struct BareMesh {
+    const float    *positions;      /* x, y, z per vertex */
+    int             vertex_count;
+    const uint32_t *indices;        /* three per triangle; NULL = the vertices in threes */
+    int             index_count;
+    const float    *normals;        /* x, y, z per vertex, interpolated on hits; NULL = flat faces */
+    float           transform[12];  /* 3x4, rows (x' = t[0] x + t[1] y + t[2] z + t[3]); all 0 = identity */
+} BareMesh;
+
+bool      bare_ray_tracing(void);   /* this build and GPU can trace rays */
+BareScene bare_scene(const BareMesh *meshes, int count);   /* copied; mesh i is hit.mesh == i in shaders */
+/* Moves mesh `mesh` (12 floats as BareMesh.transform; NULL = identity).
+ * Cheap: only the top level is rebuilt, once a frame whatever moved. */
+void      bare_scene_move(BareScene scene, int mesh, const float *transform);
+void      bare_scene_free(BareScene scene);
+
+/* A 64x64 blue-noise texture (four independent patterns in r, g, b, a;
+ * nearest, repeating), made once on first use. For sampling in shaders: per-
+ * pixel error comes out evenly spread and high-frequency, which blurs and
+ * denoisers remove far better than white noise. shaders/bare_noise.glsl reads
+ * it (bare_blue, bare_blue2). Bare owns it: don't free it. */
+BareImage bare_blue_noise(void);
+
+/* Compute shaders (WebGPU's compute passes): a shader that runs over a grid of
+ * threads instead of the pixels of a target, reading inputs and buffers and
+ * writing any pixel of its outputs (imageStore) or any element of its
+ * read-write buffers. For simulations, reductions, histograms, neural networks.
+ *
+ *   BareImage field = bare_canvas(.width = 512, .height = 512, .format = BARE_RGBA16F, .storage = true);
+ *   bare_compute(.shader = step, .inputs = { prev }, .outputs = { field }, BARE_PARAMS(p));
+ *
+ * The .glsl (compiled by bare_add_shaders like the others; it's a compute
+ * shader because it declares local_size_x) binds, as SDL's GPU API has it:
+ *
+ *   layout(local_size_x = 8, local_size_y = 8) in;
+ *   layout(set = 0, binding = 0) uniform sampler2D u_prev;                  // .inputs, then
+ *   layout(std430, set = 0, binding = 1) readonly buffer W { float w[]; };  // .buffers after them
+ *   layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D o_field; // .outputs, then
+ *   layout(std430, set = 1, binding = 1) buffer Sum { uint total; };        // .rw_buffers after them
+ *   layout(set = 2, binding = 0) uniform Params { vec4 k; };                 // .params
+ *
+ * Output formats: rgba8 (BARE_RGBA8), rgba16f, rg16f, r16f, rgba32f.
+ * Work runs in call order with passes and draws, so a pass can read what a
+ * compute wrote just before it. */
+typedef uint32_t BareBuffer;   /* GPU memory for compute shaders; 0 = none */
+
+/* `size` bytes (a multiple of 4, up to 1 GB), filled from `data` (NULL: zeros). */
+BareBuffer bare_buffer(int size, const void *data);
+void       bare_buffer_update(BareBuffer buffer, int offset, const void *data, int size);   /* copied */
+void       bare_buffer_free(BareBuffer buffer);
+
+#define BARE_MAX_STORAGE 8   /* buffers, outputs and rw_buffers each */
+
+typedef struct BareCompute {
+    BareShader shader;                       /* a compute shader */
+    BareImage  inputs[BARE_MAX_INPUTS];      /* sampled: set 0, bindings 0, 1, ... */
+    BareBuffer buffers[BARE_MAX_STORAGE];    /* read-only: set 0, after the shader's inputs */
+    BareImage  outputs[BARE_MAX_STORAGE];    /* .storage canvases: set 1, bindings 0, 1, ... */
+    BareBuffer rw_buffers[BARE_MAX_STORAGE]; /* read-write: set 1, after the shader's outputs */
+    const void *params;                      /* the uniform block (std140), copied; see BARE_PARAMS */
+    int        params_size;
+    int        groups[3];                    /* workgroups to run; 0 = enough to cover outputs[0]
+                                                (x and y), 1 (z) */
+} BareCompute;
+
+#define bare_compute(...) bare_compute_(&(BareCompute){ __VA_ARGS__ }, __FILE__, __LINE__)
+
+/* Denoising: a path traced picture at a sample or two a pixel is mostly grain.
+ * The trace shader includes shaders/bare_denoise.glsl and writes, besides the
+ * light it found, what the denoiser needs to know about the surface each pixel
+ * shows (its guides: bare_denoise_write fills all five targets); one call
+ * then turns them into a clean picture, kept from frame to frame:
+ *
+ *   BareDenoiseGuides g = { 0 };
+ *   bare_denoise_guides(&g, w, h);                     // again on resize
+ *   ...
+ *   bare_pass(.target = g.diffuse, .extra_targets = { g.surface, g.depth_motion, g.albedo, g.emission },
+ *             .shader = trace, .scene = scene, BARE_PARAMS(p));
+ *   BareImage clean = bare_denoise(.guides = g);       // an RGBA16F canvas, linear HDR: tone map it
+ *
+ * Bare's own denoiser (docs/DENOISER.md) accumulates each surface's light over
+ * frames, following it by the motion vectors, drops history where the
+ * lighting changed (a moving shadow) and refills just-uncovered pixels, blurs
+ * by how far the light travelled (contact shadows stay sharp), and resolves
+ * with temporal antialiasing. It traces nothing, so it denoises any noisy
+ * signal given as guides. It keeps 15 canvases per call site (or .id),
+ * rebuilt when the guides' size changes and freed when the call isn't made
+ * for a frame.
+ *
+ * Another denoiser (your own, or a vendor's) plugs in as a BareDenoiser:
+ * bare_denoise(.guides = g, .denoiser = &mine) calls mine.run each frame
+ * with the same guides and a state pointer of its own. */
+typedef struct BareDenoiseGuides {
+    BareImage diffuse;        /* RGBA16F: light from the surface / its albedo; a = distance to what the first
+                                 bounce hit (0 = nothing) */
+    BareImage surface;        /* RGBA16F: normal (octahedral, 2), roughness, surface id (0 = nothing: sky) */
+    BareImage depth_motion;   /* RGBA32F: view depth, motion to last frame (pixels, 2), last frame's depth */
+    BareImage albedo;         /* RGBA16F: albedo (the light is multiplied by it again at the end) */
+    BareImage emission;       /* RGBA16F: light the surface gives off, added unfiltered */
+} BareDenoiseGuides;
+
+/* (Re)makes the five canvases at this size (freeing those already in *g);
+ * width or height 0 frees them. */
+void bare_denoise_guides(BareDenoiseGuides *g, int width, int height);
+
+typedef enum BareDenoiseView {   /* what bare_denoise returns, for tuning */
+    BARE_DENOISE_RESULT = 0,     /* default: the clean picture */
+    BARE_DENOISE_NOISY,          /* the guides recombined, unfiltered */
+    BARE_DENOISE_HISTORY,        /* frames of history per pixel: black none, white the most */
+    BARE_DENOISE_VARIANCE,       /* the noise left after accumulation */
+    BARE_DENOISE_HIT_DISTANCE,   /* how far the light travelled: dark = close (blurred little) */
+    BARE_DENOISE_MOTION          /* motion vectors as colour */
+} BareDenoiseView;
+
+typedef struct BareDenoiseInput {   /* what a denoiser is given each frame */
+    BareDenoiseGuides guides;
+    int      width, height;         /* the guides' size */
+    bool     reset;                 /* forget the history (a camera cut) */
+    float    strength;              /* 1 by default; < 1 sharper and noisier, > 1 smoother */
+    BareDenoiseView view;
+    uint32_t frame;                 /* counts this state's frames, from 0 */
+} BareDenoiseInput;
+
+typedef struct BareDenoiser {
+    const char *name;
+    void *user;
+    /* Called from bare_denoise. *state starts NULL: keep what you need there
+     * (canvases, shaders). Queue passes, draws or computes, and return the
+     * clean picture (a canvas the guides' size). */
+    BareImage (*run)(void *user, void **state, const BareDenoiseInput *in);
+    /* The call site went a frame unused, or the window closed: free *state. */
+    void (*free_state)(void *user, void *state);
+} BareDenoiser;
+
+typedef struct BareDenoise {
+    BareId id;                    /* 0 = this call site (two denoised pictures: give them ids) */
+    BareDenoiseGuides guides;     /* written this frame */
+    bool reset;                   /* forget the history (a camera cut, a different scene) */
+    float strength;               /* 0 = default 1 */
+    BareDenoiseView view;
+    const BareDenoiser *denoiser; /* NULL = Bare's own */
+} BareDenoise;
+
+#define bare_denoise(...) bare_denoise_(&(BareDenoise){ __VA_ARGS__ }, __FILE__, __LINE__)
 
 /* ------------------------------------------------------------------------ */
 /* Elements                                                                 */
@@ -1191,6 +1355,8 @@ BareState bare_box_(const BareBox *box, const char *file, int line);
 BareImage bare_canvas_(const BareCanvas *canvas);
 void      bare_pass_(const BarePass *pass, const char *file, int line);
 void      bare_draw_(const BareDraw *draw, const char *file, int line);
+void      bare_compute_(const BareCompute *compute, const char *file, int line);
+BareImage bare_denoise_(const BareDenoise *denoise, const char *file, int line);
 int       bare_open_(const BareBox *box, const char *file, int line);   /* returns 1 */
 int       bare_close_(void);                                            /* returns 0 */
 BareState bare_text_(const char *text, const BareTextStyle *style, const char *file, int line);

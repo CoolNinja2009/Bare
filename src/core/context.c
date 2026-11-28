@@ -53,7 +53,10 @@ BareContext *bare_ctx_create(const BareConfig *config) {
 
 void bare_ctx_destroy(BareContext *ctx) {
     if (!ctx) return;
-    if (current == ctx) current = NULL;
+    BareContext *was = current;
+    current = ctx;             /* denoisers free their canvases through the public API */
+    bare__denoise_free(ctx);
+    current = was == ctx ? NULL : was;
     bare__arena_free(&ctx->frame);
     bare__store_free(ctx);
     bare__anim_free(ctx);
@@ -125,6 +128,7 @@ const BareDrawList *bare_ctx_end(BareContext *ctx, bool *still_animating) {
     ctx->text_redraw = false;
     if (more && still_animating) *still_animating = true;
     bare__store_evict(ctx, ctx->frame_index);
+    bare__denoise_evict(ctx);
     ctx->in_frame = false;
     ctx->frame_index++;
     return &ctx->list;

@@ -876,6 +876,120 @@ bare_draw(.target = scene, .depth = depth, .depth_read_only = true, .blend = BAR
 - A depth canvas can be an `.input` of later passes (sampled nearest; `.r` is the depth): fog, depth of field, soft
   particles. It can't be a draw's `.target` nor its own draw's input. `examples/ocean/` uses all of it.
 
+### Compute shaders
+
+A compute shader runs over a grid of threads instead of a target's pixels. It can write any pixel of its outputs and
+any element of a buffer, which is what simulations, histograms, reductions and neural networks need.
+
+```c
+BareImage field[2];                                              /* outputs must be .storage canvases */
+for (int i = 0; i < 2; i++)
+    field[i] = bare_canvas(.width = 512, .height = 320, .format = BARE_RGBA16F, .storage = true);
+BareBuffer palette = bare_buffer(sizeof colours, colours);       /* read-only data, copied */
+BareBuffer stats = bare_buffer(16, NULL);                        /* read-write, zeroed */
+BareShader step = bare_shader(&step_shader);                     /* compiled by bare_add_shaders like the others */
+
+bare_compute(.shader = step, .inputs = { field[0] }, .buffers = { palette }, .outputs = { field[1] },
+             .rw_buffers = { stats }, BARE_PARAMS(p));           /* groups default to covering outputs[0] */
+```
+
+```glsl
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;                   // this makes it a compute shader
+layout(set = 0, binding = 0) uniform sampler2D u_prev;           // .inputs, then .buffers (read-only):
+layout(std430, set = 0, binding = 1) readonly buffer Palette { vec4 palette[]; };
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D u_next;   // .outputs, then .rw_buffers:
+layout(std430, set = 1, binding = 1) buffer Stats { uint count; };
+layout(set = 2, binding = 0) uniform Params { vec4 size; };      // .params
+void main() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); ... imageStore(u_next, p, v); atomicAdd(count, 1u); }
+```
+
+`bare_buffer_update` changes part of a buffer, `bare_buffer_free` frees it. A canvas can't be both an input and an
+output of one dispatch, so ping-pong two as with passes. `examples/compute/` is reaction-diffusion stepped 12 times a
+frame, with a palette buffer and an atomic counter.
+
+### Ray tracing and path tracing (bare_rt)
+
+A shader can trace rays through your triangles, on the GPU's ray tracing hardware. It's opt-in: configure with
+`-DBARE_RT=ON` and link `bare_rt` instead of `bare`. That builds Bare on Diligent Engine (Vulkan); apps that link
+plain `bare` carry none of it. Windows with MinGW only for now.
+
+```c
+BareMesh room[2] = {
+    { .positions = floor_xyz, .vertex_count = 4, .indices = floor_idx, .index_count = 6 },
+    { .positions = ball_xyz, .vertex_count = n, .indices = ball_idx, .index_count = k, .normals = ball_nrm,
+      .transform = { 1, 0, 0, 0,  0, 1, 0, 0.5f,  0, 0, 1, 0 } },   /* 3x4 rows; all 0 = identity */
+};
+BareScene scene = bare_scene(room, 2);                          /* copied: free your arrays */
+bare_scene_move(scene, 1, new_transform);                        /* cheap: only the top level is rebuilt */
+bare_pass(.target = image, .shader = trace, .scene = scene, BARE_PARAMS(camera));
+```
+
+```glsl
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "bare_rt.glsl"                  // right after #version: bare_trace, bare_occluded, bare_random ...
+layout(location = 0) out vec4 o_color;
+void main() {
+    BareHit hit;                         // t, mesh (index into bare_scene's array), position, normal, front ...
+    if (bare_trace(origin, dir, 1e-4, 1e9, hit)) {
+        bool lit = !bare_occluded(hit.position + hit.normal * 1e-3, to_light, 0.0, 1e9);
+        ...
+    }
+}
+```
+
+- `bare_ray_tracing()` says whether this build and GPU can (Vulkan ray queries). Elsewhere passes with a `.scene`
+  are skipped, so check it and draw something else.
+- Shaders that include `bare_rt.glsl` are compiled for Vulkan only by `bare_add_shaders`.
+- Materials are yours: `hit.mesh` indexes whatever table you pass in `.params`. `bare_random`, `bare_seed` and
+  `bare_cosine_dir` are there for path tracing.
+- One sample a frame is grain: denoise it (below).
+
+### Denoising (bare_denoise)
+
+One sample a pixel is mostly grain. Bare turns it into a clean picture that holds while the camera and objects move.
+The trace shader writes five guides: the light divided by the surface's colour, and the surface's normal, depth,
+motion, albedo and emission. One call does the rest:
+
+```c
+BareDenoiseGuides g = { 0 };
+bare_denoise_guides(&g, w, h);                                   /* again when the size changes */
+...
+bare_pass(.target = g.diffuse, .extra_targets = { g.surface, g.depth_motion, g.albedo, g.emission },
+          .shader = trace, .inputs = { bare_blue_noise() }, .scene = scene, BARE_PARAMS(p));
+BareImage clean = bare_denoise(.guides = g);                     /* RGBA16F, linear HDR: tone map it */
+```
+
+```glsl
+#include "bare_noise.glsl"                // bare_blue / bare_blue2: blue-noise random numbers
+#include "bare_denoise.glsl"              // declares outputs 0-4
+...
+BareDenoiseOut o = bare_denoise_out();
+o.diffuse = light;                        // what reaches the eye, divided by the albedo
+o.hit_distance = bounce_t;                // how far the light travelled (contact shadows stay sharp)
+o.normal = hit.normal;  o.id = float(hit.mesh + 1);  o.albedo = albedo;
+o.depth = dot(hit.position - cam_pos, cam_fwd);
+o.prev_depth = dot(hit.prev_position - prev_cam_pos, prev_cam_fwd);
+o.motion = last_frames_pixel_of(hit.prev_position) - pixel;      // hit.prev_position follows bare_scene_move
+bare_denoise_write(o);
+```
+
+- Bare's denoiser keeps each surface's history for up to 64 frames and follows it with the motion vectors. Where
+  the lighting changes (a shadow moves) it starts that pixel's history again. Pixels that were just uncovered
+  borrow from their own surface. It blurs only as wide as the light travelled, and the edges are antialiased over
+  frames. It costs about 1 ms at 1280x800.
+- `.reset = true` on a camera cut. `.strength` above 1 smooths more, below 1 keeps more detail.
+  `.view = BARE_DENOISE_HISTORY` (or `_VARIANCE`, `_HIT_DISTANCE`, `_MOTION`, `_NOISY`) shows what it sees.
+- Two denoised pictures in one frame need an `.id` each. A call site's state is freed when it isn't called for a frame.
+- Through clear glass or a mirror, write the guides of the surface seen in it, with the glass's tint in the albedo.
+  That surface then gets a history of its own. `examples/pathtrace/` does this for its glass ball.
+- It traces nothing itself, so it works in plain `bare` too, on any noisy signal written as guides.
+- Your own denoiser, or a vendor's, plugs in with `bare_denoise(.guides = g, .denoiser = &mine)`. A `BareDenoiser`
+  has a `run(user, &state, input)` that queues passes or computes and returns a canvas, and a `free_state`.
+
+`bench/denoise_eval.py` scores captures against a reference (docs/DENOISER.md has the method and numbers).
+
 `examples/fluid/` is the full showcase: a GPU fluid simulation in 14 passes (Screen+'s Fluids wallpaper), and `bench/` measures it against the same simulation running in Edge.
 
 ## 14. CSS to Bare cheat sheet

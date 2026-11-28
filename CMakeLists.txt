@@ -55,6 +55,10 @@ add_library(bare_core STATIC
     src/core/scroll.c
     src/core/style.c
     src/core/gpu.c
+    src/core/compute.c
+    src/core/bluenoise.c
+    src/core/denoise.c
+    src/core/scene.c
     src/core/glass.c
     src/core/font.c
     src/core/text.c
@@ -120,33 +124,74 @@ if(BARE_BACKEND STREQUAL "SDL3")
         set(BARE_SDL3_TARGET SDL3::SDL3-static)
     endif()
 
-    add_library(bare STATIC
-        src/bare.c
-        src/backend/sdl3/platform_sdl3.c
-        src/backend/sdl3/renderer_sdl3gpu.c
-        src/backend/sdl3/sound_sdl3.c
-        src/backend/dxbc.c
-        src/backend/media_win32.c
-        src/backend/record_win32.c
-        src/picture.c
-        src/video.c
-    )
-    target_include_directories(bare PRIVATE src shaders/generated)
-    target_include_directories(bare SYSTEM PRIVATE ${stb_SOURCE_DIR})
-    target_link_libraries(bare PUBLIC bare_core PRIVATE ${BARE_SDL3_TARGET})
-    target_compile_options(bare PRIVATE ${BARE_WARNINGS})
-    if(MSVC)
-        target_compile_definitions(bare PRIVATE _CRT_SECURE_NO_WARNINGS)   # getenv, sscanf
-    endif()
-    if(WIN32)
-        # bare_window_backdrop (desktop duplication) and frameless windows (DWM corners)
-        target_sources(bare PRIVATE src/backend/backdrop_win32.c)
-        target_link_libraries(bare PRIVATE d3d11 dxgi dxguid dwmapi)
-        # bare_picture: the shell's thumbnail cache, WIC still pictures, Media Foundation video (on the GPU)
-        target_link_libraries(bare PRIVATE windowscodecs mfplat mfreadwrite mfuuid ole32 uuid shell32 gdi32)
-    else()
-        find_package(Threads REQUIRED)
-        target_link_libraries(bare PRIVATE Threads::Threads)
+    # The simple API, platform and media on the SDL3 platform. `renderer` adds the renderer's own files.
+    function(bare_add_library name)
+        add_library(${name} STATIC
+            src/bare.c
+            src/backend/sdl3/platform_sdl3.c
+            src/backend/sdl3/sound_sdl3.c
+            src/backend/dxbc.c
+            src/backend/media_win32.c
+            src/backend/record_win32.c
+            src/picture.c
+            src/video.c
+            ${ARGN}
+        )
+        target_include_directories(${name} PRIVATE src shaders/generated)
+        target_include_directories(${name} SYSTEM PRIVATE ${stb_SOURCE_DIR})
+        target_link_libraries(${name} PUBLIC bare_core PRIVATE ${BARE_SDL3_TARGET})
+        target_compile_options(${name} PRIVATE ${BARE_WARNINGS})
+        if(MSVC)
+            target_compile_definitions(${name} PRIVATE _CRT_SECURE_NO_WARNINGS)   # getenv, sscanf
+        endif()
+        if(WIN32)
+            # bare_window_backdrop (desktop duplication) and frameless windows (DWM corners)
+            target_sources(${name} PRIVATE src/backend/backdrop_win32.c)
+            target_link_libraries(${name} PRIVATE d3d11 dxgi dxguid dwmapi)
+            # bare_picture: the shell's thumbnail cache, WIC still pictures, Media Foundation video (on the GPU)
+            target_link_libraries(${name} PRIVATE windowscodecs mfplat mfreadwrite mfuuid ole32 uuid shell32 gdi32)
+        else()
+            find_package(Threads REQUIRED)
+            target_link_libraries(${name} PRIVATE Threads::Threads)
+        endif()
+    endfunction()
+
+    # bare: SDL3's GPU API. Every app links this unless it asks for ray tracing.
+    bare_add_library(bare src/backend/sdl3/renderer_sdl3gpu.c)
+
+    # bare_rt: the same Bare drawn by Diligent Engine's Vulkan backend, which
+    # adds ray tracing (bare_rt_*). Opt-in twice over: nothing of Diligent is
+    # downloaded or compiled unless BARE_RT is on, and only apps that link
+    # bare_rt instead of bare carry it.
+    option(BARE_RT "Build bare_rt (Diligent Engine, Vulkan, ray tracing) for apps that link it" OFF)
+    if(BARE_RT)
+        enable_language(CXX)
+        if(MINGW)   # Diligent only skips ATL-only code for MinGW when it sees the MinGW Makefiles generator
+            set(MINGW_BUILD TRUE CACHE INTERNAL "Building with MinGW")
+        endif()
+        foreach(off DIRECT3D11 DIRECT3D12 OPENGL WEBGPU METAL ARCHIVER GLSLANG HLSL)
+            set(DILIGENT_NO_${off} ON CACHE BOOL "" FORCE)
+        endforeach()
+        set(DILIGENT_INSTALL_CORE OFF CACHE BOOL "" FORCE)
+        set(DILIGENT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(DiligentCore
+            GIT_REPOSITORY https://github.com/DiligentGraphics/DiligentCore.git
+            GIT_TAG v2.5.6
+            GIT_SHALLOW TRUE
+            GIT_CONFIG core.longpaths=true
+            GIT_SUBMODULES ThirdParty/SPIRV-Cross ThirdParty/SPIRV-Headers ThirdParty/Vulkan-Headers
+                           ThirdParty/volk ThirdParty/xxHash
+            EXCLUDE_FROM_ALL)
+        FetchContent_MakeAvailable(DiligentCore)
+        bare_add_library(bare_rt src/backend/diligent/renderer_diligent.c src/backend/diligent/scene_diligent.c src/backend/diligent/dg_defaults.cpp
+                                 src/backend/spirv_names.c)
+        set_target_properties(bare_rt PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+        if(NOT MSVC)   # Diligent's C headers have stray semicolons and wide enum values
+            set_source_files_properties(src/backend/diligent/renderer_diligent.c src/backend/diligent/scene_diligent.c
+                                        PROPERTIES COMPILE_OPTIONS -Wno-pedantic)
+        endif()
+        target_compile_definitions(bare_rt PRIVATE BARE_RENDERER_DILIGENT=1)
+        target_link_libraries(bare_rt PRIVATE Diligent-GraphicsEngineVk-static)
     endif()
 else()
     message(FATAL_ERROR "Unknown BARE_BACKEND '${BARE_BACKEND}'")
@@ -173,6 +218,12 @@ endif()
 
 # Apps' own shaders for canvas passes: bare_add_shaders() (cmake/BareShaders.cmake).
 include(${PROJECT_SOURCE_DIR}/cmake/BareShaders.cmake)
+
+# Bare's own denoiser (bare_denoise): its passes, header committed like the others.
+bare_add_shaders(bare_core OUTPUT ${PROJECT_SOURCE_DIR}/shaders/generated/denoise_shaders.h
+                 SOURCES shaders/denoise/denoise_prepass.glsl shaders/denoise/denoise_temporal.glsl
+                         shaders/denoise/denoise_fix.glsl shaders/denoise/denoise_blur.glsl
+                         shaders/denoise/denoise_resolve.glsl)
 
 # ---------------------------------------------------------------------------
 if(BARE_BUILD_TESTS)

@@ -1,0 +1,223 @@
+#version 460
+// One sample for every pixel, written as bare_denoise's guides: the light
+// leaving the surface the pixel shows (divided by its albedo), how far the
+// first bounce went, the surface's normal, depth, id and motion since last
+// frame, its albedo and anything it emits.
+//
+// Glass is seen through: the camera ray refracts through the glass ball and
+// the guides describe the surface behind it (the ball's tint in the albedo,
+// the distance travelled as the depth), so the denoiser accumulates that
+// surface like any other; the light the ball reflects goes in as emission.
+//
+// Path traced (mode 0): diffuse, rough metal and glass, next-event estimation
+// on the ceiling light, Russian roulette after three bounces. Ray traced
+// (mode 1): four light samples + shadow rays per diffuse hit, mirrors and
+// glass followed, a flat ambient instead of bounced light.
+// The first bounce takes its random numbers from blue noise; deeper ones from PCG.
+#extension GL_GOOGLE_include_directive : require
+#include "bare_rt.glsl"
+#include "bare_noise.glsl"
+#include "bare_denoise.glsl"
+
+layout(set = 2, binding = 0) uniform sampler2D u_blue;
+
+#define MESHES 9
+layout(set = 3, binding = 0) uniform Params {
+    vec4 cam_pos;      // xyz, w = tan(fov / 2)
+    vec4 cam_right, cam_up, cam_fwd;
+    vec4 prev_pos, prev_right, prev_up, prev_fwd;   // last frame's camera
+    vec4 frame;        // x frame number, y mode, z bounces
+    vec4 size;         // xy pixels
+    vec4 light_corner, light_u, light_v;   // the area light: a parallelogram
+    vec4 albedo[MESHES];                   // rgb, w = kind (0 diffuse, 1 metal, 2 glass)
+    vec4 emission[MESHES];                 // rgb radiance, w = metal roughness
+};
+#include "camera.glsl"
+
+const float PI = 3.14159265359;
+const vec3 SKY = vec3(0.02, 0.022, 0.03);
+
+vec3 sample_light(vec3 p, vec3 n, vec2 u) {
+    vec3 q = light_corner.xyz + light_u.xyz * u.x + light_v.xyz * u.y;
+    vec3 to = q - p;
+    float d2 = dot(to, to), d = sqrt(d2);
+    vec3 l = to / d;
+    float cos_s = dot(n, l);
+    vec3 ln = cross(light_u.xyz, light_v.xyz);
+    float area = length(ln);
+    float cos_l = abs(dot(ln / area, l));
+    if (cos_s <= 0.0 || bare_occluded(p, l, 1e-3, d - 2e-3)) return vec3(0);
+    return emission[5].rgb * cos_s * cos_l * area / d2;   // mesh 5 is the light
+}
+
+vec3 sphere_dir(vec2 u) {
+    float z = u.x * 2.0 - 1.0, a = u.y * 2.0 * PI;
+    return vec3(sqrt(1.0 - z * z) * vec2(cos(a), sin(a)), z);
+}
+
+vec3 cosine_dir(vec3 n, vec2 u) {
+    vec3 t = normalize(cross(abs(n.x) > 0.5 ? vec3(0, 1, 0) : vec3(1, 0, 0), n)), b = cross(n, t);
+    float r = sqrt(u.x), a = 2.0 * PI * u.y;
+    return normalize(t * (r * cos(a)) + b * (r * sin(a)) + n * sqrt(max(1.0 - u.x, 0.0)));
+}
+
+float fresnel(float c) { return 0.04 + 0.96 * pow(1.0 - c, 5.0); }   // glass, ior 1.5 (Schlick)
+
+// A path from o along d: the light coming back. `emissive` says whether light
+// sources it hits count (not after a diffuse bounce, which sampled them
+// directly). `first` is the distance to its first hit (0 if it escaped).
+vec3 path(vec3 o, vec3 d, bool emissive, int depth, inout uint seed, out float first) {
+    first = 0.0;
+    bool rt = frame.y > 0.5;
+    int bounces = int(frame.z);
+    vec3 L = vec3(0), tp = vec3(1);
+    for (int b = depth; b < 16 && b <= bounces; b++) {
+        BareHit h;
+        if (!bare_trace(o, d, 1e-4, 1e4, h)) {
+            L += tp * SKY;
+            break;
+        }
+        if (b == depth) first = h.t;
+        vec4 a = albedo[h.mesh], e = emission[h.mesh];
+        if (emissive) L += tp * e.rgb;
+        if (dot(e.rgb, e.rgb) > 0.0) break;   // lights don't reflect
+        vec3 p = h.position;
+        int kind = int(a.w + 0.5);
+        if (kind == 0) {
+            vec3 lp = p + h.face_normal * 1e-4;
+            if (rt) {
+                vec3 direct = vec3(0);
+                for (int k = 0; k < 4; k++) direct += sample_light(lp, h.normal, vec2(bare_random(seed), bare_random(seed)));
+                L += tp * a.rgb * (direct * 0.25 / PI + 0.06);   // + ambient for the bounces it doesn't trace
+                break;
+            }
+            L += tp * a.rgb / PI * sample_light(lp, h.normal, vec2(bare_random(seed), bare_random(seed)));
+            tp *= a.rgb;   // cosine sampling: brdf * cos / pdf = albedo
+            o = lp;
+            d = bare_cosine_dir(h.normal, seed);
+            emissive = false;
+        } else if (kind == 1) {
+            vec3 r = reflect(d, h.normal) + (rt ? 0.0 : e.w) * sphere_dir(vec2(bare_random(seed), bare_random(seed)));
+            if (dot(r, h.face_normal) <= 0.0) break;
+            tp *= a.rgb;
+            o = p + h.face_normal * 1e-4;
+            d = normalize(r);
+            emissive = true;
+        } else {
+            vec3 dn = normalize(d);
+            vec3 t = refract(dn, h.normal, h.front ? 1.0 / 1.5 : 1.5);
+            if (dot(t, t) == 0.0 || bare_random(seed) < fresnel(-dot(dn, h.normal))) {
+                d = reflect(dn, h.normal);
+                o = p + h.face_normal * 1e-4;
+            } else {
+                d = t;
+                o = p - h.face_normal * 1e-4;
+            }
+            tp *= a.rgb;
+            emissive = true;
+        }
+        if (b >= 3 && !rt) {   // Russian roulette keeps long paths unbiased and cheap
+            float keep = clamp(max(tp.r, max(tp.g, tp.b)), 0.05, 0.95);
+            if (bare_random(seed) > keep) break;
+            tp /= keep;
+        }
+    }
+    return L;
+}
+
+void main() {
+    ivec2 px = ivec2(gl_FragCoord.xy);
+    uint seed = bare_seed(uvec2(px), uint(frame.x));
+    uint fr = uint(frame.x);
+    bool rt = frame.y > 0.5;
+    vec2 jitter = bare_blue2(u_blue, px, fr, 0);   // antialiasing: the resolve averages it over frames
+    vec2 at = vec2(px) + jitter;
+    vec3 d0 = camera_dir(cam_pos, cam_right, cam_up, cam_fwd, at, size.xy);
+    // Through curved glass a tiny change of ray lands far away, so jittered
+    // rays would see a different surface every frame and never build a
+    // history: a pixel whose ray meets glass first looks through its centre.
+    BareHit h;
+    if (bare_trace(cam_pos.xyz, d0, 1e-4, 1e4, h) && int(albedo[h.mesh].w + 0.5) == 2) {
+        at = vec2(px) + 0.5;
+        d0 = camera_dir(cam_pos, cam_right, cam_up, cam_fwd, at, size.xy);
+    }
+    BareDenoiseOut o = bare_denoise_out();
+
+    // Follow the camera ray through glass (refraction only: the reflection is
+    // traced on its own and added as emission) to the surface behind it.
+    vec3 org = cam_pos.xyz, d = d0, tp = vec3(1.0), extra = vec3(0.0);
+    float travelled = 0.0;
+    int chain = 0;
+    bool hit = false;
+    for (; chain < 8; chain++) {
+        hit = bare_trace(org, d, 1e-4, 1e4, h);
+        if (!hit) break;
+        travelled += h.t;
+        if (int(albedo[h.mesh].w + 0.5) != 2) break;
+        vec3 t = refract(d, h.normal, h.front ? 1.0 / 1.5 : 1.5);
+        float f = dot(t, t) == 0.0 ? 1.0 : fresnel(-dot(d, h.normal));
+        vec3 r = reflect(d, h.normal);
+        // Follow whichever way most of the light goes (through, or reflected at
+        // grazing angles and inside the ball); trace the other once as emission.
+        bool through = f < 0.5;
+        vec3 side = h.face_normal * 1e-4;
+        float ignored, w = through ? f : 1.0 - f;
+        if (w > 0.0) extra += tp * w * albedo[h.mesh].rgb *
+                              path(h.position + (through ? side : -side), through ? r : t, true, chain + 1, seed, ignored);
+        tp *= (1.0 - w) * albedo[h.mesh].rgb;
+        org = h.position + (through ? -side : side);
+        d = through ? t : r;
+    }
+    if (!hit) {   // sky (the room is closed, so only through glass at a grazing angle)
+        o.emission = extra + (chain < 8 ? tp * SKY : vec3(0.0));
+        bare_denoise_write(o);
+        return;
+    }
+
+    // Where the surface was last frame: through glass, the point that far
+    // along the camera ray (exact for flat glass, close for the ball); seen
+    // directly, the hit point carried by its mesh's last transform.
+    vec3 p = h.position, n = h.normal;
+    vec3 seen = chain == 0 ? p : cam_pos.xyz + d0 * travelled;
+    vec3 prev = chain == 0 ? h.prev_position : seen;
+    o.depth = dot(seen - cam_pos.xyz, cam_fwd.xyz);
+    o.prev_depth = dot(prev - prev_pos.xyz, prev_fwd.xyz);
+    o.motion = camera_project(prev_pos, prev_right, prev_up, prev_fwd, prev, size.xy) - at;
+    o.normal = n;
+    o.id = float(h.mesh + 1 + 16 * chain);
+
+    vec4 a = albedo[h.mesh], e = emission[h.mesh];
+    int kind = int(a.w + 0.5);
+    o.emission = extra + tp * e.rgb;
+    if (dot(e.rgb, e.rgb) > 0.0) {   // the light itself
+        bare_denoise_write(o);
+        return;
+    }
+    vec3 lp = p + h.face_normal * 1e-4;
+    vec3 light = vec3(0.0);
+    float hit_dist = 0.0;
+    if (kind == 0) {
+        if (rt) {
+            for (int k = 0; k < 4; k++) light += sample_light(lp, n, bare_blue2(u_blue, px, fr, 4 + 2 * k)) / PI * 0.25;
+            light += vec3(0.06);
+        } else {
+            light = sample_light(lp, n, bare_blue2(u_blue, px, fr, 2)) / PI;
+            light += path(lp, cosine_dir(n, bare_blue2(u_blue, px, fr, 4)), false, chain + 1, seed, hit_dist);
+        }
+        // Direct light changes over about the distance to the light (steeply
+        // right beside it), so that bounds how far it may be blurred too.
+        vec3 lc = light_corner.xyz + 0.5 * (light_u.xyz + light_v.xyz);
+        float to_light = max(distance(p, lc) - 0.5 * length(light_u.xyz), 0.01);
+        hit_dist = hit_dist > 0.0 ? min(hit_dist, to_light) : to_light;
+        o.roughness = 1.0;
+    } else {   // metal: the glossy reflection
+        vec2 u = bare_blue2(u_blue, px, fr, 2);
+        vec3 r = reflect(d, n) + (rt ? 0.0 : e.w) * sphere_dir(u);
+        if (dot(r, h.face_normal) > 0.0) light = path(lp, normalize(r), true, chain + 1, seed, hit_dist);
+        o.roughness = e.w;
+    }
+    o.diffuse = min(light, vec3(64.0));   // only to keep half floats finite; the denoiser clamps fireflies
+    o.hit_distance = hit_dist;
+    o.albedo = tp * a.rgb;
+    bare_denoise_write(o);
+}

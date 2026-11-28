@@ -12,7 +12,13 @@ void bare__videos_stop(void);     /* video.c */
 void bare__sound_virtual(bool on); /* sound: plays follow the fixed clock, unheard */
 
 BarePlatform bare__sdl3_platform(void);
+#ifdef BARE_RENDERER_DILIGENT
+BareRenderer bare__diligent_renderer(void);   /* bare_rt: Diligent's Vulkan, with ray tracing */
+#define bare__renderer bare__diligent_renderer
+#else
 BareRenderer bare__sdl3gpu_renderer(void);
+#define bare__renderer bare__sdl3gpu_renderer
+#endif
 
 #define MAX_EVENTS 256
 
@@ -101,7 +107,7 @@ static bool window_open(int width, int height, const char *title, unsigned flags
     if (app.open) return true;
     if (!(app.zoom > 0)) app.zoom = 1;
     app.platform = bare__sdl3_platform();
-    app.renderer = bare__sdl3gpu_renderer();
+    app.renderer = bare__renderer();
     if (!app.platform.open_window(app.platform.self, (int)(width * app.zoom + 0.5f), (int)(height * app.zoom + 0.5f),
                                   title, flags)) return false;
     if (app.platform.set_drag_query) app.platform.set_drag_query(app.platform.self, drag_query, NULL);
@@ -165,6 +171,9 @@ void bare_window_minimize(void) { if (app.open && app.platform.minimize) app.pla
 void bare_window_maximize(void) { if (app.open && app.platform.maximize) app.platform.maximize(app.platform.self); }
 bool bare_window_maximized(void) {
     return app.open && app.platform.maximized && app.platform.maximized(app.platform.self);
+}
+bool bare_ray_tracing(void) {
+    return app.open && app.renderer.ray_tracing && app.renderer.ray_tracing(app.renderer.self);
 }
 void bare_window_close(void) { app.quit = true; if (app.open) app.platform.wake(app.platform.self); }
 

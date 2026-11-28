@@ -311,15 +311,38 @@ typedef struct BareImageRec {
     bool       alive, canvas;
     bool       internal;        /* Bare's own (the glyph atlas): not the app's to free */
     bool       bottom_up;       /* a canvas whose first row is the bottom of the picture */
+    bool       storage;         /* a canvas compute shaders may write */
     int        frames, frame;   /* bare_image_frames: height is one frame's; frame is the one shown */
     int32_t    next_free;
 } BareImageRec;
+
+/* One bare_denoise call site (or id) and its denoiser's state. */
+typedef struct BareDenoiseSlot {
+    uint64_t            key;
+    const BareDenoiser *denoiser;
+    void               *state;
+    uint64_t            used;        /* frame_index it was last called in */
+    uint32_t            frame;       /* calls so far (BareDenoiseInput.frame) */
+    BareImage           last;        /* what it returned last */
+} BareDenoiseSlot;
 
 typedef struct BareShaderRec {
     const BareShaderCode *code;
     bool                  alive;
     int32_t               next_free;
 } BareShaderRec;
+
+typedef struct BareBufferRec {
+    int     size;
+    bool    alive;
+    int32_t next_free;
+} BareBufferRec;
+
+typedef struct BareSceneRec {
+    int     mesh_count;
+    bool    alive;
+    int32_t next_free;
+} BareSceneRec;
 
 /* Ops in call order, with the bytes they point to (params, pixels) copied in.
  * While queued, pointers hold offsets into `data`; they become real when the
@@ -418,6 +441,11 @@ struct BareContext {
 
     BareImageRec  *images;  int image_count, image_cap, image_free;   /* by id - 1 */
     BareShaderRec *shaders; int shader_count, shader_cap, shader_free;
+    BareSceneRec  *scenes;  int scene_count, scene_cap, scene_free;
+    BareBufferRec *buffers; int buffer_count, buffer_cap, buffer_free;
+    BareImage      blue_noise;                        /* bare_blue_noise, made on first use */
+    BareDenoiseSlot *denoise; int denoise_count, denoise_cap;   /* bare_denoise's state per call site / id */
+    BareShader     denoise_shaders[8];                /* Bare's own denoiser's passes, made on first use */
     BareGpuQueue   gpu_pending, gpu_published;
 
     BareAnimSet  *anims;   int anim_count, anim_cap, anim_free;   /* pool; nodes point in by index + 1 */
@@ -515,8 +543,17 @@ BareRect bare__clip_rect(const BareElem *e);                         /* what a c
 /* gpu.c */
 void bare__gpu_publish(BareContext *ctx);       /* pending ops -> the draw list */
 void bare__gpu_free(BareContext *ctx);
+BareGpuOp *bare__gpu_op(BareContext *ctx, BareGpuOpKind kind);            /* NULL: out of memory (logged) */
+intptr_t bare__gpu_data(BareContext *ctx, const void *bytes, int size);  /* offset + 1; 0 none; -1 out of memory */
+const BareSceneRec *bare__scene(const BareContext *ctx, BareScene id);  /* NULL unless live */
 const BareImageRec *bare__image(const BareContext *ctx, BareImage id);   /* NULL unless alive */
+const BareShaderRec *bare__shader(const BareContext *ctx, BareShader id); /* NULL unless alive */
 uint32_t bare__image_reserve(BareContext *ctx, int w, int h);           /* an id for an internal texture */
+
+/* bluenoise.c */
+bool bare__blue_noise(const BareAllocator *a, uint8_t *rgba);
+void bare__denoise_evict(BareContext *ctx);   /* frees the state of call sites not used this frame */
+void bare__denoise_free(BareContext *ctx);    /* all of it (the context is ending) */   /* 64x64, four independent patterns */
 
 /* input.c */
 void bare__input_begin(BareContext *ctx);       /* hover chain from the mouse */

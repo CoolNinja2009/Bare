@@ -130,8 +130,41 @@ frosted-glass settings panel built from Bare boxes; sleeps once the fluid settle
 **Benchmark:** `bench/` against the WebGL original in Edge: same GPU cost, ~3x less CPU, ~4-5x less memory, 0 when
 idle; startup not yet a win. See bench/README.md.
 
-**Still to do:** update an existing image's pixels (video, GIF previews); read a canvas back to the CPU; compute
-shaders; passes into a sub-rectangle (scissor) of a canvas; vertex input for meshes.
+**Still to do:** read a canvas back to the CPU; passes into a sub-rectangle (scissor) of a canvas; vertex input for meshes.
+
+## [x] Ray tracing, opt-in (added by the user)
+
+Done 2026-11-27. SDL's GPU API has no ray tracing, so `-DBARE_RT=ON` builds a second library, `bare_rt`: Bare on
+Diligent Engine 2.5.6's Vulkan backend (`src/backend/diligent/`), pixel for pixel the same as the SDL renderer.
+Nothing of it is downloaded or compiled unless the option is on, and only apps linking `bare_rt` carry it.
+
+- `BareMesh`, `bare_scene`, `bare_scene_move`, `bare_scene_free`, `.scene` on passes and draws, `bare_ray_tracing()`.
+- `shaders/bare_rt.glsl`: inline ray queries (`bare_trace`, `bare_occluded`) plus PCG random and cosine directions,
+  so path tracing and ray traced shadows or reflections are ordinary pass shaders.
+- A bottom-level structure per mesh, a top level rebuilt lazily after moves, triangle and mesh storage buffers.
+
+**Example:** `examples/pathtrace/` (path traced or ray traced room, denoised by `bare_denoise`).
+**Tests:** `test_scene.c`, `test_spirv.c`.
+**Still to do:** `bare_rt` on MSVC (Diligent needs ATL), Linux, macOS (Diligent's Metal is commercial); textures and
+UVs on hits; any-hit (alpha-tested) geometry.
+
+## [x] Compute shaders and the denoiser, phases 1-2 (added by the user)
+
+Done 2026-11-28. Design and measurements: [DENOISER.md](DENOISER.md).
+
+- Compute: `bare_compute` (inputs, read-only and read-write buffers, storage canvases as outputs, groups defaulting
+  to the first output), `BareBuffer` (`bare_buffer`, `bare_buffer_update`, `bare_buffer_free`), `.storage`
+  canvases; SDL3 GPU (D3D12, Vulkan, Metal blobs) and Diligent. `examples/compute/`.
+- `BARE_MAX_TARGETS` 8; `hit.prev_position` (each scene keeps last frame's transforms, binding 19).
+- `bare_blue_noise()` (void-and-cluster, made at run time) and `shaders/bare_noise.glsl`.
+- `bare_denoise` + `bare_denoise_guides` + `shaders/bare_denoise.glsl`: Bare's own denoiser (six passes in
+  `shaders/denoise/`), state per call site, and `BareDenoiser` for plugging in another one.
+- `examples/pathtrace/` moved onto it (the SVGF is gone), with `ref` / `ballt=` / `view=` for measuring;
+  `bench/denoise_eval.py`.
+
+**Tests:** `test_gpu.c` (compute, 8 targets), `test_spirv.c` (compute bindings), `test_noise.c`, `test_denoise.c`.
+**Still to do:** phase 3 (a separate specular signal, virtual motion for reflections), phase 4 (ReSTIR GI, TAAU),
+phase 5 (DLSS Ray Reconstruction through the `BareDenoiser` hook; our own trained model).
 
 ## [x] M4: Animation system
 
@@ -438,7 +471,9 @@ needed; **beyond** = something the web can't do as easily.
 | `generateMipmap`, trilinear + anisotropic filtering | `bare_canvas(.mipmaps = true)` (rebuilt after each pass) | done |
 | 16 texture units | `BARE_MAX_INPUTS` 16 | done |
 | `devicePixelRatio` | `bare_pixel_scale()` | done |
-| `texImage2D` updates every frame (video), `readPixels`, compute | | later |
+| `texImage2D` updates every frame (video) | `bare_image_update`, `bare_video_pixels` | done |
+| WebGPU compute passes, storage buffers and textures | `bare_compute`, `bare_buffer`, `.storage` | done |
+| `readPixels` | | later |
 | **Transforms and animation** | | |
 | `transform: translate()` | `.offset` (sub-pixel smooth, children included) | done |
 | `transform: scale()` | `.scale` (drawn and hit-tested) | done |

@@ -69,7 +69,10 @@ typedef struct UserShader {
     bool           dxbc;      /* made from DXBC: its vertex half must be DXBC too */
     PassPipeline   pipes[MAX_PASS_PIPELINES];
     int            pipe_count;
+    SDL_GPUComputePipeline *cs;   /* a compute shader (bare_compute) */
 } UserShader;
+
+typedef struct StorageBuffer { SDL_GPUBuffer *buf; Uint32 size; } StorageBuffer;
 
 #define MAX_CLIP_DEPTH 64
 
@@ -105,6 +108,7 @@ typedef struct GpuRenderer {
     GlassDraw *glass;     Uint32 glass_count, glass_alloc;
     Texture   *textures;  Uint32 texture_cap;
     UserShader *shaders;  Uint32 shader_cap;
+    StorageBuffer *buffers; Uint32 buffer_cap;   /* bare_buffer, by id */
 
     const char              *capture_path;
     SDL_GPUTransferBuffer   *capture_xfer;
@@ -355,6 +359,9 @@ static void shutdown_renderer(void *self) {
     SDL_free(gpu.textures);
     for (Uint32 i = 0; i < gpu.shader_cap; i++) destroy_shader(i);
     SDL_free(gpu.shaders);
+    for (Uint32 i = 0; i < gpu.buffer_cap; i++)
+        if (gpu.buffers[i].buf) SDL_ReleaseGPUBuffer(gpu.device, gpu.buffers[i].buf);
+    SDL_free(gpu.buffers);
     for (int k = 1; k < 4; k++) SDL_ReleaseGPUSampler(gpu.device, gpu.samplers[k]);
     for (int k = 0; k < 2; k++) SDL_ReleaseGPUSampler(gpu.device, gpu.mip_samplers[k]);
     for (int k = 0; k < 4; k++)
@@ -729,7 +736,7 @@ static SDL_GPUTextureFormat depth_format(SDL_GPUTextureUsageFlags *usage) {
     return SDL_GPU_TEXTUREFORMAT_INVALID;
 }
 
-static SDL_GPUTextureFormat image_format(BareFormat f, bool renderable) {
+static SDL_GPUTextureFormat image_format(BareFormat f, bool renderable, bool storage) {
     static const SDL_GPUTextureFormat floats[] = { SDL_GPU_TEXTUREFORMAT_R16_FLOAT, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT,
                                                    SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT };
     static const SDL_GPUTextureFormat rgba8[] = { SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM };
@@ -744,7 +751,8 @@ static SDL_GPUTextureFormat image_format(BareFormat f, bool renderable) {
     case BARE_RGBA32F: list = rgba32f; n = 2; break;
     default: break;
     }
-    SDL_GPUTextureUsageFlags usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | (renderable ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : 0);
+    SDL_GPUTextureUsageFlags usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | (renderable ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : 0) |
+                                     (storage ? SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE : 0);
     for (int i = 0; i < n; i++)
         if (SDL_GPUTextureSupportsFormat(gpu.device, list[i], SDL_GPU_TEXTURETYPE_2D, usage)) return list[i];
     return SDL_GPU_TEXTUREFORMAT_INVALID;
@@ -757,8 +765,9 @@ static void create_image(SDL_GPUCommandBuffer *cmd, const BareGpuImage *im) {
     memset(t, 0, sizeof *t);
     bool depth = im->format == BARE_DEPTH;
     SDL_GPUTextureUsageFlags usage = SDL_GPU_TEXTUREUSAGE_SAMPLER |
-                                     (im->renderable ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : 0);
-    SDL_GPUTextureFormat f = depth ? depth_format(&usage) : image_format(im->format, im->renderable);
+                                     (im->renderable ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : 0) |
+                                     (im->storage && !depth ? SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE : 0);
+    SDL_GPUTextureFormat f = depth ? depth_format(&usage) : image_format(im->format, im->renderable, im->storage);
     if (f == SDL_GPU_TEXTUREFORMAT_INVALID) {
         SDL_Log("bare: no supported texture format for image %u (format %d)", (unsigned)im->id, (int)im->format);
         return;
@@ -854,17 +863,24 @@ static void destroy_shader(Uint32 id) {
     if (id >= gpu.shader_cap) return;
     UserShader *u = &gpu.shaders[id];
     for (int k = 0; k < u->pipe_count; k++) SDL_ReleaseGPUGraphicsPipeline(gpu.device, u->pipes[k].pipeline);
+    if (u->cs) SDL_ReleaseGPUComputePipeline(gpu.device, u->cs);
     if (u->fs) SDL_ReleaseGPUShader(gpu.device, u->fs);
     for (int k = 0; k < 2; k++)
         if (u->vs[k]) SDL_ReleaseGPUShader(gpu.device, u->vs[k]);
     memset(u, 0, sizeof *u);
 }
 
+static void create_compute(UserShader *u, const BareShaderCode *c);
+
 static void create_shader(const BareGpuShader *sh) {
     if (!shader_slot(sh->id)) return;
     destroy_shader(sh->id);
     const BareShaderCode *c = sh->code;
     UserShader *u = &gpu.shaders[sh->id];
+    if (c->compute) {
+        create_compute(u, c);
+        return;
+    }
     bool program = c->vert_spirv[0] || c->vert_dxil[0] || c->vert_msl[0];
     /* Both halves from DXBC or neither: D3D12 can't link one with the other. */
     bool dxbc = c->dxbc && (!program || (c->vert_dxbc[0] && c->vert_dxbc[1]));
@@ -1142,6 +1158,130 @@ static void run_pass(SDL_GPUCommandBuffer *cmd, const BareGpuPass *p, int draw) 
     update_mips(cmd, t, nt);
 }
 
+/* ---- compute (bare_compute) ------------------------------------------------ */
+
+/* SPIR-V, DXIL or MSL, as the device takes. DXBC isn't used: its strict
+ * rewrite is for ported WebGL fragment shaders. */
+static void create_compute(UserShader *u, const BareShaderCode *c) {
+    SDL_GPUShaderFormat formats = SDL_GetGPUShaderFormats(gpu.device);
+    SDL_GPUComputePipelineCreateInfo info;
+    SDL_zero(info);
+    info.entrypoint = "main";
+    if ((formats & SDL_GPU_SHADERFORMAT_SPIRV) && c->spirv) {
+        info.format = SDL_GPU_SHADERFORMAT_SPIRV, info.code = c->spirv, info.code_size = c->spirv_size;
+    } else if ((formats & SDL_GPU_SHADERFORMAT_DXIL) && c->dxil) {
+        info.format = SDL_GPU_SHADERFORMAT_DXIL, info.code = c->dxil, info.code_size = c->dxil_size;
+    } else if ((formats & SDL_GPU_SHADERFORMAT_MSL) && c->msl) {
+        info.format = SDL_GPU_SHADERFORMAT_MSL, info.code = c->msl, info.code_size = c->msl_size;
+        info.entrypoint = "main0";
+    } else {
+        SDL_Log("bare: no compute shader code this device takes");
+        return;
+    }
+    info.num_samplers = (Uint32)c->samplers;
+    info.num_readonly_storage_buffers = (Uint32)c->buffers;
+    info.num_readwrite_storage_textures = (Uint32)c->outputs;
+    info.num_readwrite_storage_buffers = (Uint32)c->rw_buffers;
+    info.num_uniform_buffers = (Uint32)c->uniform_buffers;
+    info.threadcount_x = (Uint32)c->threads[0];
+    info.threadcount_y = (Uint32)c->threads[1];
+    info.threadcount_z = (Uint32)c->threads[2];
+    u->cs = SDL_CreateGPUComputePipeline(gpu.device, &info);
+    if (!u->cs) SDL_Log("bare: compute pipeline failed: %s", SDL_GetError());
+}
+
+/* Bytes into a buffer through a transfer buffer of their own (SDL keeps it
+ * until the GPU has copied it); NULL data writes zeros. */
+static void write_buffer(SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer *buf, Uint32 offset, const void *data, Uint32 size) {
+    SDL_GPUTransferBufferCreateInfo ti = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = size };
+    SDL_GPUTransferBuffer *x = SDL_CreateGPUTransferBuffer(gpu.device, &ti);
+    if (!x) return;
+    void *dst = SDL_MapGPUTransferBuffer(gpu.device, x, false);
+    if (dst) {
+        if (data) memcpy(dst, data, size);
+        else memset(dst, 0, size);
+        SDL_UnmapGPUTransferBuffer(gpu.device, x);
+        SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTransferBufferLocation src = { .transfer_buffer = x, .offset = 0 };
+        SDL_GPUBufferRegion region = { .buffer = buf, .offset = offset, .size = size };
+        SDL_UploadToGPUBuffer(copy, &src, &region, false);
+        SDL_EndGPUCopyPass(copy);
+    }
+    SDL_ReleaseGPUTransferBuffer(gpu.device, x);
+}
+
+static StorageBuffer *buffer_at(Uint32 id) { return id < gpu.buffer_cap && gpu.buffers[id].buf ? &gpu.buffers[id] : NULL; }
+
+static void buffer_op(SDL_GPUCommandBuffer *cmd, const BareGpuOp *op) {
+    const BareGpuBuffer *b = &op->as.buffer;
+    if (op->kind == BARE_GPU_BUFFER_CREATE) {
+        if (!grow((void **)&gpu.buffers, &gpu.buffer_cap, b->id + 1, sizeof *gpu.buffers)) return;
+        StorageBuffer *sb = &gpu.buffers[b->id];
+        if (sb->buf) SDL_ReleaseGPUBuffer(gpu.device, sb->buf);
+        SDL_GPUBufferCreateInfo bi = { .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
+                                                SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, .size = (Uint32)b->size };
+        sb->buf = SDL_CreateGPUBuffer(gpu.device, &bi);
+        sb->size = sb->buf ? (Uint32)b->size : 0;
+        if (!sb->buf) SDL_Log("bare: creating a %d-byte buffer failed: %s", b->size, SDL_GetError());
+        else write_buffer(cmd, sb->buf, 0, b->data, (Uint32)b->size);
+    } else if (op->kind == BARE_GPU_BUFFER_UPDATE) {
+        StorageBuffer *sb = buffer_at(b->id);
+        if (sb && b->data && (Uint32)b->offset + (Uint32)b->size <= sb->size)
+            write_buffer(cmd, sb->buf, (Uint32)b->offset, b->data, (Uint32)b->size);
+    } else {
+        StorageBuffer *sb = buffer_at(b->id);
+        if (sb) {
+            SDL_ReleaseGPUBuffer(gpu.device, sb->buf);
+            memset(sb, 0, sizeof *sb);
+        }
+    }
+}
+
+static void run_compute(SDL_GPUCommandBuffer *cmd, const BareGpuCompute *c) {
+    if (c->shader >= gpu.shader_cap || !gpu.shaders[c->shader].cs) return;
+    SDL_GPUStorageTextureReadWriteBinding out[BARE_MAX_STORAGE];
+    SDL_GPUStorageBufferReadWriteBinding rw[BARE_MAX_STORAGE];
+    SDL_GPUBuffer *ro[BARE_MAX_STORAGE];
+    SDL_GPUTextureSamplerBinding in[BARE_MAX_INPUTS];
+    Texture *mipped[BARE_MAX_STORAGE];
+    int nm = 0;
+    SDL_zero(out);
+    SDL_zero(rw);
+    for (int i = 0; i < c->output_count; i++) {
+        Uint32 id = c->outputs[i];
+        if (id >= gpu.texture_cap || !gpu.textures[id].tex) return;
+        out[i].texture = gpu.textures[id].tex;
+        if (gpu.textures[id].levels > 1) mipped[nm++] = &gpu.textures[id];
+    }
+    for (int i = 0; i < c->rw_buffer_count; i++) {
+        StorageBuffer *sb = buffer_at(c->rw_buffers[i]);
+        if (!sb) return;
+        rw[i].buffer = sb->buf;
+    }
+    for (int i = 0; i < c->buffer_count; i++) {
+        StorageBuffer *sb = buffer_at(c->buffers[i]);
+        if (!sb) return;
+        ro[i] = sb->buf;
+    }
+    int n = SDL_min(c->input_count, BARE_MAX_INPUTS);
+    for (int i = 0; i < n; i++) {
+        Uint32 id = c->inputs[i];
+        bool ok = id && id < gpu.texture_cap && gpu.textures[id].tex;
+        in[i].texture = ok ? gpu.textures[id].tex : gpu.white;
+        in[i].sampler = ok && gpu.textures[id].sampler ? gpu.textures[id].sampler : gpu.sampler;
+    }
+    SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(cmd, out, (Uint32)c->output_count, rw,
+                                                       (Uint32)c->rw_buffer_count);
+    if (!pass) return;
+    SDL_BindGPUComputePipeline(pass, gpu.shaders[c->shader].cs);
+    if (n) SDL_BindGPUComputeSamplers(pass, 0, in, (Uint32)n);
+    if (c->buffer_count) SDL_BindGPUComputeStorageBuffers(pass, 0, ro, (Uint32)c->buffer_count);
+    if (c->params_size > 0) SDL_PushGPUComputeUniformData(cmd, 0, c->params, (Uint32)c->params_size);
+    SDL_DispatchGPUCompute(pass, (Uint32)c->groups[0], (Uint32)c->groups[1], (Uint32)c->groups[2]);
+    SDL_EndGPUComputePass(pass);
+    update_mips(cmd, mipped, nm);
+}
+
 static void run_ops(SDL_GPUCommandBuffer *cmd, const BareDrawList *list) {
     bool staged = stage_images(list);
     bool drawable = stage_draws(cmd, list);
@@ -1165,11 +1305,18 @@ static void run_ops(SDL_GPUCommandBuffer *cmd, const BareDrawList *list) {
         }
         case BARE_GPU_SHADER_CREATE: create_shader(&op->as.shader); break;
         case BARE_GPU_SHADER_DESTROY: destroy_shader(op->as.shader.id); break;
-        case BARE_GPU_PASS: run_pass(cmd, &op->as.pass, -1); break;
+        case BARE_GPU_PASS:
+            if (!op->as.pass.scene) run_pass(cmd, &op->as.pass, -1);   /* no ray queries here (bare_rt has them) */
+            break;
         case BARE_GPU_DRAW:
-            if (drawable) run_pass(cmd, &op->as.pass, draws);
+            if (drawable && !op->as.pass.scene) run_pass(cmd, &op->as.pass, draws);
             draws++;
             break;
+        case BARE_GPU_SCENE_CREATE: case BARE_GPU_SCENE_MOVE: case BARE_GPU_SCENE_DESTROY: break;
+        case BARE_GPU_BUFFER_CREATE: case BARE_GPU_BUFFER_UPDATE: case BARE_GPU_BUFFER_DESTROY:
+            buffer_op(cmd, op);
+            break;
+        case BARE_GPU_COMPUTE: run_compute(cmd, &op->as.compute); break;
         }
     }
     if (gpu.image_cap > STAGE_KEEP) {   /* released once the GPU is done with it */

@@ -86,6 +86,9 @@ typedef struct BareRenderer {
      * (NULL stops). Slow (waits for the GPU each frame): for recording video
      * (BARE_RECORD), not for normal frames. NULL if the renderer can't. */
     void (*read_frames)(void *self, BareFrameSink sink, void *user);
+    /* Whether passes and draws can trace rays through scenes (after init).
+     * NULL: never (scene ops are ignored). */
+    bool (*ray_tracing)(void *self);
 } BareRenderer;
 
 #ifdef __cplusplus

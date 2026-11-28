@@ -20,7 +20,7 @@ static BareContext *need_ctx(const char *what) {
 
 /* ---- the queue ----------------------------------------------------------- */
 
-static BareGpuOp *push_op(BareContext *ctx, BareGpuOpKind kind) {
+BareGpuOp *bare__gpu_op(BareContext *ctx, BareGpuOpKind kind) {
     BareGpuQueue *q = &ctx->gpu_pending;
     if (!bare__grow(&ctx->alloc, (void **)&q->ops, &q->cap, q->count + 1, sizeof *q->ops)) {
         bare__log(ctx, "out of memory queueing GPU work");
@@ -33,7 +33,7 @@ static BareGpuOp *push_op(BareContext *ctx, BareGpuOpKind kind) {
 }
 
 /* Copies bytes into the queue; returns their offset + 1 (0 = nothing, -1 = out of memory). */
-static intptr_t push_data(BareContext *ctx, const void *bytes, int size) {
+intptr_t bare__gpu_data(BareContext *ctx, const void *bytes, int size) {
     if (!bytes || size <= 0) return 0;
     BareGpuQueue *q = &ctx->gpu_pending;
     int at = (q->data_size + 15) & ~15;   /* keep params aligned for the renderer */
@@ -70,9 +70,21 @@ void bare__gpu_publish(BareContext *ctx) {
         BareGpuOp *op = &q->ops[i];
         if (op->kind == BARE_GPU_IMAGE_UPLOAD) op->as.image.pixels = resolve(q, op->as.image.pixels);
         if (op->kind == BARE_GPU_PASS || op->kind == BARE_GPU_DRAW) op->as.pass.params = resolve(q, op->as.pass.params);
+        if (op->kind == BARE_GPU_COMPUTE) op->as.compute.params = resolve(q, op->as.compute.params);
+        if (op->kind == BARE_GPU_BUFFER_CREATE || op->kind == BARE_GPU_BUFFER_UPDATE)
+            op->as.buffer.data = resolve(q, op->as.buffer.data);
         if (op->kind == BARE_GPU_DRAW) {
             op->as.pass.vertices = resolve(q, op->as.pass.vertices);
             op->as.pass.instances = resolve(q, op->as.pass.instances);
+        }
+        if (op->kind == BARE_GPU_SCENE_CREATE) {   /* the meshes, then the arrays each one points to */
+            BareMesh *m = (BareMesh *)resolve(q, op->as.scene.meshes);
+            op->as.scene.meshes = m;
+            for (int k = 0; m && k < op->as.scene.mesh_count; k++) {
+                m[k].positions = resolve(q, m[k].positions);
+                m[k].indices = resolve(q, m[k].indices);
+                m[k].normals = resolve(q, m[k].normals);
+            }
         }
     }
     ctx->list.ops = q->ops;
@@ -87,6 +99,8 @@ void bare__gpu_free(BareContext *ctx) {
     }
     bare__free(&ctx->alloc, ctx->images, (size_t)ctx->image_cap * sizeof *ctx->images);
     bare__free(&ctx->alloc, ctx->shaders, (size_t)ctx->shader_cap * sizeof *ctx->shaders);
+    bare__free(&ctx->alloc, ctx->scenes, (size_t)ctx->scene_cap * sizeof *ctx->scenes);
+    bare__free(&ctx->alloc, ctx->buffers, (size_t)ctx->buffer_cap * sizeof *ctx->buffers);
 }
 
 /* ---- images ---------------------------------------------------------------- */
@@ -138,11 +152,17 @@ BareImage bare_canvas_(const BareCanvas *c) {
         bare__log(ctx, "bare_canvas: unknown format %d", (int)c->format);
         return 0;
     }
-    BareGpuOp *op = push_op(ctx, BARE_GPU_IMAGE_CREATE);
+    BareGpuOp *op = bare__gpu_op(ctx, BARE_GPU_IMAGE_CREATE);
     if (!op) return 0;
     BareImage id = new_image(ctx, c->width, c->height, c->format, true);
     if (!id) { ctx->gpu_pending.count--; return 0; }
     ctx->images[id - 1].bottom_up = c->bottom_up;
+    bool storage = c->storage;
+    if (storage && c->format == BARE_DEPTH) {
+        bare__log(ctx, "bare_canvas: a BARE_DEPTH canvas can't be .storage (ignored)");
+        storage = false;
+    }
+    ctx->images[id - 1].storage = storage;
     bool mipmaps = c->mipmaps;
     if (mipmaps && c->format == BARE_DEPTH) {
         bare__log(ctx, "bare_canvas: a BARE_DEPTH canvas can't have .mipmaps (ignored)");
@@ -150,7 +170,7 @@ BareImage bare_canvas_(const BareCanvas *c) {
     }
     op->as.image = (BareGpuImage){ .id = id, .width = c->width, .height = c->height, .format = c->format,
                                    .nearest = c->nearest, .repeat = c->repeat, .renderable = true,
-                                   .mipmaps = mipmaps };
+                                   .mipmaps = mipmaps, .storage = storage };
     return id;
 }
 
@@ -161,14 +181,14 @@ BareImage bare_image_from_pixels(int width, int height, const void *rgba8) {
         bare__log(ctx, "bare_image_from_pixels: no pixels");
         return 0;
     }
-    BareGpuOp *create = push_op(ctx, BARE_GPU_IMAGE_CREATE);
+    BareGpuOp *create = bare__gpu_op(ctx, BARE_GPU_IMAGE_CREATE);
     if (!create) return 0;
     BareImage id = new_image(ctx, width, height, BARE_RGBA8, false);
     if (!id) { ctx->gpu_pending.count--; return 0; }
     BareGpuImage desc = { .id = id, .width = width, .height = height, .format = BARE_RGBA8 };
     create->as.image = desc;
-    intptr_t data = push_data(ctx, rgba8, width * height * 4);
-    BareGpuOp *upload = data > 0 ? push_op(ctx, BARE_GPU_IMAGE_UPLOAD) : NULL;   /* may move `create` */
+    intptr_t data = bare__gpu_data(ctx, rgba8, width * height * 4);
+    BareGpuOp *upload = data > 0 ? bare__gpu_op(ctx, BARE_GPU_IMAGE_UPLOAD) : NULL;   /* may move `create` */
     if (upload) {
         upload->as.image = desc;
         upload->as.image.pixels = as_offset(data);
@@ -183,15 +203,15 @@ BareImage bare_texture_(const BareTexture *t) {
         bare__log(ctx, "bare_texture: no pixels");
         return 0;
     }
-    BareGpuOp *create = push_op(ctx, BARE_GPU_IMAGE_CREATE);
+    BareGpuOp *create = bare__gpu_op(ctx, BARE_GPU_IMAGE_CREATE);
     if (!create) return 0;
     BareImage id = new_image(ctx, t->width, t->height, BARE_RGBA8, false);
     if (!id) { ctx->gpu_pending.count--; return 0; }
     BareGpuImage desc = { .id = id, .width = t->width, .height = t->height, .format = BARE_RGBA8,
                           .nearest = t->nearest, .repeat = t->repeat, .srgb = t->srgb, .mipmaps = t->mipmaps };
     create->as.image = desc;
-    intptr_t data = push_data(ctx, t->rgba8, t->width * t->height * 4);
-    BareGpuOp *upload = data > 0 ? push_op(ctx, BARE_GPU_IMAGE_UPLOAD) : NULL;   /* may move `create` */
+    intptr_t data = bare__gpu_data(ctx, t->rgba8, t->width * t->height * 4);
+    BareGpuOp *upload = data > 0 ? bare__gpu_op(ctx, BARE_GPU_IMAGE_UPLOAD) : NULL;   /* may move `create` */
     if (upload) {
         upload->as.image = desc;
         upload->as.image.pixels = as_offset(data);
@@ -223,8 +243,8 @@ bool bare_image_update(BareImage image, const void *rgba8) {
         return false;
     }
     int h = r->height * (r->frames > 1 ? r->frames : 1);
-    intptr_t data = push_data(ctx, rgba8, r->width * h * 4);
-    BareGpuOp *upload = data > 0 ? push_op(ctx, BARE_GPU_IMAGE_UPLOAD) : NULL;
+    intptr_t data = bare__gpu_data(ctx, rgba8, r->width * h * 4);
+    BareGpuOp *upload = data > 0 ? bare__gpu_op(ctx, BARE_GPU_IMAGE_UPLOAD) : NULL;
     if (!upload) return false;
     upload->as.image = (BareGpuImage){ .id = image, .width = r->width, .height = h, .format = BARE_RGBA8,
                                        .pixels = as_offset(data) };
@@ -238,7 +258,7 @@ void bare_image_free(BareImage image) {
         bare__log(ctx, "bare_image_free: image %u isn't alive (freed twice?)", (unsigned)image);
         return;
     }
-    BareGpuOp *op = push_op(ctx, BARE_GPU_IMAGE_DESTROY);
+    BareGpuOp *op = bare__gpu_op(ctx, BARE_GPU_IMAGE_DESTROY);
     if (op) op->as.image.id = image;
     BareImageRec *r = &ctx->images[image - 1];
     r->alive = false;
@@ -253,8 +273,8 @@ BareVec2 bare_image_size(BareImage image) {
 
 /* ---- shaders ------------------------------------------------------------- */
 
-static const BareShaderRec *shader_rec(const BareContext *ctx, BareShader id) {
-    if (id == 0 || id > (uint32_t)ctx->shader_count) return NULL;
+const BareShaderRec *bare__shader(const BareContext *ctx, BareShader id) {
+    if (!ctx || id == 0 || id > (uint32_t)ctx->shader_count) return NULL;
     const BareShaderRec *r = &ctx->shaders[id - 1];
     return r->alive ? r : NULL;
 }
@@ -265,7 +285,11 @@ BareShader bare_shader(const BareShaderCode *code) {
     if (!code || !(code->spirv || code->dxil || code->msl) || code->samplers < 0 ||
         code->samplers > BARE_MAX_INPUTS || code->uniform_buffers < 0 || code->uniform_buffers > 1 ||
         code->vert_uniform_buffers < 0 || code->vert_uniform_buffers > 1 || code->vert_inputs < 0 ||
-        code->vert_inputs > 16 || code->vert_samplers < 0 || code->vert_samplers > BARE_MAX_INPUTS) {
+        code->vert_inputs > 16 || code->vert_samplers < 0 || code->vert_samplers > BARE_MAX_INPUTS ||
+        (code->compute && (code->buffers < 0 || code->buffers > BARE_MAX_STORAGE || code->outputs < 0 ||
+                           code->outputs > BARE_MAX_STORAGE || code->rw_buffers < 0 ||
+                           code->rw_buffers > BARE_MAX_STORAGE || code->threads[0] < 1 || code->threads[1] < 1 ||
+                           code->threads[2] < 1))) {
         bare__log(ctx, "bare_shader: not valid shader code (use the header bare_add_shaders generates)");
         return 0;
     }
@@ -279,7 +303,7 @@ BareShader bare_shader(const BareShaderCode *code) {
             return 0;
         index = ctx->shader_count++;
     }
-    BareGpuOp *op = push_op(ctx, BARE_GPU_SHADER_CREATE);
+    BareGpuOp *op = bare__gpu_op(ctx, BARE_GPU_SHADER_CREATE);
     if (!op) return 0;
     ctx->shaders[index] = (BareShaderRec){ .code = code, .alive = true };
     op->as.shader = (BareGpuShader){ .id = (uint32_t)(index + 1), .code = code };
@@ -289,11 +313,11 @@ BareShader bare_shader(const BareShaderCode *code) {
 void bare_shader_free(BareShader shader) {
     BareContext *ctx = bare_ctx_current();
     if (!ctx || shader == 0) return;
-    if (!shader_rec(ctx, shader)) {
+    if (!bare__shader(ctx, shader)) {
         bare__log(ctx, "bare_shader_free: shader %u isn't alive (freed twice?)", (unsigned)shader);
         return;
     }
-    BareGpuOp *op = push_op(ctx, BARE_GPU_SHADER_DESTROY);
+    BareGpuOp *op = bare__gpu_op(ctx, BARE_GPU_SHADER_DESTROY);
     if (op) op->as.shader.id = shader;
     BareShaderRec *r = &ctx->shaders[shader - 1];
     r->alive = false;
@@ -343,7 +367,7 @@ static const BareShaderRec *check_common(BareContext *ctx, const char *what, con
             }
         }
     }
-    const BareShaderRec *sh = shader_rec(ctx, shader);
+    const BareShaderRec *sh = bare__shader(ctx, shader);
     if (!sh) {
         bare__log(ctx, "%s at %s:%d: .shader isn't a live shader (from bare_shader)", what, file, line);
         return NULL;
@@ -384,7 +408,7 @@ static const BareShaderRec *check_common(BareContext *ctx, const char *what, con
 static BareGpuPass *queue(BareContext *ctx, BareGpuOpKind kind, BareImage target, const BareImage *extra_targets,
                           BareShader shader, const BareImage *inputs, int samplers, intptr_t params,
                           int params_size, BareBlend blend) {
-    BareGpuOp *op = push_op(ctx, kind);
+    BareGpuOp *op = bare__gpu_op(ctx, kind);
     if (!op) return NULL;
     BareGpuPass *g = &op->as.pass;
     g->target = target;
@@ -398,6 +422,12 @@ static BareGpuPass *queue(BareContext *ctx, BareGpuOpKind kind, BareImage target
     return g;
 }
 
+static bool valid_scene(BareContext *ctx, const char *what, const char *file, int line, BareScene scene) {
+    if (!scene || bare__scene(ctx, scene)) return true;
+    bare__log(ctx, "%s at %s:%d: .scene isn't a live scene (from bare_scene)", what, file, line);
+    return false;
+}
+
 static bool valid_blend(BareBlend b) { return b >= BARE_BLEND_NONE && b <= BARE_BLEND_ALPHA; }
 
 void bare_pass_(const BarePass *p, const char *file, int line) {
@@ -406,18 +436,22 @@ void bare_pass_(const BarePass *p, const char *file, int line) {
     const BareShaderRec *sh = check_common(ctx, "bare_pass", file, line, p->target, p->extra_targets, p->shader,
                                            p->inputs, p->params, p->params_size);
     if (!sh) return;
-    if (is_program(sh->code)) {
-        bare__log(ctx, "bare_pass at %s:%d: .shader has a vertex half; draw with it (bare_draw)", file, line);
+    if (is_program(sh->code) || sh->code->compute) {
+        bare__log(ctx, "bare_pass at %s:%d: .shader is a %s; use %s", file, line,
+                  sh->code->compute ? "compute shader" : "program (it has a vertex half)",
+                  sh->code->compute ? "bare_compute" : "bare_draw");
         return;
     }
     if (!valid_blend(p->blend)) {
         bare__log(ctx, "bare_pass at %s:%d: unknown .blend %d", file, line, (int)p->blend);
         return;
     }
-    intptr_t params = push_data(ctx, p->params, p->params_size);
+    if (!valid_scene(ctx, "bare_pass", file, line, p->scene)) return;
+    intptr_t params = bare__gpu_data(ctx, p->params, p->params_size);
     if (params < 0) return;
-    queue(ctx, BARE_GPU_PASS, p->target, p->extra_targets, p->shader, p->inputs, sh->code->samplers, params,
-          p->params_size, p->blend);
+    BareGpuPass *g = queue(ctx, BARE_GPU_PASS, p->target, p->extra_targets, p->shader, p->inputs,
+                           sh->code->samplers, params, p->params_size, p->blend);
+    if (g) g->scene = p->scene;
 }
 
 void bare_draw_(const BareDraw *d, const char *file, int line) {
@@ -427,7 +461,7 @@ void bare_draw_(const BareDraw *d, const char *file, int line) {
                                            d->inputs, d->params, d->params_size);
     if (!sh) return;
     const BareShaderCode *c = sh->code;
-    if (!is_program(c)) {
+    if (!is_program(c) || c->compute) {
         bare__log(ctx, "bare_draw at %s:%d: .shader has no vertex half (#ifdef BARE_VERTEX in its .glsl)", file, line);
         return;
     }
@@ -458,6 +492,7 @@ void bare_draw_(const BareDraw *d, const char *file, int line) {
             return;
         }
     }
+    if (!valid_scene(ctx, "bare_draw", file, line, d->scene)) return;
     if (d->vertex_count <= 0 && !d->clear && !d->clear_depth) return;   /* nothing to draw, as WebGL */
     if (d->instances && d->instance_count <= 0) return;
     int vslots = d->vertices ? d->vertex_size / 16 : 0, islots = d->instances ? d->instance_size / 16 : 0;
@@ -479,9 +514,9 @@ void bare_draw_(const BareDraw *d, const char *file, int line) {
                   MAX_DRAW_DATA >> 20);
         return;
     }
-    intptr_t params = push_data(ctx, d->params, d->params_size);
-    intptr_t verts = push_data(ctx, d->vertices, (int)vbytes);
-    intptr_t insts = push_data(ctx, d->instances, (int)ibytes);
+    intptr_t params = bare__gpu_data(ctx, d->params, d->params_size);
+    intptr_t verts = bare__gpu_data(ctx, d->vertices, (int)vbytes);
+    intptr_t insts = bare__gpu_data(ctx, d->instances, (int)ibytes);
     if (params < 0 || verts < 0 || insts < 0) return;
     BareGpuPass *g = queue(ctx, BARE_GPU_DRAW, d->target, d->extra_targets, d->shader, d->inputs, c->samplers,
                            params, d->params_size, d->blend);
@@ -495,6 +530,7 @@ void bare_draw_(const BareDraw *d, const char *file, int line) {
     g->strip = d->strip;
     g->clear = d->clear;
     g->flip = bare__image(ctx, d->target)->bottom_up;
+    g->scene = d->scene;
     for (int i = 0; i < 4; i++) g->clear_color[i] = d->clear_color[i];
     if (d->depth) {
         g->depth = d->depth;

@@ -27,6 +27,13 @@ bare_add_shaders(fluid OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/fluid/generated/fluid_
     fluid/shaders/bloom_prefilter.glsl fluid/shaders/bloom_blur.glsl fluid/shaders/sunrays_mask.glsl
     fluid/shaders/sunrays.glsl fluid/shaders/blur.glsl fluid/shaders/display.glsl)
 
+# Compute shaders: reaction-diffusion stepped by bare_compute.
+add_executable(compute compute/compute.c)
+target_link_libraries(compute PRIVATE bare)
+target_compile_options(compute PRIVATE ${BARE_WARNINGS})
+bare_add_shaders(compute OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/compute/generated/compute_shaders.h SOURCES
+    compute/shaders/step.glsl compute/shaders/show.glsl)
+
 # Liquid glass in motion: glass controls animated with springs and eases.
 add_executable(glass_motion glass_motion/glass_motion.c)
 target_link_libraries(glass_motion PRIVATE bare)
@@ -84,6 +91,16 @@ bare_add_shaders(ocean OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/ocean/generated/ocean_
     ocean/shaders/spray.glsl ocean/shaders/water.glsl ocean/shaders/dof.glsl ocean/shaders/motes.glsl
     ocean/shaders/detail.glsl ocean/shaders/down.glsl ocean/shaders/up.glsl
     ocean/shaders/final.glsl)
+
+# Last Train: a night train stopped at a flooded station under Tokyo, through a
+# MiniDV camcorder; walk the car, open the doors, look at the car hanging in the hall.
+add_executable(lasttrain lasttrain/lasttrain.c)
+target_link_libraries(lasttrain PRIVATE bare)
+target_compile_options(lasttrain PRIVATE ${BARE_WARNINGS})
+bare_add_shaders(lasttrain OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/lasttrain/generated/lasttrain_shaders.h SOURCES
+    lasttrain/shaders/geo.glsl lasttrain/shaders/copy.glsl lasttrain/shaders/ao.glsl lasttrain/shaders/compose.glsl
+    lasttrain/shaders/glass.glsl lasttrain/shaders/rain.glsl lasttrain/shaders/stream.glsl
+    lasttrain/shaders/down.glsl lasttrain/shaders/up.glsl lasttrain/shaders/final.glsl)
 
 # Water: a copy of the Ocean example to build on.
 add_executable(water water/water.c)
@@ -196,6 +213,35 @@ foreach(sp_app aurora koi singularity fluid matrix tunnel system rain triangles 
         endif()
     endif()
 endforeach()
+
+# With BARE_RT on: a few examples again on bare_rt (Diligent, Vulkan), to compare the two renderers.
+if(TARGET bare_rt)
+    foreach(name hello shapes glass text cards)
+        add_executable(${name}_rt ${name}.c)
+        target_link_libraries(${name}_rt PRIVATE bare_rt)
+        target_compile_options(${name}_rt PRIVATE ${BARE_WARNINGS})
+    endforeach()
+    target_compile_definitions(text_rt PRIVATE ASSETS="${BARE_EXAMPLE_ASSETS}")
+    # Canvases, passes, draws and depth: the same sources and generated shaders as the originals.
+    foreach(name fluid draw ocean compute)
+        get_target_property(sources ${name} SOURCES)
+        get_target_property(includes ${name} INCLUDE_DIRECTORIES)
+        add_executable(${name}_rt ${sources})
+        target_include_directories(${name}_rt PRIVATE ${includes})
+        target_link_libraries(${name}_rt PRIVATE bare_rt)
+        target_compile_options(${name}_rt PRIVATE ${BARE_WARNINGS})
+        if(TARGET ${name}_shaders)
+            add_dependencies(${name}_rt ${name}_shaders)
+        endif()
+    endforeach()
+    # Ray tracing: a path traced room (bare_scene, bare_rt.glsl).
+    add_executable(pathtrace pathtrace/pathtrace.c)
+    target_link_libraries(pathtrace PRIVATE bare_rt)
+    target_compile_options(pathtrace PRIVATE ${BARE_WARNINGS})
+    bare_add_shaders(pathtrace OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/pathtrace/generated/pathtrace_shaders.h
+                     SOURCES pathtrace/shaders/trace.glsl pathtrace/shaders/reference.glsl
+                             pathtrace/shaders/show.glsl)
+endif()
 
 # Every example carries Bare's icon on Windows: Explorer and the taskbar show it, and SDL gives the window the exe's
 # first icon. Kept last so it reaches every executable above.

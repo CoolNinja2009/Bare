@@ -1,6 +1,11 @@
 # Script behind bare_add_shaders(): GLSL fragment shaders (and programs, whose
 # file also has a BARE_VERTEX half) -> one C header of BareShaderCode values. Inputs: GLSLC, SHADERCROSS, SOURCES (|-separated),
-# OUT (header), WORK (scratch directory).
+# OUT (header), WORK (scratch directory), BARE_INCLUDE (Bare's shaders/: bare_rt.glsl).
+#
+# A shader that includes bare_rt.glsl (ray queries) is compiled for Vulkan 1.2
+# only: no DXIL, MSL or DXBC exist for it, so it runs on bare_rt alone.
+
+cmake_policy(SET CMP0057 NEW)   # if(IN_LIST): a -P script starts with no policies set
 
 string(REPLACE "|" ";" SOURCES "${SOURCES}")
 file(MAKE_DIRECTORY ${WORK})
@@ -31,10 +36,89 @@ foreach(src ${SOURCES})
     string(MAKE_C_IDENTIFIER ${stem} name)
     set(base ${WORK}/${name})
     get_filename_component(src_dir ${src} DIRECTORY)
+    file(READ ${src} source)
+    string(REGEX MATCH "bare_rt\\.glsl|GL_EXT_ray_query" rt "${source}")
+    set(env "")
+    set(formats spirv dxil msl)
+    if(rt)
+        set(env --target-env=vulkan1.2)
+        set(formats spirv)
+    endif()
+    # A compute shader (bare_compute): it declares its workgroup size.
+    string(REGEX MATCH "local_size_x" is_compute "${source}")
+    if(is_compute)
+        if(rt)
+            message(FATAL_ERROR "${src}: ray queries in compute shaders aren't supported yet")
+        endif()
+        set(cdefs -DBARE_COMPUTE -I${src_dir})
+        if(BARE_INCLUDE)
+            list(APPEND cdefs -I${BARE_INCLUDE})
+        endif()
+        run(${GLSLC} -fshader-stage=comp ${cdefs} -O ${src} -o ${base}.spv)
+        run(${SHADERCROSS} ${base}.spv -s SPIRV -d DXIL -t compute -o ${base}.dxil)
+        run(${SHADERCROSS} ${base}.spv -s SPIRV -d MSL -t compute -o ${base}.msl)
+        run(${SHADERCROSS} ${base}.spv -s SPIRV -d JSON -t compute -o ${base}.json)
+        file(REMOVE ${base}.dxbc)
+        run(${GLSLC} -fshader-stage=comp ${cdefs} -O0 ${src} -o ${base}_o0.spv)
+        execute_process(COMMAND ${SHADERCROSS} ${base}_o0.spv -s SPIRV -d DXBC -t compute -o ${base}.dxbc
+                        RESULT_VARIABLE dxbc_rc OUTPUT_QUIET ERROR_QUIET)
+        file(READ ${base}.json json)
+        foreach(key samplers uniform_buffers readonly_storage_textures readonly_storage_buffers
+                    readwrite_storage_textures readwrite_storage_buffers threadcount_x threadcount_y threadcount_z)
+            string(JSON ${key} GET "${json}" ${key})
+        endforeach()
+        if(readonly_storage_textures GREATER 0)
+            message(FATAL_ERROR "${src}: read-only storage images aren't supported; read inputs as sampler2D")
+        endif()
+        if(uniform_buffers GREATER 1)
+            message(FATAL_ERROR "${src}: at most one uniform block (set = 2, binding = 0)")
+        endif()
+        set(fields "")
+        foreach(fmt spirv dxil msl)
+            if(fmt STREQUAL "spirv")
+                set(ext spv)
+            else()
+                set(ext ${fmt})
+            endif()
+            bytes(${base}.${ext} b size)
+            string(APPEND text "static const unsigned char ${name}_${fmt}[${size}] = {
+    ${b}
+};
+")
+            string(APPEND fields "    .${fmt} = ${name}_${fmt}, .${fmt}_size = ${size},
+")
+        endforeach()
+        if(dxbc_rc EQUAL 0 AND EXISTS ${base}.dxbc)
+            bytes(${base}.dxbc b size)
+            string(APPEND text "static const unsigned char ${name}_dxbc[${size}] = {
+    ${b}
+};
+")
+            string(APPEND fields "    .dxbc = ${name}_dxbc, .dxbc_size = ${size},
+")
+        endif()
+        string(APPEND text "static const BareShaderCode ${name}_shader = {
+${fields}"
+            "    .samplers = ${samplers}, .uniform_buffers = ${uniform_buffers}, .compute = 1,
+"
+            "    .threads = { ${threadcount_x}, ${threadcount_y}, ${threadcount_z} },
+"
+            "    .buffers = ${readonly_storage_buffers}, .outputs = ${readwrite_storage_textures}, "
+            ".rw_buffers = ${readwrite_storage_buffers}
+};
+
+")
+        continue()
+    endif()
     set(frag_defs -DBARE_FRAGMENT -DBARE_PARAMS_SET=3 -I${src_dir})
-    run(${GLSLC} -fshader-stage=frag ${frag_defs} -O ${src} -o ${base}.spv)
-    run(${SHADERCROSS} ${base}.spv -s SPIRV -d DXIL -t fragment -o ${base}.dxil)
-    run(${SHADERCROSS} ${base}.spv -s SPIRV -d MSL -t fragment -o ${base}.msl)
+    if(BARE_INCLUDE)
+        list(APPEND frag_defs -I${BARE_INCLUDE})
+    endif()
+    run(${GLSLC} -fshader-stage=frag ${env} ${frag_defs} -O ${src} -o ${base}.spv)
+    if(NOT rt)
+        run(${SHADERCROSS} ${base}.spv -s SPIRV -d DXIL -t fragment -o ${base}.dxil)
+        run(${SHADERCROSS} ${base}.spv -s SPIRV -d MSL -t fragment -o ${base}.msl)
+    endif()
     run(${SHADERCROSS} ${base}.spv -s SPIRV -d JSON -t fragment -o ${base}.json)
     # DXBC (FXC, shader model 5.1) is what D3D12 uses when present: browsers
     # compile WebGL with FXC on Windows, so ported WebGL shaders give the same
@@ -42,9 +126,12 @@ foreach(src ${SOURCES})
     # (a * 0.6 + b * 0.6 -> 0.6 * (a + b)), which no browser does; FXC does the
     # optimizing, as for WebGL. A shader FXC can't take ships without DXBC.
     file(REMOVE ${base}.dxbc)
-    run(${GLSLC} -fshader-stage=frag ${frag_defs} -O0 ${src} -o ${base}_o0.spv)
-    execute_process(COMMAND ${SHADERCROSS} ${base}_o0.spv -s SPIRV -d DXBC -t fragment -o ${base}.dxbc
-                    RESULT_VARIABLE dxbc_rc OUTPUT_QUIET ERROR_QUIET)
+    set(dxbc_rc 1)
+    if(NOT rt)
+        run(${GLSLC} -fshader-stage=frag ${frag_defs} -O0 ${src} -o ${base}_o0.spv)
+        execute_process(COMMAND ${SHADERCROSS} ${base}_o0.spv -s SPIRV -d DXBC -t fragment -o ${base}.dxbc
+                        RESULT_VARIABLE dxbc_rc OUTPUT_QUIET ERROR_QUIET)
+    endif()
     file(READ ${base}.json json)
     string(JSON samplers GET "${json}" samplers)
     string(JSON uniforms GET "${json}" uniform_buffers)
@@ -63,22 +150,27 @@ foreach(src ${SOURCES})
         else()
             set(ext ${fmt})
         endif()
-        bytes(${base}.${ext} b size)
-        set(${fmt}_size ${size})
-        string(APPEND text "static const unsigned char ${name}_${fmt}[${size}] = {\n    ${b}\n};\n")
+        if(fmt IN_LIST formats)
+            bytes(${base}.${ext} b size)
+            set(${fmt}_size ${size})
+            set(${fmt}_ref ${name}_${fmt})
+            string(APPEND text "static const unsigned char ${name}_${fmt}[${size}] = {\n    ${b}\n};\n")
+        else()
+            set(${fmt}_size 0)
+            set(${fmt}_ref 0)
+        endif()
     endforeach()
-    set(dxbc_ref "0, 0")   # 0, not NULL: bare.h has no <stddef.h>
+    set(dxbc_ref "")   # .dxbc only when there is some
     if(dxbc_rc EQUAL 0 AND EXISTS ${base}.dxbc)
         bytes(${base}.dxbc b size)
         string(APPEND text "static const unsigned char ${name}_dxbc[${size}] = {\n    ${b}\n};\n")
-        set(dxbc_ref "${name}_dxbc, ${size}")
+        set(dxbc_ref ", .dxbc = ${name}_dxbc, .dxbc_size = ${size}")
     endif()
     # A program (bare_draw): the file has a vertex half too. It's compiled as
     # written and again with gl_Position.y negated, for bottom_up canvases
     # (WebGL's clip space there): the source's main() renamed and wrapped.
-    file(READ ${src} source)
     string(FIND "${source}" "BARE_VERTEX" is_program)
-    set(vert_ref ", { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, 0, 0, 0")   # a pass shader: no vertex half
+    set(vert_ref "")   # a pass shader: no vertex half
     if(NOT is_program EQUAL -1)
         string(REGEX MATCH "^[^\n]*#version[^\n]*\n" version_line "${source}")
         if(NOT version_line)
@@ -89,6 +181,9 @@ foreach(src ${SOURCES})
         file(WRITE ${base}_flip.glsl "${version_line}#define main bare_user_main\n#line 2\n${body}\n"
              "#undef main\nvoid main() { bare_user_main(); gl_Position.y = -gl_Position.y; }\n")
         set(vdefs -DBARE_VERTEX -DBARE_PARAMS_SET=1 -I${src_dir})
+        if(BARE_INCLUDE)
+            list(APPEND vdefs -I${BARE_INCLUDE})
+        endif()
         set(lists spirv dxil msl dxbc)
         foreach(k 0 1)
             if(k EQUAL 0)
@@ -97,13 +192,16 @@ foreach(src ${SOURCES})
                 set(vsrc ${base}_flip.glsl)
             endif()
             set(vb ${base}_vert${k})
-            run(${GLSLC} -fshader-stage=vert ${vdefs} -O ${vsrc} -o ${vb}.spv)
-            run(${SHADERCROSS} ${vb}.spv -s SPIRV -d DXIL -t vertex -o ${vb}.dxil)
-            run(${SHADERCROSS} ${vb}.spv -s SPIRV -d MSL -t vertex -o ${vb}.msl)
+            run(${GLSLC} -fshader-stage=vert ${env} ${vdefs} -O ${vsrc} -o ${vb}.spv)
             file(REMOVE ${vb}.dxbc)
-            run(${GLSLC} -fshader-stage=vert ${vdefs} -O0 ${vsrc} -o ${vb}_o0.spv)
-            execute_process(COMMAND ${SHADERCROSS} ${vb}_o0.spv -s SPIRV -d DXBC -t vertex -o ${vb}.dxbc
-                            RESULT_VARIABLE vdxbc_rc OUTPUT_QUIET ERROR_QUIET)
+            set(vdxbc_rc 1)
+            if(NOT rt)
+                run(${SHADERCROSS} ${vb}.spv -s SPIRV -d DXIL -t vertex -o ${vb}.dxil)
+                run(${SHADERCROSS} ${vb}.spv -s SPIRV -d MSL -t vertex -o ${vb}.msl)
+                run(${GLSLC} -fshader-stage=vert ${vdefs} -O0 ${vsrc} -o ${vb}_o0.spv)
+                execute_process(COMMAND ${SHADERCROSS} ${vb}_o0.spv -s SPIRV -d DXBC -t vertex -o ${vb}.dxbc
+                                RESULT_VARIABLE vdxbc_rc OUTPUT_QUIET ERROR_QUIET)
+            endif()
             if(k EQUAL 0)
                 run(${SHADERCROSS} ${vb}.spv -s SPIRV -d JSON -t vertex -o ${vb}.json)
                 file(READ ${vb}.json vjson)
@@ -120,10 +218,15 @@ foreach(src ${SOURCES})
                 else()
                     set(ext ${fmt})
                 endif()
-                bytes(${vb}.${ext} b size)
-                string(APPEND text "static const unsigned char ${name}_vert${k}_${fmt}[${size}] = {\n    ${b}\n};\n")
-                set(${fmt}_ref${k} "${name}_vert${k}_${fmt}")
-                set(${fmt}_size${k} ${size})
+                if(fmt IN_LIST formats)
+                    bytes(${vb}.${ext} b size)
+                    string(APPEND text "static const unsigned char ${name}_vert${k}_${fmt}[${size}] = {\n    ${b}\n};\n")
+                    set(${fmt}_ref${k} "${name}_vert${k}_${fmt}")
+                    set(${fmt}_size${k} ${size})
+                else()
+                    set(${fmt}_ref${k} 0)
+                    set(${fmt}_size${k} 0)
+                endif()
             endforeach()
             if(vdxbc_rc EQUAL 0 AND EXISTS ${vb}.dxbc)
                 bytes(${vb}.dxbc b size)
@@ -135,13 +238,17 @@ foreach(src ${SOURCES})
                 set(dxbc_size${k} 0)
             endif()
         endforeach()
-        string(CONCAT vert_ref ",\n    { ${spirv_ref0}, ${spirv_ref1} }, { ${dxil_ref0}, ${dxil_ref1} }, { ${msl_ref0}, ${msl_ref1} }, "
-            "{ ${dxbc_ref0}, ${dxbc_ref1} },\n    { ${spirv_size0}, ${spirv_size1} }, { ${dxil_size0}, ${dxil_size1} }, "
-            "{ ${msl_size0}, ${msl_size1} }, { ${dxbc_size0}, ${dxbc_size1} }, ${vinputs}, ${vuniforms}, ${vsamplers}")
+        string(CONCAT vert_ref ",\n    .vert_spirv = { ${spirv_ref0}, ${spirv_ref1} }, .vert_dxil = { ${dxil_ref0}, ${dxil_ref1} }, "
+            ".vert_msl = { ${msl_ref0}, ${msl_ref1} }, .vert_dxbc = { ${dxbc_ref0}, ${dxbc_ref1} },\n"
+            "    .vert_spirv_size = { ${spirv_size0}, ${spirv_size1} }, .vert_dxil_size = { ${dxil_size0}, ${dxil_size1} }, "
+            ".vert_msl_size = { ${msl_size0}, ${msl_size1} }, .vert_dxbc_size = { ${dxbc_size0}, ${dxbc_size1} },\n"
+            "    .vert_inputs = ${vinputs}, .vert_uniform_buffers = ${vuniforms}, .vert_samplers = ${vsamplers}")
     endif()
+    # Designated fields: BareShaderCode can grow without old headers missing initializers.
     string(APPEND text "static const BareShaderCode ${name}_shader = {\n"
-        "    ${name}_spirv, ${name}_dxil, ${name}_msl, ${spirv_size}, ${dxil_size}, ${msl_size}, "
-        "${samplers}, ${uniforms}, ${no_uv}, ${dxbc_ref}${vert_ref}\n};\n\n")
+        "    .spirv = ${spirv_ref}, .dxil = ${dxil_ref}, .msl = ${msl_ref}, .spirv_size = ${spirv_size}, "
+        ".dxil_size = ${dxil_size}, .msl_size = ${msl_size},\n"
+        "    .samplers = ${samplers}, .uniform_buffers = ${uniforms}, .no_uv = ${no_uv}${dxbc_ref}${vert_ref}\n};\n\n")
 endforeach()
 
 # Only touch the header when it changed, so unchanged shaders don't rebuild the app.
