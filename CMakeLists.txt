@@ -130,6 +130,7 @@ if(BARE_BACKEND STREQUAL "SDL3")
             src/bare.c
             src/backend/sdl3/platform_sdl3.c
             src/backend/sdl3/sound_sdl3.c
+            src/backend/sdl3/see_through_mac.c
             src/backend/dxbc.c
             src/backend/media_win32.c
             src/backend/record_win32.c
@@ -153,6 +154,9 @@ if(BARE_BACKEND STREQUAL "SDL3")
         else()
             find_package(Threads REQUIRED)
             target_link_libraries(${name} PRIVATE Threads::Threads)
+        endif()
+        if(APPLE)
+            target_link_libraries(${name} PRIVATE objc)   # see_through_mac.c: the Objective-C runtime from C
         endif()
     endfunction()
 

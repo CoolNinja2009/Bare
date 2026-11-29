@@ -16,6 +16,7 @@
 #include "bare_shaders.h"
 #include "backend/dxbc.h"
 #include <SDL3/SDL.h>
+#include "see_through.h"
 #include <string.h>
 
 typedef struct Instance {
@@ -278,6 +279,9 @@ static bool init(void *self, const BarePlatform *platform) {
         SDL_Log("bare: SDL_ClaimWindowForGPUDevice failed: %s", SDL_GetError());
         return false;
     }
+    if (SDL_GetBooleanProperty(SDL_GetWindowProperties(gpu.window), BARE__SDL3_TRANSPARENT, false) &&
+        !bare__sdl3_see_through(gpu.window))
+        SDL_Log("bare: transparent windows aren't supported here; the window is opaque");
     gpu.format = SDL_GetGPUSwapchainTextureFormat(gpu.device, gpu.window);
     ShaderCode bare_v = CODE(bare_vert, 1, 0), bare_f = CODE(bare_frag, 0, 1);
     ShaderCode glass_v = CODE(glass_vert, 1, 0), glass_f = CODE(glass_frag, 1, 1);

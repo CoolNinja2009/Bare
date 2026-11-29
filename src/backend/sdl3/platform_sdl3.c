@@ -5,6 +5,7 @@
  * Windows and points on macOS, so everything goes through to_logical. */
 #include "bare/bare_backend.h"
 #include <SDL3/SDL.h>
+#include "see_through.h"
 #include <string.h>
 #ifdef _WIN32
 #include "../backdrop.h"
@@ -103,13 +104,16 @@ static bool open_window(void *self, int width, int height, const char *title, un
     float content = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
     if (content <= 0) content = 1;
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
-    if (options & BARE_WINDOW_TRANSPARENT) flags |= SDL_WINDOW_TRANSPARENT;
+    /* No SDL_WINDOW_TRANSPARENT: SDL's GPU API refuses to claim such a window. The renderer makes it see-through
+     * after claiming it (see_through_mac.c), told by this property. */
     if (options & BARE_WINDOW_FRAMELESS) flags |= SDL_WINDOW_BORDERLESS;
     sdl.window = SDL_CreateWindow(title ? title : "Bare", (int)(width * content), (int)(height * content), flags);
     if (!sdl.window) {
         SDL_Log("bare: SDL_CreateWindow failed: %s", SDL_GetError());
         return false;
     }
+    if (options & BARE_WINDOW_TRANSPARENT)
+        SDL_SetBooleanProperty(SDL_GetWindowProperties(sdl.window), BARE__SDL3_TRANSPARENT, true);
     sdl.frameless = (options & BARE_WINDOW_FRAMELESS) != 0;
     if (sdl.frameless) {
         SDL_SetWindowHitTest(sdl.window, hit_test, NULL);
@@ -296,8 +300,10 @@ static bool translate(const SDL_Event *e, BareEvent *out) {
     case SDL_EVENT_MOUSE_WHEEL:
         out->kind = BARE_EVENT_WHEEL;
         {
-            float flip = e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
-            float x = e->wheel.x * flip, y = e->wheel.y * flip;
+            /* Taken as SDL gives them, which already follows the system's direction: macOS's natural scrolling
+             * reports SDL_MOUSEWHEEL_FLIPPED with the values flipped, and undoing that (as Bare once did) made
+             * Bare scroll the other way from every other app, unlike a browser's deltaY. */
+            float x = e->wheel.x, y = e->wheel.y;
             /* A mouse wheel moves in whole notches; touchpads (and free-spinning
              * wheels) report fractions of one, many times a second. Those are
              * followed directly instead of glided. */

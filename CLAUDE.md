@@ -159,6 +159,12 @@ then update `bench/README.md` and the **Optimizations** list below. Keep `docs/G
 
 ## Current status
 
+**2026-11-29: fixes from Screen+'s first macOS tester.** Transparent windows: SDL's GPU API refuses to claim a
+window made with `SDL_WINDOW_TRANSPARENT` (every driver), so `.transparent` never worked; the window is now made
+opaque and turned see-through after the claim (`src/backend/sdl3/see_through_mac.c`, macOS only, through the
+Objective-C runtime from C; elsewhere it logs and stays opaque). The wheel no longer undoes `SDL_MOUSEWHEEL_FLIPPED`,
+so macOS natural scrolling is followed as in a browser. Not run on a Mac yet.
+
 **2026-11-28 (later): denoiser phase 3 and upsampling (docs/DENOISER.md §0).** Seven guides (`specular`,
 `reflection_motion` added; metalness in `albedo.a`; `BARE_DENOISE_TARGETS(g)`; `bare_denoise_write` demodulates by
 base × (1 − metal) and F0). Every pass runs diffuse and specular side by side; specular follows the reflection's
