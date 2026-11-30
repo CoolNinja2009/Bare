@@ -76,6 +76,13 @@ nothing at all. Startup is not a win yet; see the optimizations in [CLAUDE.md](.
 
 Bare's own setup (pipelines, fonts, first layout) and process launch add roughly 150 ms more.
 
+**2026-11-30: the D3D12 device is made once, early.** Each `D3D12CreateDevice` costs ~150-230 ms on this
+driver, and SDL makes two (`D3D12_PrepareDriver` checks support with a throwaway device). A device is a singleton
+per adapter, so `src/backend/sdl3/d3d12_warm.c` creates SDL's device on a thread before `SDL_Init` and holds it until
+SDL has it: both of SDL's creations return at once, and the one real creation overlaps SDL's start and the window.
+`hello`, `window_open` to window shown, 5 runs (Release, GCC): **480-610 ms before, 248-282 ms after.** The floor
+now is one device creation (~200 ms, the driver's); the window itself is up at ~30 ms. `bench.ps1 start` not rerun.
+
 ### History
 
 - M5 added text (shaping when declared, a wrap pass, glyph emit, one atlas upload per frame), stb_truetype,

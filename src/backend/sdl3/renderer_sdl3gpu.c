@@ -19,6 +19,10 @@
 #include "see_through.h"
 #include <string.h>
 
+void bare__d3d12_warm_start(void);     /* d3d12_warm.c */
+void bare__d3d12_warm_wait(void);
+void bare__d3d12_warm_release(void);
+
 typedef struct Instance {
     float rect[4], radii[4], fill[4], border_color[4], shadow_color[4], shadow[4], uv[4], params[4];
 } Instance;
@@ -269,8 +273,10 @@ static bool init(void *self, const BarePlatform *platform) {
     gpu.window = platform->native(platform->self, BARE_NATIVE_SDL_WINDOW);
     if (!gpu.window) return false;
     bool debug = SDL_getenv("BARE_GPU_DEBUG") != NULL;
+    bare__d3d12_warm_wait();   /* the device SDL is about to create is alive already (d3d12_warm.c) */
     gpu.device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL | SDL_GPU_SHADERFORMAT_DXBC |
                                      SDL_GPU_SHADERFORMAT_MSL, debug, NULL);
+    bare__d3d12_warm_release();
     if (!gpu.device) {
         SDL_Log("bare: SDL_CreateGPUDevice failed: %s", SDL_GetError());
         return false;
@@ -1417,7 +1423,9 @@ static void render(void *self, const BareDrawList *list) {
     SDL_SubmitGPUCommandBuffer(cmd);
 }
 
+/* Called before the platform opens the window, so the D3D12 device is being made while SDL starts. */
 BareRenderer bare__sdl3gpu_renderer(void) {
+    bare__d3d12_warm_start();
     BareRenderer r = { .self = &gpu, .init = init, .render = render, .shutdown = shutdown_renderer,
                        .read_frames = read_frames };
     return r;

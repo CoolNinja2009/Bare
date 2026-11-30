@@ -161,7 +161,7 @@ if(BARE_BACKEND STREQUAL "SDL3")
     endfunction()
 
     # bare: SDL3's GPU API. Every app links this unless it asks for ray tracing.
-    bare_add_library(bare src/backend/sdl3/renderer_sdl3gpu.c)
+    bare_add_library(bare src/backend/sdl3/renderer_sdl3gpu.c src/backend/sdl3/d3d12_warm.c)
 
     # bare_rt: the same Bare drawn by Diligent Engine's Vulkan backend, which
     # adds ray tracing (bare_rt_*). Opt-in twice over: nothing of Diligent is

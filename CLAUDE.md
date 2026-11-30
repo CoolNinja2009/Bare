@@ -429,12 +429,11 @@ The user put M9 (sokol) and M10 (web parity) on hold. Open: the hand checks belo
 
 Ordered by impact on the "beats the browser" claim. Numbers from `bench/` on the machine above.
 
-1. **Startup (~650 ms; Edge measured 525-720 ms, so Edge can now win).** `SDL_CreateGPUDevice` alone is 350-430 ms on D3D12 (Vulkan: ~200 ms for
-   the device + ~170 ms claiming the window); SDL init + window ~25 ms; Bare's own setup and process launch ~150 ms
-   (`bench/startup.c` breaks it down). Ideas: create the GPU device on a thread while the window appears at once
-   with the background colour painted (perceived startup in tens of ms); find how much of the D3D12 time is the
-   driver vs SDL's own setup (time a raw `D3D12CreateDevice`; SDL builds internal blit pipelines); create Bare's
-   pipelines lazily or in parallel (glass only on first use); a pipeline cache.
+1. **Startup (~250-280 ms in `hello` since 2026-11-30, was ~480-610; Edge measured 525-720 ms).** SDL made the
+   D3D12 device twice (~150-230 ms each, the driver's own cost); `d3d12_warm.c` now makes it once on a thread before
+   `SDL_Init` (bench/README.md). The floor is that one creation. Ideas left: show the window at once (~30 ms) with
+   the background colour or the last session's frame painted while the device comes up; create Bare's pipelines
+   lazily (glass only on first use). `bench.ps1 start` not rerun yet.
 2. **CPU per canvas pass.** 7.8% of a core at 200 fps with ~55 passes a frame is ~7 us per pass (render pass begin,
    pipeline, samplers, uniforms, draw, SDL's barriers). Profile it; skip redundant binds. Also measure Bare's own
    per-frame cost with a continuous `hello`.
