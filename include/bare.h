@@ -1167,6 +1167,11 @@ typedef struct BareWindowOptions {
      * and following its size; no title bar, never in the taskbar. A live
      * wallpaper host passes one (Screen+: --screenplus-parent). 0 = none. */
     uintptr_t parent;
+    /* The Beater: Bare saves the window's last frame when the app quits and shows it the moment the app starts
+     * again, while the GPU comes up (~30 ms to a picture instead of ~250). The snapshot is a file in the user's
+     * cache folder, so apps that show private things (a password manager, a chat) turn it off here. BARE_BEATER=0
+     * turns it off for any app. */
+    bool no_snapshot;
 } BareWindowOptions;
 #define bare_window_with(...) bare_window_with_(&(BareWindowOptions){ __VA_ARGS__ })
 bool  bare_window_with_(const BareWindowOptions *options);

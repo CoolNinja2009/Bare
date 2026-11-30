@@ -748,6 +748,13 @@ bare_box(.width = 90, .height = 90, .radius = 45, .glass = { .merge = 50 }, .off
 Glass is the most expensive thing Bare draws (each glass group copies the region it bends), so use it for a few hero
 elements, not for every list row. `examples/glass.c` and `examples/glass_motion/` are the showcases.
 
+**Instant start (the Beater):** when your app quits, Bare saves its last frame in the user's cache folder; the next
+time it starts, the window opens at once showing that picture (~30 ms) while the GPU comes up, and the live UI takes
+over a couple of hundred milliseconds later. Nothing to write: it's on by default, on every platform. The first launch
+ever has no picture yet and waits as before; so does a window whose size or DPI changed since. If your app shows
+private things (passwords, messages), keep them off the disk with `bare_window_with(..., .no_snapshot = true)`;
+`BARE_BEATER=0` turns it off for any app.
+
 **A window of glass (Windows):** `bare_window_backdrop()` is the live desktop behind the window, as an image the size
 of the window that updates by itself. Draw it first, behind everything, and every `.glass` above it bends what is
 really behind the window rather than a blur of it. Pair it with a frameless window and your own title bar:

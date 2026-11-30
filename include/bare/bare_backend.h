@@ -71,6 +71,10 @@ typedef struct BarePlatform {
     bool   (*set_parent)(void *self, uintptr_t parent);
     /* Platforms that own the main loop set this; others leave it NULL. */
     void   (*run)(void *self, void (*frame)(void *ctx), void *ctx);
+    /* The Beater (src/beater.c): shows the still hidden window at once with this picture (physical pixels, rows
+     * top first), drawn without the GPU, before the renderer claims the window. False, and the window stays
+     * hidden, if the picture isn't the window's size or the platform can't. NULL if unsupported. */
+    bool   (*show_picture)(void *self, const void *pixels, int width, int height, int pitch, bool bgra);
 } BarePlatform;
 
 /* A frame as presented: rows top first, `pitch` bytes apart, 8-bit BGRA or
@@ -89,6 +93,9 @@ typedef struct BareRenderer {
     /* Whether passes and draws can trace rays through scenes (after init).
      * NULL: never (scene ops are ignored). */
     bool (*ray_tracing)(void *self);
+    /* Reads back the last frame rendered and hands it to `sink` once (waits for the GPU). For the Beater's
+     * snapshot at quit. NULL if the renderer can't. */
+    void (*last_frame)(void *self, BareFrameSink sink, void *user);
 } BareRenderer;
 
 #ifdef __cplusplus

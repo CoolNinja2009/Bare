@@ -13,6 +13,15 @@ target_include_directories(test_dxbc PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT
 target_compile_options(test_dxbc PRIVATE ${BARE_WARNINGS})
 add_test(NAME dxbc COMMAND test_dxbc)
 
+# The Beater's snapshot file (instant start), plain C.
+add_executable(test_beater test_beater.c ${PROJECT_SOURCE_DIR}/src/beater.c)
+target_include_directories(test_beater PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_compile_options(test_beater PRIVATE ${BARE_WARNINGS})
+if(MSVC)
+    target_compile_definitions(test_beater PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+add_test(NAME beater COMMAND test_beater)
+
 # BARE_RECORD's video encoder (Media Foundation on Windows), without a window or GPU.
 add_executable(test_record test_record.c ${PROJECT_SOURCE_DIR}/src/backend/record_win32.c)
 target_include_directories(test_record PRIVATE ${PROJECT_SOURCE_DIR}/src)

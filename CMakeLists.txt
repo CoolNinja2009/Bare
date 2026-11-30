@@ -128,6 +128,7 @@ if(BARE_BACKEND STREQUAL "SDL3")
     function(bare_add_library name)
         add_library(${name} STATIC
             src/bare.c
+            src/beater.c
             src/backend/sdl3/platform_sdl3.c
             src/backend/sdl3/sound_sdl3.c
             src/backend/sdl3/see_through_mac.c

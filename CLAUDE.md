@@ -63,7 +63,7 @@ int main(void) {
 include/bare.h            public API (most apps include only this)
 include/bare/             advanced headers: bare_core.h (headless ctx, draw list), bare_backend.h (interfaces)
 src/core/                 the core; no platform headers (see ARCHITECTURE §2 for the file list)
-src/bare.c                simple API on top of the core + the build-time backend
+src/bare.c                simple API on top of the core + the build-time backend; beater.c = instant start (last frame shown at launch)
 src/picture.c, video.c    background loaders (bare_picture, bare_video_load); thread.h has their lock/thread helpers
 src/backend/              media_win32.c (system decoders), record_win32.c (BARE_RECORD encoder), backdrop_win32.c
 src/backend/sdl3/         SDL3 platform + SDL3 GPU renderer
@@ -158,6 +158,17 @@ then update `bench/README.md` and the **Optimizations** list below. Keep `docs/G
 - GCC and MSVC Debug builds and headless suites passed before the final document regression; see current audit validation for the final run. MSVC reports existing CRT deprecation and Singularity C4701 warnings.
 
 ## Current status
+
+**2026-11-30: startup.** D3D12 device made once, early (`src/backend/sdl3/d3d12_warm.c`): `hello` shows its window
+at ~250-280 ms instead of 480-610. Then **the Beater** (`src/beater.c`, the user's name for it): the last frame is
+saved at quit (`BareRenderer.last_frame`, the scene texture read back) to the user's cache folder, one file per exe +
+title, and shown at the next start through SDL's software window surface (`BarePlatform.show_picture`, GDI on
+Windows) before the GPU device exists; the first GPU frame replaces it. Off for captures / recordings / scripts /
+fixed clocks, transparent and parented windows, `.no_snapshot`, `BARE_BEATER=0`, `bare_rt` (no `last_frame` yet).
+Checked by timed screen grabs of `cards`: picture at ~45-50 ms after launch (Python's launch and polling included),
+identical to the live UI from then on, no flash at the hand-over; Windows' own open animation fades it in over
+~150 ms. `tests/test_beater.c`. Not run on macOS / Linux (SDL's window surface is there; the hand-over to the GPU
+isn't verified), `bench.ps1 start` not rerun.
 
 **2026-11-29: fixes from Screen+'s first macOS tester.** Transparent windows: SDL's GPU API refuses to claim a
 window made with `SDL_WINDOW_TRANSPARENT` (every driver), so `.transparent` never worked; the window is now made

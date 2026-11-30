@@ -132,6 +132,33 @@ static bool open_window(void *self, int width, int height, const char *title, un
 
 static void show_window(void *self) { (void)self; SDL_ShowWindow(sdl.window); }
 
+/* The Beater's picture through SDL's window surface (GDI on Windows, XShm / wl_shm, or SDL's own on macOS), then
+ * the surface is dropped: the GPU device claims the window next and must find it free. The picture stays on screen
+ * until the first GPU frame replaces it. */
+static bool show_picture(void *self, const void *pixels, int width, int height, int pitch, bool bgra) {
+    (void)self;
+#ifdef _WIN32
+    /* Plain GDI: an "accelerated" surface would make a D3D11 device first, the very wait this avoids. */
+    SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
+#endif
+    SDL_Surface *surface = SDL_GetWindowSurface(sdl.window);
+    bool ok = surface && surface->w == width && surface->h == height && SDL_LockSurface(surface);
+    if (ok) {
+        ok = SDL_ConvertPixels(width, height, bgra ? SDL_PIXELFORMAT_BGRA32 : SDL_PIXELFORMAT_RGBA32, pixels, pitch,
+                               surface->format, surface->pixels, surface->pitch);
+        SDL_UnlockSurface(surface);
+    }
+    if (ok) {
+        SDL_ShowWindow(sdl.window);
+        SDL_UpdateWindowSurface(sdl.window);
+    }
+    if (surface) SDL_DestroyWindowSurface(sdl.window);
+#ifdef _WIN32
+    SDL_ResetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION);
+#endif
+    return ok;
+}
+
 /* A child of another process's window (a wallpaper host): no frame, the
  * host's whole client area. The host resizes it; SDL sees WM_SIZE as usual. */
 static bool set_parent(void *self, uintptr_t parent) {
@@ -565,6 +592,7 @@ BarePlatform bare__sdl3_platform(void) {
         .self = &sdl,
         .open_window = open_window,
         .show_window = show_window,
+        .show_picture = show_picture,
         .close_window = close_window,
         .poll_events = poll_events,
         .wake = wake,

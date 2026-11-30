@@ -724,6 +724,30 @@ static void read_frames(void *self, BareFrameSink sink, void *user) {
     gpu.sink_user = user;
 }
 
+/* The scene texture still holds the last frame (it's blitted to the swap chain, not drawn into it). */
+static void last_frame(void *self, BareFrameSink sink, void *user) {
+    (void)self;
+    Uint32 w = gpu.scene_w, h = gpu.scene_h;
+    if (!sink || !gpu.scene || !w || !h ||
+        !ensure_xfer(&gpu.capture_xfer, &gpu.capture_cap, w * h * 4, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD))
+        return;
+    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
+    if (!cmd) return;
+    SDL_GPUCopyPass *dl = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureRegion src = { .texture = gpu.scene, .w = w, .h = h, .d = 1 };
+    SDL_GPUTextureTransferInfo dst = { .transfer_buffer = gpu.capture_xfer };
+    SDL_DownloadFromGPUTexture(dl, &src, &dst);
+    SDL_EndGPUCopyPass(dl);
+    SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (!fence) return;
+    SDL_WaitForGPUFences(gpu.device, true, &fence, 1);
+    SDL_ReleaseGPUFence(gpu.device, fence);
+    void *pixels = SDL_MapGPUTransferBuffer(gpu.device, gpu.capture_xfer, false);
+    if (!pixels) return;
+    sink(user, pixels, (int)w, (int)h, (int)w * 4, gpu.format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM);
+    SDL_UnmapGPUTransferBuffer(gpu.device, gpu.capture_xfer);
+}
+
 /* ---- images, canvases, shaders and passes -------------------------------- */
 
 /* The first format the device can sample (and render to, for canvases);
@@ -1427,6 +1451,6 @@ static void render(void *self, const BareDrawList *list) {
 BareRenderer bare__sdl3gpu_renderer(void) {
     bare__d3d12_warm_start();
     BareRenderer r = { .self = &gpu, .init = init, .render = render, .shutdown = shutdown_renderer,
-                       .read_frames = read_frames };
+                       .read_frames = read_frames, .last_frame = last_frame };
     return r;
 }

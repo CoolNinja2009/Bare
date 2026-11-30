@@ -2,6 +2,7 @@
  * of the core context and the backend chosen at build time (ARCHITECTURE §3). */
 #include "bare/bare_backend.h"
 #include "backend/record.h"
+#include "beater.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,6 +52,8 @@ static struct {
     bool          in_live;
     BareImage     backdrop;           /* bare_window_backdrop's image */
     int           backdrop_w, backdrop_h;
+    bool          no_snapshot;        /* BareWindowOptions.no_snapshot */
+    char          beater_path[1024];  /* the Beater's snapshot; empty = off */
 } app;
 
 static const char *clip_get(void *user) { (void)user; return app.platform.clipboard_get(app.platform.self); }
@@ -103,6 +106,29 @@ static void record_stop(void) {
             app.record_path ? app.record_path : "the video");
 }
 
+/* The Beater (src/beater.c): last session's final frame on screen before the GPU is up. Off for runs that must be
+ * the same every time (captures, recordings, scripts), see-through windows and windows inside another program. */
+static void beater_show(const char *title, unsigned flags, uintptr_t parent) {
+    const char *off = getenv("BARE_BEATER");
+    if (app.no_snapshot || (off && !strcmp(off, "0")) || (flags & BARE_WINDOW_TRANSPARENT) || parent ||
+        getenv("BARE_CAPTURE") || getenv("BARE_RECORD") || getenv("BARE_FIXED_DT") || getenv("BARE_EVENTS") ||
+        !app.platform.show_picture || !app.renderer.last_frame ||
+        !bare__beater_path(title, app.beater_path, sizeof app.beater_path)) {
+        app.beater_path[0] = 0;
+        return;
+    }
+    int w = 0, h = 0;
+    bool bgra = false;
+    void *pixels = bare__beater_load(app.beater_path, &w, &h, &bgra);
+    if (pixels && app.platform.show_picture(app.platform.self, pixels, w, h, w * 4, bgra)) app.shown = true;
+    free(pixels);
+}
+
+static void beater_sink(void *user, const void *pixels, int width, int height, int pitch, bool bgra) {
+    (void)user;
+    bare__beater_save(app.beater_path, pixels, width, height, pitch, bgra);
+}
+
 static bool window_open(int width, int height, const char *title, unsigned flags, uintptr_t parent) {
     if (app.open) return true;
     if (!(app.zoom > 0)) app.zoom = 1;
@@ -116,6 +142,7 @@ static bool window_open(int width, int height, const char *title, unsigned flags
         app.platform.close_window(app.platform.self);
         return false;
     }
+    beater_show(title, flags, parent);   /* while the GPU device is still being made */
     if (!app.renderer.init(app.renderer.self, &app.platform)) {
         app.platform.close_window(app.platform.self);
         return false;
@@ -159,7 +186,7 @@ bool bare_window_transparent(int width, int height, const char *title) {
 
 bool bare_window_with_(const BareWindowOptions *o) {
     unsigned flags = (o->transparent ? BARE_WINDOW_TRANSPARENT : 0) | (o->frameless ? BARE_WINDOW_FRAMELESS : 0);
-    if (!app.open) app.zoom = o->zoom > 0 ? o->zoom : 1;
+    if (!app.open) app.zoom = o->zoom > 0 ? o->zoom : 1, app.no_snapshot = o->no_snapshot;
     if (!window_open(o->width > 0 ? o->width : 1280, o->height > 0 ? o->height : 800, o->title, flags, o->parent)) return false;
     if ((o->min_width > 0 || o->min_height > 0) && app.platform.set_min_size)
         app.platform.set_min_size(app.platform.self, (int)(o->min_width * app.zoom + 0.5f),
@@ -414,6 +441,7 @@ void bare_quit(void) {
     bare__pictures_stop();
     bare__videos_stop();
     record_stop();
+    if (app.beater_path[0] && app.frames > 0) app.renderer.last_frame(app.renderer.self, beater_sink, NULL);
     bare_ctx_destroy(app.ctx);
     app.renderer.shutdown(app.renderer.self);
     app.platform.close_window(app.platform.self);

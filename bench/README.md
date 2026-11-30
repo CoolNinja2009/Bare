@@ -83,6 +83,12 @@ SDL has it: both of SDL's creations return at once, and the one real creation ov
 `hello`, `window_open` to window shown, 5 runs (Release, GCC): **480-610 ms before, 248-282 ms after.** The floor
 now is one device creation (~200 ms, the driver's); the window itself is up at ~30 ms. `bench.ps1 start` not rerun.
 
+**The Beater (same day):** from the second launch on, the window opens showing the last session's final frame,
+drawn without the GPU, and the live UI replaces it when the device is up. `cards`, launch (Python `Popen`) to the
+window visible with its picture, by polling and screen grabs every few ms: **45-50 ms**, the picture identical to
+the live UI (0-3.5/255 mean difference, the rest is Windows' fade-in animation). The first launch ever still waits
+for the GPU (~250 ms).
+
 ### History
 
 - M5 added text (shaping when declared, a wrap pass, glyph emit, one atlas upload per frame), stb_truetype,
