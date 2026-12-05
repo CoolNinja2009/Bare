@@ -18,7 +18,17 @@
  * capturable again and keeps the last picture, since the duplication would
  * now show the window itself, and the duplication and its memory go. The next
  * move excludes it again and starts the duplication over, so no frame with
- * the window in it is ever used. */
+ * the window in it is ever used.
+ *
+ * At rest, what's behind still changes: another window moves, opens, closes or
+ * redraws its contents under this one. The worker watches other processes'
+ * window events (SetWinEventHook, out of context, on its own thread) and when
+ * one below it in the z-order touches the area under it, it takes one fresh
+ * look the same way a move does (hidden from capture for LOOK_MS), then
+ * settles again. Windows on top are ignored, so a screenshot tool's overlay
+ * doesn't hide the window from the screenshot. A desktop that changes without
+ * any window event (a video wallpaper) still updates only on the next event
+ * or move. */
 #ifdef _WIN32
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
@@ -42,9 +52,13 @@
 #define MAX_FPS 60          /* a live desktop */
 #define MOVING_FPS 120      /* while the window moves */
 #define SETTLE_MS 300       /* at rest this long, the window can be captured again */
+#define LOOK_MS 120         /* a change behind: hidden from capture this long, for one fresh look */
+
+#define SEEN 32             /* windows whose last place is remembered, to notice one leaving */
 
 struct BareBackdrop {
     HWND hwnd;
+    volatile LONG64 kicked;  /* GetTickCount64 of the last change seen behind the window */
     void (*wake)(void *user);
     void *user;
     HANDLE thread;
@@ -61,6 +75,8 @@ struct BareBackdrop {
     RECT output;             /* the duplicated monitor, desktop pixels */
     int full_w, full_h, stage_w, stage_h;
     DXGI_FORMAT format;
+    struct { HWND hwnd; RECT r; bool below; } seen[SEEN];
+    int seen_next;
 };
 
 static void release(IUnknown *p) { if (p) p->lpVtbl->Release(p); }
@@ -226,22 +242,97 @@ static void exclude(BareBackdrop *b, bool on) {
     DwmFlush();   /* composed that way before the next desktop frame is taken */
 }
 
+/* ---- changes behind the window ---- */
+
+static __declspec(thread) BareBackdrop *hook_owner;   /* the worker whose thread receives the events */
+
+static bool overlaps(const RECT *a, const RECT *b) {
+    return a->left < b->right && b->left < a->right && a->top < b->bottom && b->top < a->bottom;
+}
+
+/* Whether w is under the window in the z-order. Only what's under it shows through: a window on top (a
+ * screenshot tool's overlay, a menu) changes nothing behind, and must not hide the window from capture. */
+static bool is_below(HWND ours, HWND w) {
+    int n = 0;
+    for (HWND z = GetWindow(ours, GW_HWNDNEXT); z && n < 4096; z = GetWindow(z, GW_HWNDNEXT), n++)
+        if (z == w) return true;
+    return false;
+}
+
+/* The window's place and z-order when last seen, swapped for now's (empty when gone or hidden). */
+static void swap_seen(BareBackdrop *b, HWND w, RECT now, bool below, RECT *was, bool *was_below) {
+    for (int i = 0; i < SEEN; i++)
+        if (b->seen[i].hwnd == w) {
+            *was = b->seen[i].r, *was_below = b->seen[i].below;
+            b->seen[i].r = now, b->seen[i].below = below;
+            return;
+        }
+    *was = (RECT){ 0 }, *was_below = false;
+    b->seen[b->seen_next].hwnd = w;
+    b->seen[b->seen_next].r = now;
+    b->seen[b->seen_next].below = below;
+    b->seen_next = (b->seen_next + 1) % SEEN;
+}
+
+static void CALLBACK on_event(HWINEVENTHOOK hook, DWORD event, HWND w, LONG obj, LONG child, DWORD thread, DWORD time) {
+    (void)hook; (void)child; (void)thread; (void)time;
+    BareBackdrop *b = hook_owner;
+    if (!b || !w || obj == OBJID_CURSOR || obj == OBJID_CARET) return;
+    if (event == EVENT_OBJECT_LOCATIONCHANGE && obj != OBJID_WINDOW) return;   /* scroll thumbs and the like */
+    HWND root = GetAncestor(w, GA_ROOT);
+    if (!root) root = w;
+    if (root == b->hwnd) return;
+    RECT ours, now = { 0 };
+    if (!GetWindowRect(b->hwnd, &ours)) return;
+    bool gone = event == EVENT_OBJECT_DESTROY && w == root;
+    if (!gone && IsWindowVisible(root) && !IsIconic(root)) GetWindowRect(root, &now);
+    bool below = !gone && is_below(b->hwnd, root), was_below;
+    RECT was;
+    swap_seen(b, root, now, below, &was, &was_below);   /* a window moving away or raised uncovers what it hid */
+    if ((below && overlaps(&now, &ours)) || (was_below && overlaps(&was, &ours)))
+        InterlockedExchange64(&b->kicked, (LONG64)GetTickCount64());
+}
+
+/* Lets the events in: the hook only runs while this thread reads its messages. */
+static void pump(void) {
+    MSG m;
+    while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+}
+
+/* Sleeps up to ms, waking early for an event. */
+static void wait_events(DWORD ms) {
+    MsgWaitForMultipleObjects(0, NULL, FALSE, ms, QS_ALLINPUT);
+    pump();
+}
+
 static DWORD WINAPI worker(void *arg) {
     BareBackdrop *b = arg;
+    hook_owner = b;
+    const DWORD flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+    HWINEVENTHOOK hooks[2] = {
+        /* foreground, minimise and restore */
+        SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, NULL, on_event, 0, 0, flags),
+        /* windows and their contents appearing, going, moving, renamed, redrawn */
+        SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_VALUECHANGE, NULL, on_event, 0, 0, flags),
+    };
     RECT last = { 0 };
     HMONITOR last_mon = NULL;
     ULONGLONG last_publish = 0, moved_at = GetTickCount64();
     bool dirty = true, excluded = true, away = false;
+    ULONGLONG seen_kick = 0, kicked_at = 0;
     while (!b->stop) {
-        if (!IsWindowVisible(b->hwnd) || IsIconic(b->hwnd)) { Sleep(100); away = true; continue; }
+        pump();
+        if (!IsWindowVisible(b->hwnd) || IsIconic(b->hwnd)) { wait_events(100); away = true; continue; }
         RECT client;
         GetClientRect(b->hwnd, &client);
         MapWindowPoints(b->hwnd, NULL, (POINT *)&client, 2);
         ULONGLONG now = GetTickCount64();
         if (away || memcmp(&client, &last, sizeof client)) { away = false; dirty = true; moved_at = now; }
-        bool moving = now - moved_at < SETTLE_MS;
+        ULONGLONG kick = (ULONGLONG)InterlockedCompareExchange64(&b->kicked, 0, 0);
+        if (kick != seen_kick) { seen_kick = kick; dirty = true; kicked_at = now; }   /* something changed behind */
+        bool moving = now - moved_at < SETTLE_MS || now - kicked_at < LOOK_MS;
         if (!excluded) {
-            if (!moving) { Sleep(8); continue; }   /* at rest and capturable: the app keeps the last picture */
+            if (!moving) { wait_events(8); continue; }   /* at rest and capturable: the app keeps the last picture */
             exclude(b, true);   /* it moves again: a new look without the window */
             excluded = true;
             last_mon = NULL;
@@ -267,6 +358,8 @@ static DWORD WINAPI worker(void *arg) {
             dirty = false;
         }
     }
+    for (int i = 0; i < 2; i++) if (hooks[i]) UnhookWinEvent(hooks[i]);
+    hook_owner = NULL;
     drop_duplication(b);
     return 0;
 }
