@@ -349,7 +349,9 @@ void      bare_image_frame(BareImage image, int frame);
  * BMP, TGA, GIF; on Windows also what the system can (WebP, HEIC, TIFF, ...)
  * and video (MP4, MKV, WebM, ... through Media Foundation). One not drawn for
  * 10 s is freed; one that
- * couldn't be read is tried again every 5 s while you ask for it.
+ * couldn't be read is tried again every 5 s while you ask for it. One that
+ * waits to be read and wasn't asked for in the last frame that drew pictures
+ * (scrolled away) is not read; asking again queues it again.
  *     bare_box(.width = 240, .height = 135, .radius = 12,
  *              .image = bare_picture(path, .width = 480, .height = 270));
  * .width / .height: the pixels to keep, cropped to that shape from the middle
@@ -358,6 +360,10 @@ typedef struct BarePictureOptions {
     int width, height;
     bool still;          /* only the first frame (a video's from a tenth of the way in) */
     int frames;          /* at most this many frames of a moving picture (0: 40) */
+    bool poster;         /* a still from the system's thumbnail providers, the picture Explorer shows (made and
+                          * kept in its cache if it isn't there yet); the file is decoded only when they have none */
+    bool cached_only;    /* only a picture the system already keeps: the file itself is never opened (online-only
+                          * files, which reading would download) */
 } BarePictureOptions;
 BareImage bare_picture_(const char *path, BarePictureOptions options);
 #define bare_picture(path, ...) bare_picture_((path), (BarePictureOptions){ __VA_ARGS__ })

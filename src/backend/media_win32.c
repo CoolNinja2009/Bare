@@ -103,7 +103,7 @@ static wchar_t *widen(const char *s) {
     return w;
 }
 
-bool bare__media_thumb(const char *path, int size, BareMediaFrame frame, void *user) {
+bool bare__media_thumb(const char *path, int size, bool cached_only, BareMediaFrame frame, void *user) {
     if (!com_ready || size <= 0) return false;
     wchar_t *wpath = widen(path);
     if (!wpath) return false;
@@ -115,7 +115,7 @@ bool bare__media_thumb(const char *path, int size, BareMediaFrame frame, void *u
     SIZE want = { size, size };
     BITMAP bm;
     if (SUCCEEDED(SHCreateItemFromParsingName(wpath, NULL, &IID_IShellItemImageFactory, (void **)&f)) &&
-        SUCCEEDED(IShellItemImageFactory_GetImage(f, want, SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY, &bmp)) &&
+        SUCCEEDED(IShellItemImageFactory_GetImage(f, want, SIIGBF_THUMBNAILONLY | (cached_only ? SIIGBF_INCACHEONLY : 0), &bmp)) &&
         GetObjectW(bmp, sizeof bm, &bm) && bm.bmWidth > 0 && bm.bmHeight > 0 &&
         (px = malloc((size_t)bm.bmWidth * bm.bmHeight * 4)) != NULL) {
         BITMAPINFO bi = { 0 };
@@ -536,8 +536,8 @@ void bare__media_reader_close(BareMediaReader *m) {
 void bare__media_thread_begin(void) {}
 void bare__media_thread_end(void) {}
 void bare__media_thread_idle(void) {}
-bool bare__media_thumb(const char *path, int size, BareMediaFrame frame, void *user) {
-    (void)path, (void)size, (void)frame, (void)user;
+bool bare__media_thumb(const char *path, int size, bool cached_only, BareMediaFrame frame, void *user) {
+    (void)path, (void)size, (void)cached_only, (void)frame, (void)user;
     return false;
 }
 bool bare__media_image(const char *path, BareMediaFrame frame, void *user) {

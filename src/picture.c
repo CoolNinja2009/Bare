@@ -77,7 +77,7 @@
 typedef struct Job {
     char *path;
     int width, height, frames;
-    bool still;
+    bool still, poster, cached_only;
     int slot;
     uint32_t gen;
     bool later;               /* the second pass: big files and videos, read in full */
@@ -97,7 +97,7 @@ typedef struct Result {
 typedef struct Pic {
     char *path;
     int width, height, frames;
-    bool still;
+    bool still, poster, cached_only;
     uint32_t hash, gen;
     bool queued, done;
     BareImage image;
@@ -122,6 +122,7 @@ static struct {
     int count;
     uint32_t next_gen;
     double swept;
+    double frame, prev_frame;   /* the time of this frame and of the last one before it that asked for pictures */
 } P;
 
 /* ---- decoding (worker) ----------------------------------------------------- */
@@ -345,20 +346,39 @@ static void decode_init(const Job *j, Out *o) {
     o->early_sent = j->shown;
 }
 
-/* The first pass for a big file or a video: the system's cached thumbnail, if it has one. True: read the
- * rest in the second pass. */
-static bool first_pass(Job *j) {
-    if (j->later || (j->width <= 0 && j->height <= 0)) return false;
-    if (!is_video(j->path) && file_size(j->path) < (long long)BIG_FILE) return false;
-    Out o = { 0 };
-    decode_init(j, &o);
-    bare__media_thumb(j->path, j->width > j->height ? j->width : j->height, early_thumb, &o);
-    j->shown = o.early_sent;
-    return true;
+static int thumb_size(const Job *j) {
+    int s = j->width > j->height ? j->width : j->height;
+    return s > 0 ? s : 256;
+}
+
+typedef enum { PASS_DECODE, PASS_LATER, PASS_DONE } Pass;
+
+/* The first pass for a big file, a video, a poster or a cached-only picture: the system's cached thumbnail, if it
+ * has one. For a poster or a cached-only one that is the picture (PASS_DONE, in o); a cached-only one without is
+ * done too, with nothing. PASS_LATER: read the rest in the second pass. */
+static Pass first_pass(Job *j, Out *o) {
+    if (j->later) return PASS_DECODE;
+    if (j->poster || j->cached_only) {
+        decode_init(j, o);
+        bare__media_thumb(j->path, thumb_size(j), true, add_frame, o);
+        return o->count || j->cached_only ? PASS_DONE : PASS_LATER;
+    }
+    if (j->width <= 0 && j->height <= 0) return PASS_DECODE;
+    if (!is_video(j->path) && file_size(j->path) < (long long)BIG_FILE) return PASS_DECODE;
+    Out e = { 0 };
+    decode_init(j, &e);
+    bare__media_thumb(j->path, thumb_size(j), true, early_thumb, &e);
+    j->shown = e.early_sent;
+    return PASS_LATER;
 }
 
 static void decode(const Job *j, Out *o) {
     decode_init(j, o);
+    if (j->cached_only) return;
+    if (j->poster) {   /* the thumbnail provider makes one; the file's own frames only when it can't */
+        bare__media_thumb(j->path, thumb_size(j), false, add_frame, o);
+        if (o->count) return;
+    }
     bool video = is_video(j->path);
     size_t n = 0;
     unsigned char *data = video ? NULL : read_file(j->path, &n);
@@ -411,7 +431,9 @@ static void *worker(void *arg)
         if (P.quit) { unlock(&P.lock); break; }
         Job j = P.queued ? P.queue[--P.queued] : P.later[--P.nlater];   /* newest first, first pass first */
         unlock(&P.lock);
-        if (first_pass(&j)) {
+        Out o = { 0 };
+        Pass pass = first_pass(&j, &o);
+        if (pass == PASS_LATER) {
             bool deferred = false;
             lock(&P.lock);
             if (P.nlater < MAX_PICTURES) {
@@ -422,8 +444,7 @@ static void *worker(void *arg)
             unlock(&P.lock);
             if (deferred) continue;
         }
-        Out o = { 0 };
-        decode(&j, &o);
+        if (pass != PASS_DONE) decode(&j, &o);
         Result *r = calloc(1, sizeof *r);
         if (r) {
             r->slot = j.slot, r->gen = j.gen;
@@ -478,13 +499,37 @@ static bool start(void) {
 
 /* ---- the app's side ---------------------------------------------------------- */
 
-static uint32_t hash_of(const char *s, int w, int h, int frames, bool still) {
+static uint32_t hash_of(const char *s, const BarePictureOptions *o) {
     uint32_t x = 2166136261u;
     for (; *s; s++) x = (x ^ (unsigned char)*s) * 16777619u;
-    x = (x ^ (uint32_t)w) * 16777619u;
-    x = (x ^ (uint32_t)h) * 16777619u;
-    x = (x ^ (uint32_t)frames) * 16777619u;
-    return (x ^ (uint32_t)still) * 16777619u;
+    x = (x ^ (uint32_t)o->width) * 16777619u;
+    x = (x ^ (uint32_t)o->height) * 16777619u;
+    x = (x ^ (uint32_t)o->frames) * 16777619u;
+    return (x ^ ((o->still ? 1u : 0u) | (o->poster ? 2u : 0u) | (o->cached_only ? 4u : 0u))) * 16777619u;
+}
+
+static bool same_options(const Pic *p, const BarePictureOptions *o) {
+    return p->width == o->width && p->height == o->height && p->frames == o->frames && p->still == o->still &&
+           p->poster == o->poster && p->cached_only == o->cached_only;
+}
+
+/* Is the picture with this generation still asked for: drawn in the last frame that drew pictures? */
+static bool wanted(uint32_t gen) {
+    for (int i = 0; i < P.count; i++)
+        if (P.pics[i].gen == gen) return P.pics[i].used >= P.prev_frame;
+    return false;
+}
+
+/* Lets go of waiting work for pictures no longer drawn (scrolled away, another view): what's on screen gets the
+ * workers. Main thread, at the start of a frame. */
+static void forget_unwanted(Job *jobs, int *n) {
+    int k = 0;
+    for (int i = 0; i < *n; i++) {
+        if (wanted(jobs[i].gen)) { jobs[k++] = jobs[i]; continue; }
+        for (int q = 0; q < P.count; q++) if (P.pics[q].gen == jobs[i].gen) P.pics[q].queued = false;
+        free(jobs[i].path);
+    }
+    *n = k;
 }
 
 static void drop(int i) {
@@ -552,7 +597,8 @@ static void enqueue(Pic *p) {
         memmove(&P.queue[0], &P.queue[1], sizeof(Job) * (MAX_QUEUE - 1));
         P.queued--;
     }
-    P.queue[P.queued++] = (Job){ copy, p->width, p->height, p->frames, p->still, 0, p->gen, false, false };
+    P.queue[P.queued++] = (Job){ .path = copy, .width = p->width, .height = p->height, .frames = p->frames,
+                                 .still = p->still, .poster = p->poster, .cached_only = p->cached_only, .gen = p->gen };
     cond_one(&P.cond);
     unlock(&P.lock);
     p->queued = true;
@@ -582,21 +628,28 @@ static void play(Pic *p) {
 
 BareImage bare_picture_(const char *path, BarePictureOptions o) {
     if (!path || !*path || !start()) return 0;
+    if (o.poster || o.cached_only) o.still = true;
     if (o.frames <= 0) o.frames = 40;
     if (o.still) o.frames = 1;
     take_results();
     double now = bare_time();
+    if (now != P.frame) {   /* the first picture this frame: what waits for one not drawn since goes */
+        P.prev_frame = P.frame, P.frame = now;
+        lock(&P.lock);
+        forget_unwanted(P.queue, &P.queued);
+        forget_unwanted(P.later, &P.nlater);
+        unlock(&P.lock);
+    }
     if (now - P.swept > 1.0) {   /* free what isn't drawn any more */
         P.swept = now;
         for (int i = P.count - 1; i >= 0; i--)
             if (now - P.pics[i].used > KEEP_S && !P.pics[i].queued) drop(i);
     }
-    uint32_t h = hash_of(path, o.width, o.height, o.frames, o.still);
+    uint32_t h = hash_of(path, &o);
     Pic *p = NULL;
     for (int i = 0; i < P.count; i++) {
         Pic *q = &P.pics[i];
-        if (q->hash == h && q->width == o.width && q->height == o.height && q->frames == o.frames &&
-            q->still == o.still && !strcmp(q->path, path)) { p = q; break; }
+        if (q->hash == h && same_options(q, &o) && !strcmp(q->path, path)) { p = q; break; }
     }
     if (!p) {
         if (P.count == MAX_PICTURES) {   /* full: the longest unused goes */
@@ -612,7 +665,7 @@ BareImage bare_picture_(const char *path, BarePictureOptions o) {
         memcpy(copy, path, n);
         p = &P.pics[P.count++];
         *p = (Pic){ .path = copy, .width = o.width, .height = o.height, .frames = o.frames, .still = o.still,
-                    .hash = h, .gen = ++P.next_gen };
+                    .poster = o.poster, .cached_only = o.cached_only, .hash = h, .gen = ++P.next_gen };
     }
     p->used = now;
     if (p->done && !p->image && now - p->done_at > RETRY_S) p->done = false;   /* the file may be there now */
@@ -626,13 +679,12 @@ BareImage bare_picture_(const char *path, BarePictureOptions o) {
 
 bool bare_picture_failed(const char *path, BarePictureOptions o) {
     if (!path || !*path) return true;
+    if (o.poster || o.cached_only) o.still = true;
     if (o.frames <= 0) o.frames = 40;
     if (o.still) o.frames = 1;
     for (int i = 0; i < P.count; i++) {
         const Pic *q = &P.pics[i];
-        if (q->width == o.width && q->height == o.height && q->frames == o.frames && q->still == o.still &&
-            !strcmp(q->path, path))
-            return q->done && !q->image;
+        if (same_options(q, &o) && !strcmp(q->path, path)) return q->done && !q->image;
     }
     return false;
 }

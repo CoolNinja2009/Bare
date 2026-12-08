@@ -13,9 +13,10 @@ typedef bool (*BareMediaFrame)(void *user, const unsigned char *pixels, int widt
 void bare__media_thread_begin(void);   /* each decoding thread, before the calls below */
 void bare__media_thread_end(void);
 void bare__media_thread_idle(void);    /* nothing to decode for now: let go of what can be made again */
-/* The picture the system already keeps for a file (Explorer's thumbnail), about `size` pixels on its long
- * side, only if it is cached: fast, for something to show while the file is read. */
-bool bare__media_thumb(const char *path, int size, BareMediaFrame frame, void *user);
+/* The system's thumbnail for a file (Explorer's), about `size` pixels on its long side. cached_only: only if it is
+ * in the cache, fast and never opening the file; otherwise the file's thumbnail provider makes it (and the system
+ * keeps it), which can take as long as decoding it. */
+bool bare__media_thumb(const char *path, int size, bool cached_only, BareMediaFrame frame, void *user);
 /* A still picture in a format stb_image can't read (WebP, HEIC, TIFF, ...). */
 bool bare__media_image(const char *path, BareMediaFrame frame, void *user);
 /* Up to `frames` frames of a video, `fps` a second, starting a tenth of the way in, decoded on the GPU when
