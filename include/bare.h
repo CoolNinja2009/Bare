@@ -1186,6 +1186,16 @@ void  bare_window_maximize(void);       /* toggles between maximised and restore
 bool  bare_window_maximized(void);
 void  bare_window_close(void);          /* as the close button: bare_frame returns false */
 
+/* Every frame the window draws, handed to `fn` on the main thread once the GPU
+ * has drawn it: premultiplied alpha, the top row first, `pitch` bytes per row,
+ * BGRA when `bgra` (else RGBA). For an app that puts the picture on screen
+ * itself, such as a layered window with per-pixel alpha over another one. Each
+ * frame then waits for the GPU, so it suits windows that draw now and then.
+ * NULL stops. False if this renderer can't read frames back. It takes the
+ * place of BARE_RECORD's recorder, which reads frames the same way. */
+typedef void (*BareFrameFn)(void *user, const void *pixels, int width, int height, int pitch, bool bgra);
+bool  bare_window_frames(BareFrameFn fn, void *user);
+
 /* The window as a pane of glass: the live desktop behind it, the size of the
  * window (physical pixels), new pictures arriving by themselves. Draw it
  * first, behind everything, and .glass bends what's really behind the

@@ -460,6 +460,12 @@ BareVec2 bare_window_size(void) { return (BareVec2){ app.width, app.height }; }
 float    bare_pixel_scale(void) { return app.scale > 0 ? app.scale : 1.0f; }
 void bare_continuous(bool on) { app.continuous = on; }
 void bare_wake(void) { if (app.open) app.platform.wake(app.platform.self); }
+
+bool bare_window_frames(BareFrameFn fn, void *user) {
+    if (!app.open || !app.renderer.read_frames) return false;
+    app.renderer.read_frames(app.renderer.self, fn, user);
+    return true;
+}
 double bare_time(void) { return app.time; }
 float bare_dt(void) { return (float)(app.time - app.prev_time); }
 
