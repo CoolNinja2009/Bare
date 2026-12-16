@@ -28,7 +28,21 @@
  * settles again. Windows on top are ignored, so a screenshot tool's overlay
  * doesn't hide the window from the screenshot. A desktop that changes without
  * any window event (a video wallpaper) still updates only on the next event
- * or move. */
+ * or move.
+ *
+ * Live (bare_window_backdrop_live): the window stays excluded at rest too and
+ * the duplication keeps running, so anything behind it (a video, a page
+ * scrolling, a wallpaper slideshow) shows through without any window event.
+ * A new desktop frame is only handed to the app when the pixels under the
+ * window changed (a hash of the copy), so the window's own redraws, which
+ * make desktop frames too, don't keep it drawing. The window is then missing
+ * from screenshots and screen sharing the whole time.
+ *
+ * Refresh (bare__backdrop_refresh): at rest and capturable, every so often it
+ * takes one quick look anyway (hidden from capture only until that one frame
+ * is copied, tens of milliseconds), and the app hears of it only if the
+ * pixels under the window changed. Screenshots keep working; changes behind
+ * show up within the interval instead of at once. */
 #ifdef _WIN32
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
@@ -53,12 +67,16 @@
 #define MOVING_FPS 120      /* while the window moves */
 #define SETTLE_MS 300       /* at rest this long, the window can be captured again */
 #define LOOK_MS 120         /* a change behind: hidden from capture this long, for one fresh look */
+#define LIVE_FPS 30         /* live at rest: how often a changed desktop is checked */
 
 #define SEEN 32             /* windows whose last place is remembered, to notice one leaving */
 
 struct BareBackdrop {
     HWND hwnd;
     volatile LONG64 kicked;  /* GetTickCount64 of the last change seen behind the window */
+    volatile LONG live;      /* BARE_BACKDROP_LIVE: excluded and watching at rest too */
+    volatile LONG refresh_ms;/* resting: a quick look this often (0: only on window events) */
+    uint64_t shown;          /* worker: hash of the last picture published */
     void (*wake)(void *user);
     void *user;
     HANDLE thread;
@@ -223,6 +241,26 @@ static void publish(BareBackdrop *b) {
     if (b->wake) b->wake(b->user);
 }
 
+/* A hash of the back buffer, to tell a desktop frame that changed what's under the window from one that
+ * didn't (the window's own redraws, a change elsewhere on the monitor). */
+static uint64_t picture_hash(const BareBackdrop *b) {
+    const uint64_t *p = (const uint64_t *)b->buf[0];
+    size_t n = (size_t)b->w[0] * (size_t)b->h[0] / 2;
+    uint64_t h = 0xcbf29ce484222325ull ^ ((uint64_t)b->w[0] << 32 | (uint64_t)b->h[0]);
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 0x100000001b3ull;
+    return h;
+}
+
+void bare__backdrop_refresh(BareBackdrop *b, int ms) {
+    if (b) InterlockedExchange(&b->refresh_ms, ms > 0 ? ms : 0);
+}
+
+void bare__backdrop_live(BareBackdrop *b, bool on) {
+    if (!b) return;
+    InterlockedExchange(&b->live, on ? 1 : 0);
+    InterlockedExchange64(&b->kicked, (LONG64)GetTickCount64());   /* the worker looks again either way */
+}
+
 /* At rest the app has its picture: the duplication, its D3D11 device and the spare buffers go, so a still
  * window holds no second copy of the desktop. A move opens them again. */
 static void rest(BareBackdrop *b) {
@@ -319,7 +357,8 @@ static DWORD WINAPI worker(void *arg) {
     HMONITOR last_mon = NULL;
     ULONGLONG last_publish = 0, moved_at = GetTickCount64();
     bool dirty = true, excluded = true, away = false;
-    ULONGLONG seen_kick = 0, kicked_at = 0;
+    ULONGLONG seen_kick = 0, kicked_at = 0, rested_at = 0;
+    bool peeking = false;    /* a timed look: capturable again as soon as its one frame is copied */
     while (!b->stop) {
         pump();
         if (!IsWindowVisible(b->hwnd) || IsIconic(b->hwnd)) { wait_events(100); away = true; continue; }
@@ -331,13 +370,23 @@ static DWORD WINAPI worker(void *arg) {
         ULONGLONG kick = (ULONGLONG)InterlockedCompareExchange64(&b->kicked, 0, 0);
         if (kick != seen_kick) { seen_kick = kick; dirty = true; kicked_at = now; }   /* something changed behind */
         bool moving = now - moved_at < SETTLE_MS || now - kicked_at < LOOK_MS;
+        bool live = InterlockedCompareExchange(&b->live, 0, 0) != 0;
         if (!excluded) {
-            if (!moving) { wait_events(8); continue; }   /* at rest and capturable: the app keeps the last picture */
+            LONG every = InterlockedCompareExchange(&b->refresh_ms, 0, 0);
+            bool due = every > 0 && now - rested_at >= (ULONGLONG)every;
+            if (!moving && !live && !due) { wait_events(8); continue; }   /* at rest and capturable: the app keeps the last picture */
+            if (!moving && !live) peeking = dirty = true;   /* the timed look */
             exclude(b, true);   /* it moves again: a new look without the window */
             excluded = true;
             last_mon = NULL;
         }
-        if (!moving && !dirty) { exclude(b, false); excluded = false; rest(b); continue; }
+        if (!moving && !dirty && !live) {
+            exclude(b, false);
+            excluded = peeking = false;
+            rest(b);
+            rested_at = GetTickCount64();
+            continue;
+        }
         HMONITOR mon = MonitorFromWindow(b->hwnd, MONITOR_DEFAULTTONEAREST);
         if (!b->dup || mon != last_mon) {
             if (!open_duplication(b)) { Sleep(500); continue; }   /* lock screen, UAC, a mode change */
@@ -349,10 +398,15 @@ static DWORD WINAPI worker(void *arg) {
         if (lost) { drop_duplication(b); last_mon = NULL; Sleep(50); continue; }
         if (!dirty || !b->full) continue;
         now = GetTickCount64();
-        ULONGLONG gap = 1000 / (moving ? MOVING_FPS : MAX_FPS);
-        if (now - last_publish < gap) Sleep((DWORD)(gap - (now - last_publish)));
+        ULONGLONG gap = 1000 / (moving ? MOVING_FPS : live ? LIVE_FPS : MAX_FPS);
+        if (!peeking && now - last_publish < gap) Sleep((DWORD)(gap - (now - last_publish)));   /* a peek doesn't wait: it's hidden meanwhile */
         if (copy_region(b, client)) {
-            publish(b);
+            uint64_t hash = picture_hash(b);
+            /* live at rest or a timed look: only a change under the window is news (its own redraws make desktop
+             * frames too, and a look usually finds nothing new) */
+            if (((live || peeking) && !moving) ? hash != b->shown : true) publish(b);
+            b->shown = hash;
+            peeking = false;
             last = client;
             last_publish = GetTickCount64();
             dirty = false;

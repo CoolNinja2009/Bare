@@ -129,7 +129,8 @@ typedef enum BareGpuOpKind {
     BARE_GPU_BUFFER_CREATE,    /* buffer: id, size, data (NULL = zeros) */
     BARE_GPU_BUFFER_UPDATE,    /* buffer: id, offset, size, data */
     BARE_GPU_BUFFER_DESTROY,
-    BARE_GPU_COMPUTE           /* compute */
+    BARE_GPU_COMPUTE,          /* compute */
+    BARE_GPU_READ              /* read: copy the image back here in the order, hand it to `done` at frame end */
 } BareGpuOpKind;
 
 typedef struct BareGpuImage {
@@ -176,6 +177,14 @@ typedef struct BareGpuCompute {
     int         groups[3];
 } BareGpuCompute;
 
+/* bare_canvas_read. The renderer calls `done` once for each, after the frame's
+ * GPU work (pixels NULL if it couldn't read the image). */
+typedef struct BareGpuRead {
+    uint32_t    image;
+    BareReadFn  done;
+    void       *user;
+} BareGpuRead;
+
 typedef struct BareGpuPass {
     uint32_t    target, shader;
     uint32_t    extra_targets[BARE_MAX_TARGETS - 1];   /* the shader's outputs 1..7; 0 = none */
@@ -205,6 +214,7 @@ typedef struct BareGpuOp {
         BareGpuScene  scene;
         BareGpuBuffer buffer;
         BareGpuCompute compute;
+        BareGpuRead   read;
     } as;
 } BareGpuOp;
 
@@ -338,6 +348,74 @@ bool bare_ctx_window_drag(const BareContext *ctx, BareVec2 p);
 double bare_ctx_wake_time(const BareContext *ctx);
 
 void bare_ctx_set_clear(BareContext *ctx, BareColor color);
+
+/* Accessibility: what a screen-reader bridge (Windows UI Automation) reads.
+ * bare_ctx_a11y_update builds it from the frame just ended (call it after
+ * bare_ctx_end, only while a screen reader listens: it costs a walk of the
+ * tree) and returns it; it stays valid until the next update but one, so a
+ * bridge can read the current tree while the next is built. Nodes are in
+ * pre-order; -1 links mean none (a parent of -1 is the window). */
+typedef struct BareA11yNode {
+    BareId    id;
+    int       parent, first_child, last_child, next, prev;
+    int       container;                   /* items: the list, table, tree or tab list they belong to */
+    BareRole  role;
+    BareRect  rect;                        /* logical window pixels, as drawn */
+    int       name, value, help, keys, status;   /* offsets into the tree's strings, -1 = none */
+    bool      selected, checked, mixed, disabled, read_only, multiple, password, offscreen, focusable;
+    BareExpand expand;
+    int       index, count, level;
+    float     now, min, max;
+    int       items;                       /* lists, tables, trees: how many items, declared or not */
+    int       column;                      /* cells and header items: from 0 */
+    int       header;                      /* tables: their header node, -1 = none */
+    bool      virt;                        /* lists and tables: items not declared can be scrolled to */
+} BareA11yNode;
+
+typedef enum BareA11yEventKind {
+    BARE_A11Y_FOCUS = 1,           /* focus moved to it */
+    BARE_A11Y_SELECTED,            /* it became the selected item */
+    BARE_A11Y_ADDED,               /* it joined a multiple selection */
+    BARE_A11Y_REMOVED,             /* it left a multiple selection */
+    BARE_A11Y_NAME, BARE_A11Y_VALUE, BARE_A11Y_TOGGLE, BARE_A11Y_EXPAND, BARE_A11Y_RANGE,
+    BARE_A11Y_STRUCTURE,           /* elements came or went (id 0) */
+    BARE_A11Y_STATUS               /* its status changed */
+} BareA11yEventKind;
+typedef struct BareA11yEvent { BareA11yEventKind kind; BareId id; } BareA11yEvent;
+
+typedef struct BareA11yTree {
+    const BareA11yNode  *nodes;   int count;
+    const char          *strings;
+    int                  focus;        /* node with keyboard focus, -1 = the window */
+    float                width, height;/* the window, logical pixels */
+    const BareA11yEvent *events;  int event_count;   /* since the last update */
+    const char          *announce;     /* bare_announce since the last update, or NULL */
+    bool                 interrupt;
+    const int32_t       *map;     int map_mask;      /* id -> node + 1 (bare_a11y_find) */
+} BareA11yTree;
+
+const BareA11yTree *bare_ctx_a11y_update(BareContext *ctx);   /* NULL until the first frame after it's called */
+void bare_ctx_a11y_listen(BareContext *ctx, bool on);         /* off: names aren't copied, nothing is built */
+int bare_a11y_find(const BareA11yTree *tree, BareId id);   /* node index, -1 if gone */
+static inline const char *bare_a11y_str(const BareA11yTree *t, int at) { return at >= 0 ? t->strings + at : NULL; }
+
+/* What a screen reader asks a control to do; it happens in the next frame
+ * (call before bare_ctx_begin). CLICK: BareState.clicked; DOUBLE: a double
+ * click (opening a list item); FOCUS: Bare's focus moves there; TEXT: a
+ * field's text is replaced by `text` (UTF-8). */
+typedef enum BareA11yAction {
+    BARE_A11Y_CLICK = 1, BARE_A11Y_DOUBLE, BARE_A11Y_SET_FOCUS, BARE_A11Y_SET_TEXT,
+    BARE_A11Y_SHOW,                /* scroll it into view */
+    BARE_A11Y_SET_VALUE            /* a slider's value: use bare_ctx_a11y_set_value */
+} BareA11yAction;
+void bare_ctx_a11y_act(BareContext *ctx, BareId id, BareA11yAction action, const char *text);
+/* A screen reader sets a slider's value: next frame its a11y node has it (clamped to min..max) and
+ * bare_a11y_value / bare_slider give it to the app. */
+void bare_ctx_a11y_set_value(BareContext *ctx, BareId id, double value);
+/* The ring around the focused element (bare_set_focus_ring for this context). */
+void bare_ctx_set_focus_ring(BareContext *ctx, BareFocusRing ring);
+/* Scrolls a list or table (virt) so its item `index` (from 1) is declared next frame. */
+void bare_ctx_a11y_show_item(BareContext *ctx, BareId list, int index);
 
 /* Text input: whether a text field has focus (the platform should deliver
  * TEXT and COMPOSITION events and show an IME there), what kind it is, and the

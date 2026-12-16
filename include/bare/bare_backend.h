@@ -14,7 +14,8 @@ extern "C" {
 /* BareEvent lives in bare_core.h: the core consumes it (bare_ctx_event). */
 
 typedef enum BareNativeKind {
-    BARE_NATIVE_SDL_WINDOW = 1
+    BARE_NATIVE_SDL_WINDOW = 1,
+    BARE_NATIVE_HWND = 2          /* Windows: the window's HWND */
 } BareNativeKind;
 
 enum { BARE_WINDOW_TRANSPARENT = 1, BARE_WINDOW_FRAMELESS = 2 };
@@ -61,6 +62,10 @@ typedef struct BarePlatform {
      * first call; RGBA8 pixels when a new picture arrived since the last
      * call, else NULL (valid until the next call). NULL if unsupported. */
     const void *(*backdrop)(void *self, int *width, int *height);
+    /* bare_window_backdrop_mode: 0 resting (refresh_ms: a quick look this
+     * often, 0 none), 1 live (out of capture the whole time), 2 off (stopped:
+     * no capture at all, an ordinary window). NULL if unsupported. */
+    void   (*backdrop_mode)(void *self, int mode, int refresh_ms);
     /* Windows' move and resize loops block the event poll until the mouse is
      * let go. The platform calls `live` from inside them (main thread) with
      * BARE_EVENT_RESIZE as the size changes and BARE_EVENT_EXPOSE when a frame

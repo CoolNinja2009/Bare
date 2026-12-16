@@ -107,6 +107,20 @@ typedef struct UserShader {
     int           pipe_count;
 } UserShader;
 
+/* A staging texture bare_canvas_read copies into, kept for the next frame's reads of the same shape. */
+typedef struct StagingTex {
+    ITexture      *tex;
+    Uint32         w, h;
+    TEXTURE_FORMAT format;
+    bool           busy;      /* a read of this frame uses it */
+} StagingTex;
+
+typedef struct PendingRead {
+    BareGpuRead read;
+    int         staging;      /* -1: couldn't be read */
+    BarePixels  pixels;
+} PendingRead;
+
 #define MAX_CLIP_DEPTH 64
 #define UB_SIZE 4096   /* bare.h: params up to 4096 bytes */
 
@@ -141,6 +155,8 @@ static struct {
     Texture   *textures;  Uint32 texture_cap;
     UserShader *shaders;  Uint32 shader_cap;
     IBuffer   **buffers;  Uint32 buffer_cap;   /* bare_buffer, by id */
+    StagingTex *stagings; Uint32 staging_count, staging_alloc;
+    PendingRead *reads;   Uint32 read_count, read_alloc;
 
     const char   *capture_path;
     BareFrameSink sink;
@@ -458,6 +474,9 @@ static void shutdown_renderer(void *self) {
     release_texture(&dg.white);
     release_texture(&dg.backdrop);
     RELEASE(dg.staging);
+    for (Uint32 i = 0; i < dg.staging_count; i++) RELEASE(dg.stagings[i].tex);
+    SDL_free(dg.stagings);
+    SDL_free(dg.reads);
     for (int k = 0; k < 2; k++) RELEASE(dg.ub[k]);
     RELEASE(dg.instance_buf);
     RELEASE(dg.draw_buf);
@@ -1127,6 +1146,90 @@ static void run_compute(const BareGpuCompute *c) {
     update_mips(mipped, nm);
 }
 
+/* ---- reading canvases back (bare_canvas_read) ------------------------------------------ */
+
+static void copy_region(ITexture *from, ITexture *to, int x0, int y0, int x1, int y1);
+
+static bool read_format(TEXTURE_FORMAT f, BareFormat *format, int *bytes) {
+    switch (f) {
+    case TEX_FORMAT_RGBA8_UNORM: case TEX_FORMAT_RGBA8_UNORM_SRGB: *format = BARE_RGBA8, *bytes = 4; return true;
+    case TEX_FORMAT_R16_FLOAT: *format = BARE_R16F, *bytes = 2; return true;
+    case TEX_FORMAT_RG16_FLOAT: *format = BARE_RG16F, *bytes = 4; return true;
+    case TEX_FORMAT_RGBA16_FLOAT: *format = BARE_RGBA16F, *bytes = 8; return true;
+    case TEX_FORMAT_RGBA32_FLOAT: *format = BARE_RGBA32F, *bytes = 16; return true;
+    default: return false;
+    }
+}
+
+static int staging_for(Uint32 w, Uint32 h, TEXTURE_FORMAT f) {
+    for (Uint32 i = 0; i < dg.staging_count; i++) {
+        StagingTex *s = &dg.stagings[i];
+        if (!s->busy && s->w == w && s->h == h && s->format == f) return (int)i;
+    }
+    if (!grow((void **)&dg.stagings, &dg.staging_alloc, dg.staging_count + 1, sizeof *dg.stagings)) return -1;
+    TextureDesc d;
+    bare__dg_texture(&d);
+    d._DeviceObjectAttribs.Name = "bare canvas read";
+    d.Type = RESOURCE_DIM_TEX_2D;
+    d.Width = w;
+    d.Height = h;
+    d.Format = f;
+    d.Usage = USAGE_STAGING;
+    d.CPUAccessFlags = CPU_ACCESS_READ;
+    ITexture *tex = NULL;
+    IRenderDevice_CreateTexture(dg.device, &d, NULL, &tex);
+    if (!tex) return -1;
+    dg.stagings[dg.staging_count] = (StagingTex){ .tex = tex, .w = w, .h = h, .format = f };
+    return (int)dg.staging_count++;
+}
+
+/* Copies the canvas where the app called it; deliver_reads() hands the pixels over. */
+static void record_read(const BareGpuRead *r) {
+    if (!grow((void **)&dg.reads, &dg.read_alloc, dg.read_count + 1, sizeof *dg.reads)) {
+        r->done(r->user, &(BarePixels){ 0 });
+        return;
+    }
+    PendingRead *p = &dg.reads[dg.read_count++];
+    memset(p, 0, sizeof *p);
+    p->read = *r;
+    p->staging = -1;
+    Texture *t = texture_at(r->image);
+    BareFormat format;
+    int bytes;
+    if (!t || !read_format(t->dg_format, &format, &bytes)) return;
+    int s = staging_for((Uint32)t->w, (Uint32)t->h, t->dg_format);
+    if (s < 0) return;
+    dg.stagings[s].busy = true;
+    copy_region(t->tex, dg.stagings[s].tex, 0, 0, t->w, t->h);
+    p->staging = s;
+    p->pixels = (BarePixels){ .width = t->w, .height = t->h, .pitch = t->w * bytes, .format = format };
+}
+
+/* Waits for the GPU and hands every read of the frame to its `done`, in call order. */
+static void deliver_reads(void) {
+    Uint32 n = dg.read_count;
+    if (!n) return;
+    dg.read_count = 0;
+    IDeviceContext_Flush(dg.ctx);
+    IDeviceContext_WaitForIdle(dg.ctx);
+    for (Uint32 i = 0; i < n; i++) {
+        PendingRead *p = &dg.reads[i];
+        BarePixels px = { 0 };
+        MappedTextureSubresource m;
+        memset(&m, 0, sizeof m);
+        ITexture *tex = p->staging >= 0 ? dg.stagings[p->staging].tex : NULL;
+        if (tex) IDeviceContext_MapTextureSubresource(dg.ctx, tex, 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT, NULL, &m);
+        if (m.pData) {
+            px = p->pixels;
+            px.pixels = m.pData;
+            px.pitch = (int)m.Stride;
+        }
+        p->read.done(p->read.user, &px);
+        if (m.pData) IDeviceContext_UnmapTextureSubresource(dg.ctx, tex, 0, 0);
+        if (p->staging >= 0) dg.stagings[p->staging].busy = false;
+    }
+}
+
 static void run_ops(const BareDrawList *list) {
     bare__dg_scenes_frame();
     bool drawable = stage_draws(list);
@@ -1151,6 +1254,7 @@ static void run_ops(const BareDrawList *list) {
             break;
         case BARE_GPU_BUFFER_CREATE: case BARE_GPU_BUFFER_UPDATE: case BARE_GPU_BUFFER_DESTROY: buffer_op(op); break;
         case BARE_GPU_COMPUTE: run_compute(&op->as.compute); break;
+        case BARE_GPU_READ: record_read(&op->as.read); break;
         }
     }
 }
@@ -1282,6 +1386,7 @@ static void render(void *self, const BareDrawList *list) {
     SDL_GetWindowSizeInPixels(dg.window, &pw, &ph);
     if (pw <= 0 || ph <= 0) {   /* minimised: nothing to draw into */
         IDeviceContext_Flush(dg.ctx);
+        deliver_reads();
         return;
     }
     const SwapChainDesc *sd = ISwapChain_GetDesc(dg.swap);
@@ -1289,7 +1394,10 @@ static void render(void *self, const BareDrawList *list) {
         ISwapChain_Resize(dg.swap, (Uint32)pw, (Uint32)ph, SURFACE_TRANSFORM_OPTIMAL);
     Uint32 sw = ISwapChain_GetDesc(dg.swap)->Width, sh = ISwapChain_GetDesc(dg.swap)->Height;
     ITextureView *back = ISwapChain_GetCurrentBackBufferRTV(dg.swap);
-    if (!back || !ensure_targets(sw, sh)) return;
+    if (!back || !ensure_targets(sw, sh)) {
+        deliver_reads();
+        return;
+    }
     dg.scene.rtv = back;
     dg.scene.tex = ITextureView_GetTexture(back);
 
@@ -1340,6 +1448,7 @@ static void render(void *self, const BareDrawList *list) {
     }
 
     if (dg.capture_path || dg.sink) read_back(sw, sh);
+    deliver_reads();
     memset(&dg.scene, 0, sizeof dg.scene);   /* borrowed */
     ISwapChain_Present(dg.swap, 1);
 }

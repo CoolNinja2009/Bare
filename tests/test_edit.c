@@ -620,6 +620,24 @@ TEST(one_line_scrolls_to_the_caret) {
     CHECK(st.scroll.x == 0);
 }
 
+TEST(one_line_trailing_spaces_advance_the_caret) {
+    field("ffmpeg");
+    type(" ");
+    frame();
+    CHECK(strcmp(buf, "ffmpeg ") == 0 && caret() == 7);
+    int text = -1;
+    for (int i = 0; i < ctx->elem_count; i++) if (ctx->elems[i].text) text = i;
+    CHECK(text >= 0);
+    BareElem *e = &ctx->elems[text];
+    BareRect c = bare__text_caret(e->text, e->text->deco->caret, false, e->rect.w);
+    CHECK(e->rect.w == 35 && c.x == 35);
+    width = 30;
+    type("   ");
+    frame();
+    frame();
+    CHECK(strcmp(buf, "ffmpeg    ") == 0 && st.scroll.x > 0);
+}
+
 TEST(read_only_selects_and_copies_but_never_changes) {
     field("fixed");
     ro = true;
@@ -715,6 +733,7 @@ int main(void) {
     RUN(the_caret_blinks_by_wake_time_and_then_rests);
     RUN(the_app_changing_the_buffer_resets_the_field);
     RUN(one_line_scrolls_to_the_caret);
+    RUN(one_line_trailing_spaces_advance_the_caret);
     RUN(read_only_selects_and_copies_but_never_changes);
     RUN(overwrite_mode_replaces_characters);
     RUN(actions_run_directly_and_keys_can_be_rebound);

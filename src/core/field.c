@@ -185,6 +185,13 @@ static int show(BareContext *ctx, BareEditCtx *e, const BareInput *in, const Bar
     int ti = bare__text_push(ctx, s, n, &st, file, line);
     if (ti < 0 || !ctx->elems[ti].text) return ti;
     BareElem *te = &ctx->elems[ti];
+    if (!e->multiline) {
+        /* A one-line field needs room for trailing spaces: the text measure normally
+         * excludes them, which pins the caret to the last visible character. */
+        float full = 0;
+        for (int g = 0; g < te->text->glyph_count; g++) full += te->text->glyphs[g].advance;
+        te->text->max_line = te->text->min_word = full;
+    }
     if (e->multiline) te->box.width = BARE_GROW;   /* wraps at the field's width; clicks past a line land in it */
     if (!focused || !ed) return ti;
 
@@ -253,6 +260,10 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
     box.focusable = true;
     box.scroll = in->multiline ? BARE_SCROLL_Y : BARE_SCROLL_X;
     box.cursor = BARE_CURSOR_TEXT;
+    box.a11y.role = BARE_ROLE_EDIT;
+    box.a11y.label = in->label ? in->label : in->placeholder;
+    box.a11y.value = in->password ? NULL : buf;
+    box.a11y.read_only = in->read_only;
     int fi = bare__tree_push(ctx, &box, file, line);
     if (fi < 0) return none;
     BareElem *fe = &ctx->elems[fi];
@@ -261,6 +272,7 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
     uint8_t kind = BARE__FOCUS_ABLE | BARE__FOCUS_FIELD | (in->multiline ? 0 : BARE__FOCUS_LINE) |
                    (in->multiline && in->tabs ? BARE__FOCUS_TABS : 0);
     fe->focus = kind;
+    fe->a11y_password = in->password;
     if (focused) ctx->focus_kind = kind;
     fe->no_bars = !in->multiline;
     fe->scroll_pad = in->multiline ? 0.0f : 2.0f;   /* room for the caret after the last character */
@@ -327,6 +339,17 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
             ed->hash = bare__edit_hash(buf, e.len);
             ed->len = e.len;
         }
+    }
+    /* A screen reader set the text (UI Automation's Value pattern). */
+    if (ctx->a11y_text_id == id && ctx->a11y_text && !in->read_only) {
+        int n = (int)strlen(ctx->a11y_text);
+        if (n > cap - 1) n = cap - 1;
+        while (n > 0 && (ctx->a11y_text[n] & 0xC0) == 0x80) n--;   /* not inside a UTF-8 sequence */
+        memcpy(buf, ctx->a11y_text, (size_t)n);
+        buf[n] = 0;
+        e.len = n;
+        e.changed = true;
+        ctx->a11y_text_id = 0;
     }
     bool now_focused = ctx->focus_id == id;   /* Escape may have blurred it */
     if (now_focused)
@@ -475,7 +498,7 @@ void bare__field_emit_over(BareContext *ctx, const BareText *t, BareRect r, floa
         int l = bare__text_line_of(t, d->caret, d->upstream);
         c.w = bare__text_x_on_line(t, l, next, box_w) - c.x;
     }
-    if (c.x > box_w - 1.0f && !d->block) c.x = fmaxf(box_w - 1.0f, 0.0f);   /* spaces hanging past the edge */
+    if (!t->nowrap && c.x > box_w - 1.0f && !d->block) c.x = fmaxf(box_w - 1.0f, 0.0f);   /* wrapped spaces hanging past the edge */
     BareRect s = to_screen(c, r, k, snap);
     if (!d->block) s.w = px;
     BareColorF col = d->caret_color.a ? color_f(d->caret_color, ink.a) : ink;

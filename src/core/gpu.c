@@ -266,6 +266,19 @@ void bare_image_free(BareImage image) {
     ctx->image_free = (int)image;
 }
 
+void bare_canvas_read(BareImage canvas, BareReadFn done, void *user) {
+    BareContext *ctx = need_ctx("bare_canvas_read");
+    if (!ctx) return;
+    const BareImageRec *r = bare__image(ctx, canvas);
+    if (!r || !done || r->format == BARE_DEPTH) {
+        bare__log(ctx, "bare_canvas_read: %s", !r ? "no such image or canvas (freed?)"
+                                              : !done ? "no `done` function" : "a BARE_DEPTH canvas can't be read");
+        return;
+    }
+    BareGpuOp *op = bare__gpu_op(ctx, BARE_GPU_READ);
+    if (op) op->as.read = (BareGpuRead){ .image = canvas, .done = done, .user = user };
+}
+
 BareVec2 bare_image_size(BareImage image) {
     const BareImageRec *r = bare__image(bare_ctx_current(), image);
     return r ? (BareVec2){ (float)r->width, (float)r->height } : (BareVec2){ 0, 0 };

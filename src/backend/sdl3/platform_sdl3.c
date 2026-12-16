@@ -36,6 +36,8 @@ typedef struct SdlPlatform {
 #ifdef _WIN32
     BareBackdrop *backdrop;
     bool        backdrop_failed;
+    int         backdrop_mode;     /* bare_window_backdrop_mode */
+    int         backdrop_refresh;  /* ms */
 #endif
 } SdlPlatform;
 
@@ -474,6 +476,11 @@ static void stop_text_input(void *self) {
 
 static void *native(void *self, BareNativeKind what) {
     (void)self;
+#ifdef _WIN32
+    if (what == BARE_NATIVE_HWND)
+        return sdl.window ? SDL_GetPointerProperty(SDL_GetWindowProperties(sdl.window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL)
+                          : NULL;
+#endif
     return what == BARE_NATIVE_SDL_WINDOW ? sdl.window : NULL;
 }
 
@@ -534,15 +541,36 @@ static void backdrop_wake(void *user) { wake(user); }
 static const void *backdrop(void *self, int *width, int *height) {
     (void)self;
 #ifdef _WIN32
+    if (sdl.backdrop_mode == 2) return NULL;   /* off */
     if (!sdl.backdrop && !sdl.backdrop_failed) {
         void *hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(sdl.window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
         sdl.backdrop = bare__backdrop_start(hwnd, backdrop_wake, &sdl);
         sdl.backdrop_failed = !sdl.backdrop;
+        bare__backdrop_live(sdl.backdrop, sdl.backdrop_mode == 1);
+        bare__backdrop_refresh(sdl.backdrop, sdl.backdrop_refresh);
     }
     return bare__backdrop_take(sdl.backdrop, width, height);
 #else
     (void)width; (void)height;
     return NULL;
+#endif
+}
+
+static void backdrop_mode(void *self, int mode, int refresh_ms) {
+    (void)self;
+#ifdef _WIN32
+    if (sdl.backdrop_mode == mode && sdl.backdrop_refresh == refresh_ms) return;
+    sdl.backdrop_mode = mode;
+    sdl.backdrop_refresh = refresh_ms;
+    if (mode == 2) {   /* off: the thread goes and the window can be captured again; the next call starts over */
+        bare__backdrop_stop(sdl.backdrop);
+        sdl.backdrop = NULL;
+        return;
+    }
+    bare__backdrop_live(sdl.backdrop, mode == 1);   /* a backdrop not started yet takes them when it starts */
+    bare__backdrop_refresh(sdl.backdrop, refresh_ms);
+#else
+    (void)mode; (void)refresh_ms;
 #endif
 }
 
@@ -614,6 +642,7 @@ BarePlatform bare__sdl3_platform(void) {
         .set_live = set_live,
         .set_parent = set_parent,
         .backdrop = backdrop,
+        .backdrop_mode = backdrop_mode,
         .run = NULL,
     };
     return p;

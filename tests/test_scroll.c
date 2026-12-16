@@ -65,6 +65,30 @@ static List list_ui(int n) {
 
 /* ---- wheel ------------------------------------------------------------------ */
 
+TEST(scroll_to_jumps_or_glides_from_the_next_frame_and_stays_in_the_content) {
+    list_ui(10);                                    /* content 300, box 100 */
+    bare_scroll_to(BARE_ID("list"), -1, 120, true);
+    CHECK_NEAR(list_ui(10).box.scroll.y, 120, 0.01);
+    bare_scroll_to(BARE_ID("list"), -1, 1000, true);
+    list_ui(10);
+    CHECK_NEAR(list_ui(10).box.scroll.y, 200, 0.01);   /* clamped by layout */
+    bare_scroll_to(BARE_ID("list"), -1, 0, false);
+    now += 1.0 / 60;
+    float mid = list_ui(10).box.scroll.y;
+    CHECK(mid < 200 && mid > 0);                    /* gliding */
+    for (int i = 0; i < 60; i++) { now += 1.0 / 60; list_ui(10); }
+    CHECK_NEAR(list_ui(10).box.scroll.y, 0, 0.01);
+    reset();
+}
+
+TEST(scroll_to_waits_for_a_box_that_isnt_there_yet) {
+    begin(); end();                                 /* no list yet */
+    bare_scroll_to(BARE_ID("list"), -1, 90, true);
+    list_ui(10);                                    /* appears: its node is new */
+    CHECK_NEAR(list_ui(10).box.scroll.y, 90, 0.01);
+    reset();
+}
+
 TEST(touchpad_pixels_scroll_at_once_and_clamp_to_the_content) {
     list_ui(10);
     move(50, 50);
@@ -484,6 +508,8 @@ TEST(scrollbars_stay_out_of_the_layout) {
 
 int main(void) {
     RUN(touchpad_pixels_scroll_at_once_and_clamp_to_the_content);
+    RUN(scroll_to_jumps_or_glides_from_the_next_frame_and_stays_in_the_content);
+    RUN(scroll_to_waits_for_a_box_that_isnt_there_yet);
     RUN(a_notch_glides_to_its_target_then_rests);
     RUN(a_box_that_fits_its_content_doesnt_scroll);
     RUN(scrolled_children_are_drawn_and_hit_where_they_show);

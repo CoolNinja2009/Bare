@@ -382,8 +382,49 @@ TEST(eight_targets) {
     teardown();
 }
 
+static void got_pixels(void *user, const BarePixels *p) { (void)user; (void)p; }
+
+TEST(reads_queue_in_call_order) {
+    setup();
+    BareImage c = bare_canvas(.width = 16, .height = 8, .format = BARE_RGBA16F);
+    BareShader sh = bare_shader(&no_params);
+    int tag = 0;
+    bare_canvas_read(c, got_pixels, &tag);           /* as created: cleared */
+    bare_pass(.target = c, .shader = sh);
+    bare_canvas_read(c, got_pixels, NULL);           /* after the pass */
+    const BareDrawList *l = frame();
+    CHECK(log_count == 0 && l->op_count == 5);
+    CHECK(l->ops[2].kind == BARE_GPU_READ && l->ops[2].as.read.image == c);
+    CHECK(l->ops[2].as.read.done == got_pixels && l->ops[2].as.read.user == &tag);
+    CHECK(l->ops[3].kind == BARE_GPU_PASS);
+    CHECK(l->ops[4].kind == BARE_GPU_READ && l->ops[4].as.read.user == NULL);
+    l = frame();
+    CHECK(l->op_count == 0);   /* once */
+    teardown();
+}
+
+TEST(read_mistakes_are_reported) {
+    setup();
+    BareImage z = bare_canvas(.width = 8, .height = 8, .format = BARE_DEPTH);
+    BareImage c = bare_canvas(.width = 8, .height = 8);
+    frame();
+    bare_canvas_read(z, got_pixels, NULL);
+    CHECK(log_count == 1 && strstr(last_log, "BARE_DEPTH"));
+    bare_canvas_read(c, NULL, NULL);
+    CHECK(log_count == 2 && strstr(last_log, "done"));
+    bare_image_free(c);
+    bare_canvas_read(c, got_pixels, NULL);
+    CHECK(log_count == 3 && strstr(last_log, "no such image"));
+    bare_canvas_read(0, got_pixels, NULL);
+    CHECK(log_count == 4);
+    const BareDrawList *l = frame();
+    CHECK(l->op_count == 1 && l->ops[0].kind == BARE_GPU_IMAGE_DESTROY);
+    teardown();
+}
 
 int main(void) {
+    RUN(reads_queue_in_call_order);
+    RUN(read_mistakes_are_reported);
     RUN(compute_queues_buffers_and_dispatches);
     RUN(compute_mistakes_are_reported);
     RUN(eight_targets);

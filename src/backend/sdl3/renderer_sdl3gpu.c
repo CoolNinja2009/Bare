@@ -79,6 +79,13 @@ typedef struct UserShader {
 
 typedef struct StorageBuffer { SDL_GPUBuffer *buf; Uint32 size; } StorageBuffer;
 
+/* A bare_canvas_read recorded this frame: its copy lands in its own transfer buffer. */
+typedef struct PendingRead {
+    BareGpuRead            read;
+    SDL_GPUTransferBuffer *xfer;     /* NULL: couldn't be read */
+    BarePixels             pixels;
+} PendingRead;
+
 #define MAX_CLIP_DEPTH 64
 
 typedef struct GpuRenderer {
@@ -114,6 +121,7 @@ typedef struct GpuRenderer {
     Texture   *textures;  Uint32 texture_cap;
     UserShader *shaders;  Uint32 shader_cap;
     StorageBuffer *buffers; Uint32 buffer_cap;   /* bare_buffer, by id */
+    PendingRead *reads;   Uint32 read_count, read_alloc;
 
     const char              *capture_path;
     SDL_GPUTransferBuffer   *capture_xfer;
@@ -288,7 +296,7 @@ static bool init(void *self, const BarePlatform *platform) {
     if (SDL_GetBooleanProperty(SDL_GetWindowProperties(gpu.window), BARE__SDL3_TRANSPARENT, false) &&
         !bare__sdl3_see_through(gpu.window))
         SDL_Log("bare: transparent windows aren't supported here; the window is opaque");
-    gpu.format = SDL_GetGPUSwapchainTextureFormat(gpu.device, gpu.window);
+    gpu.format =SDL_GetGPUSwapchainTextureFormat(gpu.device, gpu.window);
     ShaderCode bare_v = CODE(bare_vert, 1, 0), bare_f = CODE(bare_frag, 0, 1);
     ShaderCode glass_v = CODE(glass_vert, 1, 0), glass_f = CODE(glass_frag, 1, 1);
     gpu.pipeline = make_pipeline(bare_v, bare_f, true);
@@ -389,6 +397,7 @@ static void shutdown_renderer(void *self) {
     if (gpu.draw_buf) SDL_ReleaseGPUBuffer(gpu.device, gpu.draw_buf);
     if (gpu.draw_xfer) SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.draw_xfer);
     SDL_free(gpu.draw_offsets);
+    SDL_free(gpu.reads);
     SDL_ReleaseGPUTexture(gpu.device, gpu.white);
     SDL_ReleaseGPUSampler(gpu.device, gpu.sampler);
     SDL_ReleaseGPUSampler(gpu.device, gpu.mip_sampler);
@@ -1316,6 +1325,61 @@ static void run_compute(SDL_GPUCommandBuffer *cmd, const BareGpuCompute *c) {
     update_mips(cmd, mipped, nm);
 }
 
+/* ---- reading canvases back (bare_canvas_read) ------------------------------ */
+
+static bool read_format(SDL_GPUTextureFormat f, BareFormat *format, Uint32 *bytes) {
+    switch (f) {
+    case SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM: case SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB:
+        *format = BARE_RGBA8, *bytes = 4; return true;
+    case SDL_GPU_TEXTUREFORMAT_R16_FLOAT: *format = BARE_R16F, *bytes = 2; return true;
+    case SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT: *format = BARE_RG16F, *bytes = 4; return true;
+    case SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT: *format = BARE_RGBA16F, *bytes = 8; return true;
+    case SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT: *format = BARE_RGBA32F, *bytes = 16; return true;
+    default: return false;
+    }
+}
+
+/* Records the copy where the app called it; the pixels are handed over in finish(). */
+static void record_read(SDL_GPUCommandBuffer *cmd, const BareGpuRead *r) {
+    if (!grow((void **)&gpu.reads, &gpu.read_alloc, gpu.read_count + 1, sizeof *gpu.reads)) {
+        r->done(r->user, &(BarePixels){ 0 });
+        return;
+    }
+    PendingRead *p = &gpu.reads[gpu.read_count++];
+    memset(p, 0, sizeof *p);
+    p->read = *r;
+    Texture *t = r->image < gpu.texture_cap ? &gpu.textures[r->image] : NULL;
+    BareFormat format;
+    Uint32 bytes;
+    if (!t || !t->tex || !read_format(t->gpu_format, &format, &bytes)) return;
+    Uint32 size = (Uint32)t->w * (Uint32)t->h * bytes;
+    SDL_GPUTransferBufferCreateInfo ti = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, .size = size };
+    p->xfer = SDL_CreateGPUTransferBuffer(gpu.device, &ti);
+    if (!p->xfer) return;
+    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureRegion src = { .texture = t->tex, .w = (Uint32)t->w, .h = (Uint32)t->h, .d = 1 };
+    SDL_GPUTextureTransferInfo dst = { .transfer_buffer = p->xfer };
+    SDL_DownloadFromGPUTexture(copy, &src, &dst);
+    SDL_EndGPUCopyPass(copy);
+    p->pixels = (BarePixels){ .width = t->w, .height = t->h, .pitch = t->w * (int)bytes, .format = format };
+}
+
+/* Once the GPU is done (`ok`: it is): every read of the frame to its `done`, in call order. */
+static void deliver_reads(bool ok) {
+    Uint32 n = gpu.read_count;
+    gpu.read_count = 0;   /* a `done` may queue more work, never reads into this frame */
+    for (Uint32 i = 0; i < n; i++) {
+        PendingRead *p = &gpu.reads[i];
+        BarePixels px = p->pixels;
+        void *mapped = ok && p->xfer ? SDL_MapGPUTransferBuffer(gpu.device, p->xfer, false) : NULL;
+        px.pixels = mapped;
+        if (!mapped) px = (BarePixels){ 0 };
+        p->read.done(p->read.user, &px);
+        if (mapped) SDL_UnmapGPUTransferBuffer(gpu.device, p->xfer);
+        if (p->xfer) SDL_ReleaseGPUTransferBuffer(gpu.device, p->xfer);
+    }
+}
+
 static void run_ops(SDL_GPUCommandBuffer *cmd, const BareDrawList *list) {
     bool staged = stage_images(list);
     bool drawable = stage_draws(cmd, list);
@@ -1351,6 +1415,7 @@ static void run_ops(SDL_GPUCommandBuffer *cmd, const BareDrawList *list) {
             buffer_op(cmd, op);
             break;
         case BARE_GPU_COMPUTE: run_compute(cmd, &op->as.compute); break;
+        case BARE_GPU_READ: record_read(cmd, &op->as.read); break;
         }
     }
     if (gpu.image_cap > STAGE_KEEP) {   /* released once the GPU is done with it */
@@ -1360,11 +1425,30 @@ static void run_ops(SDL_GPUCommandBuffer *cmd, const BareDrawList *list) {
     }
 }
 
+/* Submits the frame; with a capture or canvas reads in it, waits for the GPU and hands them over. */
+static void finish(SDL_GPUCommandBuffer *cmd, bool capture, Uint32 sw, Uint32 sh) {
+    if (!capture && !gpu.read_count) {
+        SDL_SubmitGPUCommandBuffer(cmd);
+        return;
+    }
+    SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (fence) {
+        SDL_WaitForGPUFences(gpu.device, true, &fence, 1);
+        SDL_ReleaseGPUFence(gpu.device, fence);
+        if (capture) save_capture(sw, sh);
+    }
+    deliver_reads(fence != NULL);
+}
+
 static void render(void *self, const BareDrawList *list) {
     (void)self;
     build(list);
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
-    if (!cmd) return;
+    if (!cmd) {   /* reads still get their answer */
+        for (int i = 0; i < list->op_count; i++)
+            if (list->ops[i].kind == BARE_GPU_READ) list->ops[i].as.read.done(list->ops[i].as.read.user, &(BarePixels){ 0 });
+        return;
+    }
     run_ops(cmd, list);   /* images, shaders and canvas passes, in the app's call order */
 
     SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
@@ -1376,7 +1460,7 @@ static void render(void *self, const BareDrawList *list) {
     Uint32 sw = 0, sh = 0;
     if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, gpu.window, &swap, &sw, &sh) || !swap ||
         !ensure_targets(sw, sh)) {
-        SDL_SubmitGPUCommandBuffer(cmd);   /* minimised: nothing to draw into */
+        finish(cmd, false, 0, 0);   /* minimised: nothing to draw into */
         return;
     }
 
@@ -1429,22 +1513,16 @@ static void render(void *self, const BareDrawList *list) {
     SDL_EndGPURenderPass(pass);
     blit(cmd, gpu.scene, swap, sw, sh);
 
-    if ((gpu.capture_path || gpu.sink) && ensure_xfer(&gpu.capture_xfer, &gpu.capture_cap, sw * sh * 4,
-                                        SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD)) {
+    bool capture = (gpu.capture_path || gpu.sink) &&
+                   ensure_xfer(&gpu.capture_xfer, &gpu.capture_cap, sw * sh * 4, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD);
+    if (capture) {
         SDL_GPUCopyPass *dl = SDL_BeginGPUCopyPass(cmd);
         SDL_GPUTextureRegion src = { .texture = gpu.scene, .w = sw, .h = sh, .d = 1 };
         SDL_GPUTextureTransferInfo dst = { .transfer_buffer = gpu.capture_xfer };
         SDL_DownloadFromGPUTexture(dl, &src, &dst);
         SDL_EndGPUCopyPass(dl);
-        SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
-        if (fence) {
-            SDL_WaitForGPUFences(gpu.device, true, &fence, 1);
-            SDL_ReleaseGPUFence(gpu.device, fence);
-            save_capture(sw, sh);
-        }
-        return;
     }
-    SDL_SubmitGPUCommandBuffer(cmd);
+    finish(cmd, capture, sw, sh);
 }
 
 /* Called before the platform opens the window, so the D3D12 device is being made while SDL starts. */

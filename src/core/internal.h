@@ -154,7 +154,7 @@ typedef struct BareText {
     float            size, line_height;     /* pixels; line_height already multiplied */
     float            ascent, descent;       /* of the paragraph's face at its size */
     BareAlign        align;
-    bool             nowrap, ellipsis;
+    bool             nowrap, ellipsis, word_ellipsis;
     bool             uniform;               /* every run has the paragraph's line metrics */
     int              max_lines;             /* 0 = no limit */
     BareColor        color;                 /* alpha 0 = inherited */
@@ -251,6 +251,7 @@ typedef struct BareElem {
     int32_t     bar[2];             /* element index of its x / y rail, 0 = none */
     float       content[2];         /* content size per axis, padding included (layout) */
     uint8_t     focus;              /* BARE__FOCUS_* */
+    bool        a11y_password;      /* a password field: its text is never read out */
     float       scroll_pad;         /* added to the content (a text field's caret past the last glyph) */
     bool        no_bars;            /* a scroll box without scrollbars (single-line fields) */
     bool        virt;               /* holds a bare_visible run: */
@@ -368,6 +369,7 @@ typedef struct BareHit {
     uint8_t  bar;               /* 1 / 2: the x / y scrollbar rail of its parent */
     uint8_t  focus;             /* BARE__FOCUS_* */
     uint8_t  drag;              /* 1: .window_drag; 2: reacts to the mouse (keeps clicks in a drag area) */
+    bool     dialog;            /* .a11y.role BARE_ROLE_DIALOG: Tab stays inside the last one */
 } BareHit;
 
 enum { BARE__FOCUS_ABLE = 1, BARE__FOCUS_FIELD = 2, BARE__FOCUS_TABS = 4, BARE__FOCUS_LINE = 8,
@@ -438,6 +440,10 @@ struct BareContext {
     double        scroll_time;       /* time of the last scroll step */
     float         scroll_frame;      /* last measured frame interval while scrolling */
     double        wake_at;           /* a frame is wanted at this time (negative = none) */
+    BareId        scroll_req_id;     /* bare_scroll_to: a scroll box to move at a frame's start (0 = none) */
+    BareVec2      scroll_req;        /*   where to (< 0: that axis stays) */
+    bool          scroll_req_instant;
+    int           scroll_req_wait;   /*   frames left to wait for the box to exist */
 
     BareImageRec  *images;  int image_count, image_cap, image_free;   /* by id - 1 */
     BareShaderRec *shaders; int shader_count, shader_cap, shader_free;
@@ -504,9 +510,26 @@ struct BareContext {
     BareTextInputKind ti_kind;       /* what the focused field wants from the platform */
     BareRect      ti_rect;
 
+    /* Accessibility (a11y.c): what a screen reader asked for, done in the next frame, and the trees it reads. */
+    BareId        a11y_click;        /* BareState.clicked for this element */
+    bool          a11y_double;       /*   as a double click */
+    BareId        a11y_text_id;      /* this field's text becomes a11y_text */
+    BareId        a11y_value_id;     /* this slider's value becomes a11y_value */
+    double        a11y_value;
+    BareFocusRing focus_ring;        /* width 0: none */
+    char         *a11y_text;  size_t a11y_text_size;
+    char         *announce;   size_t announce_size;   bool announce_interrupt;
+    struct BareA11yBuf *a11y[2];     /* built alternately; [a11y_cur] is the newest */
+    int           a11y_cur;
+    bool          a11y_listening;    /* a bridge reads the trees: copy names as they're declared */
+
     BareLogFn     log;
     void         *log_user;
 };
+
+void bare__a11y_frame_end(BareContext *ctx);
+void bare__a11y_keep(BareContext *ctx, BareA11y *a);    /* its strings copied into the frame arena */   /* actions are done: forget them */
+void bare__a11y_free(BareContext *ctx);
 
 void bare__log(BareContext *ctx, const char *fmt, ...)
 #if defined(__GNUC__)

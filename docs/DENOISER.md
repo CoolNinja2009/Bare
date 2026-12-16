@@ -3,8 +3,8 @@
 Status: phases 1-3 built and phase 4 half built (2026-11-28): compute shaders, blue noise, `bare_denoise` (Bare's
 own denoiser plus a hook for others) with separate diffuse and specular signals, virtual motion for reflections,
 primary surface replacement through mirrors, and upsampling (TAAU); `examples/pathtrace/` runs on it. Sections 2-4
-are the design; **section 0 says where the build differs from it** and what it measured. ReSTIR (phase 4) and
-phase 5 are still design.
+are the design; **section 0 says where the build differs from it** and what it measured. ReSTIR (phase 4) is still
+design. Phase 5 (learned) has started (2026-11-30): its training data is built, the network isn't (section 9).
 
 ## 0. What's built, and how it measures
 
@@ -313,7 +313,7 @@ of a moving camera path (the moving scenes are compared at one frame).
 5. **Learned.** (a) `bare_denoiser_nvidia()`: DLSS Ray Reconstruction via Streamline behind the `BareDenoiser`
    hook (a C++ shim; NVIDIA's closed DLLs, opt-in). (b) Our own model: a small recurrent U-Net predicting
    per-pixel kernels, trained offline on `ref` frames and run with `bare_compute` (cooperative matrices / fp16 where
-   the GPU has them), also behind the hook.
+   the GPU has them), also behind the hook. Started: the training data (section 9).
 
 ## 8. Limits to expect
 
@@ -322,3 +322,105 @@ of a moving camera path (the moving scenes are compared at one frame).
   filtering one.
 - Curved glass reprojects approximately. A fast pan across the glass ball will briefly look softer than the walls.
 - Very glossy surfaces with low roughness keep the shortest histories and show the most residual noise in motion.
+
+## 9. The learned denoiser (phase 5b)
+
+Goal: a network that takes the same seven guides and, at about 2-3 ms at 1280x800, beats `bare_denoise` on every
+scene of section 0 and holds up against DLSS Ray Reconstruction. We can only claim the second once RR runs on the
+same scenes (phase 5a). RR is trained on far more varied content, so the realistic win is "better than RR on
+scenes like Bare's, cheaper, on any GPU".
+
+Plan:
+
+1. **Data** (done 2026-11-30, below).
+2. **Model** (`neural/`, PyTorch 2.11 + CUDA 12.8 on the RTX 5070): a small recurrent U-Net predicting per-pixel
+   kernels at a few scales plus a temporal blend weight, on demodulated diffuse and specular, the guides, last
+   frame's output and its own hidden state warped by the motion vectors. Trained on 256x256 crops of 8-frame
+   sequences with a per-pixel loss (relative / tone-mapped) plus a temporal one.
+3. **Inference in Bare**: weights in a generated header, fp16 `bare_compute` passes behind the `BareDenoiser` hook.
+   Full-resolution layers few and thin (a 3x3 conv with 32 channels in and out at 1280x800 is ~18 GFLOP, ~0.6 ms at
+   best), most of the work at half and quarter size. Whether SDL GPU or Diligent can reach tensor cores
+   (cooperative matrices) isn't known yet.
+4. **Measure** with `bench/denoise_eval.py` and the dataset's own held-out shots, against `bare_denoise`.
+
+### Data, as built
+
+- **`bare_canvas_read(canvas, done, user)`** (bare.h): WebGL's `readPixels`. Queued in call order like a pass
+  (`BARE_GPU_READ`); both renderers copy the canvas at that point (SDL GPU: a download transfer buffer per read;
+  Diligent: a staging texture, reused across frames by size and format), wait for the GPU at the end of the frame
+  and call `done` with the pixels in the stored format. Checked on SDL GPU (D3D12 and Vulkan agree byte for byte:
+  call order, RGBA8 / RGBA16F / RGBA32F) and Diligent (through the dumps); `test_gpu.c` covers the queue and the
+  mistakes.
+- **`pathtrace seed=S`** (`examples/pathtrace/dataset.c`): a seeded variation of the room (wall colours, the
+  floor matte or coated, the light's colour and power, the box matte / coated / metal, the sphere glass / metal /
+  coated / matte, the ball metal or coated, where the box and the sphere stand) on a scripted camera path: an
+  orbit plus a pan, still in a quarter of the shots, otherwise log-uniform rates from a slow drift to about
+  20 px a frame at 640 wide; the ball moves in 60 %. Everything is a function of the shot's clock, frame / 60.
+- **`dump=DIR frames=N size=WxH`**: every frame's seven guides and `bare_denoise`'s picture, as
+  `<name>_<frame>.raw` (rows top first, no padding), `meta.json` (formats, sizes) and `frames.jsonl` (cameras).
+  With **`ref spp=N`** it writes each frame's reference instead: the mean of N samples with the clock held at that
+  frame, 32 samples a presented frame (presenting has a ~6 ms floor here whether vsync is on or not, so one sample
+  a frame was 7.6x slower; the result is bit-identical).
+- **`neural/dataset.py`** loads a dump; `check NOISY REF` verifies a pair: the noisy frames average to the
+  reference (ratio 0.99-1.005 on every frame checked), and warping the last reference by the motion vectors
+  brings it closer to this one (0.0074 -> 0.0054 mean error on a moving shot at 1024 spp; the rest is reference
+  noise and disocclusion). Convention: a point was last frame at its pixel + motion.
+- **`neural/make_dataset.py --out DIR --seeds 0-63 --frames 32 --spp 1024`** renders noisy + reference for each
+  seed, checks the pair, and skips seeds already done. Cost: ~0.7 ms a reference sample at 640x400, ~4 s for an
+  8-frame shot at 512 spp; about 21 MB a frame at 640x400 (85 MB at 1280x800), so 64 shots of 32 frames is ~43 GB
+  at 640x400.
+
+The set (2026-11-30): 64 shots x 32 frames at 640x400, 1024 spp references, in `J:are_data` (40 GB),
+every pair checked. Seeds 56-63 are held out.
+
+### v1 trained (2026-12-01)
+
+`neural/model.py`: a 4-level U-Net predicting 5x5 kernels at full, 1/2 and 1/4 resolution for diffuse and
+specular, coarse-to-fine blend weights, a temporal blend with last frame's output (warped by motion, specular by
+reflection motion, rejected where the warped depth disagrees by > 3 %) and 8 recurrent hidden channels.
+`neural/train.py`: 256x256 crops of 8-frame windows, L1 on log(1 + light) plus the same on frame-to-frame change,
+AdamW, bf16, cosine schedule; data kept as half floats until the GPU (loading was 8x slower in float32).
+`neural/evaluate.py`: whole 32-frame sequences from frame 0, as an app runs them.
+
+Held-out seeds 56-63 (never trained on; frames 4-31 unless noted):
+
+| Method | PSNR (frames 0-3) | PSNR | relMSE | flicker | multiply-adds / pixel |
+|---|---|---|---|---|---|
+| noisy (1 spp) | 23.66 | 23.76 | 2.13 | 0.0386 | |
+| bare_denoise | 34.29 | 35.17 | 0.0119 | 0.0052 | |
+| v1 small (19.5k steps, 3.5 h) | 37.21 | **37.72** | **0.0062** | 0.0051 | 32k |
+| v1 big (11k steps so far) | 37.39 | 37.88 | 0.0062 | 0.0051 | 93k |
+
+The small model beats bare_denoise on all 8 held-out shots (+0.9 to +4.1 dB), most early (+2.9 dB in frames 0-3:
+no history yet) and least on the moving-camera shot 57 (+0.85 dB); flicker is the same. The big one is barely
+better: capacity isn't the limit, data is. Caveats: the held-out shots are the same room in other colours, only
+two of eight have a moving camera, and the references (1024 spp) still have grain, which caps every PSNR.
+
+Next: the small model is ~2.5-3x the real-time budget (33 GMAC at 1280x800; ~12 GMAC fits 2-3 ms): shrink it
+(fewer full-resolution channels, half-resolution features) and distil from big; port to `bare_compute` behind
+`BareDenoiser`; dataset v2 with foliage and hair (the user's requirement), more moving-camera shots, ray traced
+shots, other scenes.
+
+### Real-time size and dataset v2 (2026-12-01, in progress)
+
+- **`--size rt`** (`model.py` `SIZES`): channels 12/24/32/48, one convolution per block except two at 1/4:
+  15.6k multiply-adds a pixel, 16 GMAC at 1280x800. In PyTorch (fp16, 1280x800) big, small and rt all take
+  26-33 ms: many small ops and the `unfold` kernel application dominate, not the arithmetic, so the real cost
+  will come from the `bare_compute` port, where the multiply-adds are the guide.
+- **The scene, v2** (`examples/pathtrace/props.c`, `dataset.c`; 13 meshes, `MESHES` in `trace.glsl` and
+  `pathtrace.h`; meshes a shot doesn't use wait at y = -1000, so the default room is unchanged):
+  - **Foliage**: up to two plants per shot, swaying about the base with gusts. A seed picks the kind: a tuft of
+    blades, a leafy bush, or a trailing plant (stems as tubes, folded drooping leaves around them by the golden
+    angle). Material kind 4, a leaf: diffuse on both sides, `shape.w` of the light let through (sampled on both
+    sides, the side of a bounce picked by its share), a tint per leaf.
+  - **Hair**: a head on the box in half the shots, turning and nodding. 12-22k strands as three-sided tubes
+    0.4-0.8 mm wide (under a pixel at most distances), grown in clumps from a scalp with a parting, combed down
+    and back, draped over the head and settling on what it stands on; short to long, straight or curly, a tint
+    per strand, a glossy coat (kind 3) in natural or dyed colours. Real geometry, so this is the case where game
+    path tracers smear hair in motion; Capcom-style exact strands with denoised lighting are for later.
+  - **Variety**: the ceiling light's size (0.3-1 m a side) and place; world-space patterns (checks, stripes,
+    blotches) on walls, the box and an opaque sphere, which only the albedo carries; the ball a lamp in 12 % of
+    shots (not sampled directly: fireflies to learn); close-ups of the hair or a plant in ~40 % of shots; camera
+    paths redrawn until they stay inside the room and out of every object for two seconds.
+- **The set**: 48 shots in `J:\bare_data_v2`, seeds 1000-1047 (1040-1047 held out), same format; `train.py
+  --data` takes several folders.

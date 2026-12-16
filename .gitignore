@@ -5,3 +5,7 @@ tools/
 
 banner.png
 promo
+__pycache__/
+
+# reel: the reference video and recordings with its soundtrack (not ours to publish)
+examples/reel/

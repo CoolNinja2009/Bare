@@ -132,11 +132,29 @@ static bool moves_focus(const BareContext *ctx, const BareKeyEv *k) {
     return !((ctx->focus_kind & BARE__FOCUS_TABS) && !(k->mods & BARE_MOD_SHIFT));
 }
 
+/* Whether hit i is inside hit scope (or is it). */
+static bool inside(const BareContext *ctx, int i, int scope) {
+    for (; i >= 0; i = ctx->hits[i].parent)
+        if (i == scope) return true;
+    return false;
+}
+
+/* A dialog keeps Tab inside it (as a modal window does): the last dialog declared that has something to focus. */
+static int dialog_scope(const BareContext *ctx) {
+    for (int d = ctx->hit_count - 1; d >= 0; d--) {
+        if (!ctx->hits[d].dialog) continue;
+        for (int i = d + 1; i < ctx->hit_count && inside(ctx, i, d); i++)
+            if (ctx->hits[i].focus & BARE__FOCUS_ABLE) return d;
+    }
+    return -1;
+}
+
 static void tab(BareContext *ctx, bool back) {
-    int n = ctx->hit_count, cur = hit_of(ctx, ctx->focus_id);
+    int n = ctx->hit_count, cur = hit_of(ctx, ctx->focus_id), scope = dialog_scope(ctx);
     for (int step = 1; step <= n; step++) {
         int i = cur < 0 ? (back ? n - step : step - 1) : ((cur + (back ? -step : step)) % n + n) % n;
         if (!(ctx->hits[i].focus & BARE__FOCUS_ABLE)) continue;
+        if (scope >= 0 && !inside(ctx, i, scope)) continue;
         bare__focus_set(ctx, ctx->hits[i].id, 2);
         bare__scroll_into_view(ctx, i);
         return;

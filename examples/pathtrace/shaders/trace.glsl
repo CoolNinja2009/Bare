@@ -11,8 +11,10 @@
 // surface like any other; the light the ball reflects goes in as emission.
 // Ray traced, mirrors are seen through the same way (the gold ball is one).
 //
-// Materials: diffuse, rough metal, glass and a glossy coat over diffuse (the
-// floor). Path traced (mode 0): next-event estimation on the ceiling light,
+// Materials: diffuse, rough metal, glass, a glossy coat over diffuse (the
+// floor, hair) and leaves (diffuse on both sides, letting some light through).
+// Colours can carry a pattern (checks, stripes, blotches in world space, or a
+// tint per group of triangles: a leaf, a strand). Path traced (mode 0): next-event estimation on the ceiling light,
 // Russian roulette after three bounces. Ray traced (mode 1): four light
 // samples + shadow rays per diffuse hit, mirrors and glass followed, a flat
 // ambient instead of bounced light. The first bounce takes its random numbers
@@ -24,7 +26,8 @@
 
 layout(set = 2, binding = 0) uniform sampler2D u_blue;
 
-#define MESHES 9
+#define MESHES 13
+#define LIGHT_MESH 5
 layout(set = 3, binding = 0) uniform Params {
     vec4 cam_pos;      // xyz, w = tan(fov / 2)
     vec4 cam_right, cam_up, cam_fwd;
@@ -32,9 +35,10 @@ layout(set = 3, binding = 0) uniform Params {
     vec4 frame;        // x frame number, y mode, z bounces, w 1 = all light as diffuse (phase 2's way)
     vec4 size;         // xy pixels, zw this frame's jitter for every pixel (upsampling; z < -1: blue noise)
     vec4 light_corner, light_u, light_v;   // the area light: a parallelogram
-    vec4 albedo[MESHES];                   // rgb, w = kind (0 diffuse, 1 metal, 2 glass, 3 coated)
+    vec4 albedo[MESHES];                   // rgb, w = kind (0 diffuse, 1 metal, 2 glass, 3 coated, 4 leaf)
     vec4 emission[MESHES];                 // rgb radiance, w = roughness (metal, coat)
-    vec4 shape[MESHES];                    // x radius of curvature (0 = flat)
+    vec4 shape[MESHES];                    // x radius of curvature (0 = flat), y pattern, z its scale, w transmission
+    vec4 albedo2[MESHES];                  // the pattern's second colour
 };
 #include "camera.glsl"
 
@@ -51,7 +55,36 @@ vec3 sample_light(vec3 p, vec3 n, vec2 u) {
     float area = length(ln);
     float cos_l = abs(dot(ln / area, l));
     if (cos_s <= 0.0 || bare_occluded(p, l, 1e-3, d - 2e-3)) return vec3(0);
-    return emission[5].rgb * cos_s * cos_l * area / d2;   // mesh 5 is the light
+    return emission[LIGHT_MESH].rgb * cos_s * cos_l * area / d2;
+}
+
+uint hash_u(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
+float hash3(ivec3 c) { return float(hash_u(uint(c.x) * 73856093u ^ hash_u(uint(c.y) * 19349663u ^ hash_u(uint(c.z))))) / 4294967295.0; }
+float value_noise(vec3 p) {
+    ivec3 c = ivec3(floor(p));
+    vec3 f = fract(p), u = f * f * (3.0 - 2.0 * f);
+    float n = 0.0;
+    for (int k = 0; k < 8; k++) {
+        ivec3 o = ivec3(k & 1, (k >> 1) & 1, k >> 2);
+        vec3 w = mix(1.0 - u, u, vec3(o));
+        n += w.x * w.y * w.z * hash3(c + o);
+    }
+    return n;
+}
+
+// The surface's colour where the ray hit it: the mesh's, or its pattern. Off
+// by a fraction of a cell so no cell edge falls exactly on a wall.
+vec3 surface_colour(BareHit h) {
+    vec3 c = albedo[h.mesh].rgb;
+    int pattern = int(shape[h.mesh].y + 0.5);
+    if (pattern == 0) return c;
+    float s = shape[h.mesh].z, m;
+    vec3 p = h.position / s + 0.2513;
+    if (pattern == 1) m = mod(floor(p.x) + floor(p.y) + floor(p.z), 2.0);
+    else if (pattern == 2) m = step(0.5, fract(p.x + 0.6 * p.z + 0.3 * p.y));
+    else if (pattern == 3) m = smoothstep(0.4, 0.6, 0.6 * value_noise(p) + 0.4 * value_noise(p * 2.7));
+    else m = float(hash_u(uint(h.triangle) / uint(max(s, 1.0)) + uint(h.mesh) * 7919u) & 1023u) / 1023.0;
+    return mix(c, albedo2[h.mesh].rgb, m);
 }
 
 vec3 sphere_dir(vec2 u) {
@@ -82,27 +115,36 @@ vec3 path(vec3 o, vec3 d, bool emissive, int depth, inout uint seed, out float f
             break;
         }
         if (b == depth) first = h.t;
-        vec4 a = albedo[h.mesh], e = emission[h.mesh];
-        if (emissive) L += tp * e.rgb;
+        vec4 a = vec4(surface_colour(h), albedo[h.mesh].w), e = emission[h.mesh];
+        if (emissive || h.mesh != LIGHT_MESH) L += tp * e.rgb;   // only the ceiling light is sampled directly
         if (dot(e.rgb, e.rgb) > 0.0) break;   // lights don't reflect
         vec3 p = h.position, lp = p + h.face_normal * 1e-4, dn = normalize(d);
         int kind = int(a.w + 0.5);
         // The coat reflects F of the light (its share of the paths) and lets
         // the rest through to the diffuse layer under it.
         float F = kind == 3 ? fresnel(-dot(dn, h.normal)) : 0.0;
-        bool diffuse = kind == 0 || (kind == 3 && (rt || bare_random(seed) >= F));
+        bool diffuse = kind == 0 || kind == 4 || (kind == 3 && (rt || bare_random(seed) >= F));
         if (diffuse) {
+            // A leaf is diffuse on both sides and lets `trans` as much through.
+            float trans = kind == 4 ? shape[h.mesh].w : 0.0;
+            vec3 bp = p - h.face_normal * 1e-4;
             if (rt) {
                 vec3 direct = vec3(0);
                 for (int k = 0; k < 4; k++) direct += sample_light(lp, h.normal, vec2(bare_random(seed), bare_random(seed)));
-                L += tp * (1.0 - F) * a.rgb * (direct * 0.25 / PI + 0.06);   // + ambient for the bounces it doesn't trace
-                if (kind == 0) break;
+                if (trans > 0.0)
+                    for (int k = 0; k < 4; k++) direct += trans * sample_light(bp, -h.normal, vec2(bare_random(seed), bare_random(seed)));
+                L += tp * (1.0 - F) * a.rgb * (direct * 0.25 / PI + 0.06 * (1.0 + trans));   // + ambient for the bounces it doesn't trace
+                if (kind != 3) break;
                 tp *= F;   // and on as the coat's mirror reflection
                 o = lp, d = reflect(dn, h.normal), emissive = true;
             } else {
-                L += tp * a.rgb / PI * sample_light(lp, h.normal, vec2(bare_random(seed), bare_random(seed)));
-                tp *= a.rgb;   // cosine sampling: brdf * cos / pdf = albedo
-                o = lp, d = bare_cosine_dir(h.normal, seed), emissive = false;
+                vec3 direct = sample_light(lp, h.normal, vec2(bare_random(seed), bare_random(seed)));
+                if (trans > 0.0) direct += trans * sample_light(bp, -h.normal, vec2(bare_random(seed), bare_random(seed)));
+                L += tp * a.rgb / PI * direct;
+                // Cosine sampling: brdf * cos / pdf = albedo; a leaf picks a side by its share.
+                bool through = trans > 0.0 && bare_random(seed) * (1.0 + trans) >= 1.0;
+                tp *= a.rgb * (1.0 + trans);
+                o = through ? bp : lp, d = bare_cosine_dir(through ? -h.normal : h.normal, seed), emissive = false;
             }
         } else if (kind == 1 || kind == 3) {
             vec3 r = reflect(dn, h.normal) + (rt ? 0.0 : e.w) * sphere_dir(vec2(bare_random(seed), bare_random(seed)));
@@ -206,7 +248,7 @@ void main() {
     o.normal = n;
     o.id = float(h.mesh + 1 + 16 * chain);
 
-    vec4 a = albedo[h.mesh], e = emission[h.mesh];
+    vec4 a = vec4(surface_colour(h), albedo[h.mesh].w), e = emission[h.mesh];
     int kind = int(a.w + 0.5);
     vec3 base = tp * a.rgb;
     o.emission = extra + tp * e.rgb;
@@ -218,14 +260,22 @@ void main() {
     float F = kind == 3 ? fresnel(-dot(d, n)) : 0.0;
     vec3 diffuse = vec3(0.0), specular = vec3(0.0);
     float hit_dist = 0.0, spec_dist = 0.0;
-    if (kind == 0 || kind == 3) {
+    if (kind == 0 || kind == 3 || kind == 4) {
         vec3 light = vec3(0.0);
+        float trans = kind == 4 ? shape[h.mesh].w : 0.0;
+        vec3 bp = p - h.face_normal * 1e-4;   // a leaf's other side
         if (rt) {
             for (int k = 0; k < 4; k++) light += sample_light(lp, n, bare_blue2(u_blue, px, fr, 4 + 2 * k)) / PI * 0.25;
-            light += vec3(0.06);
+            if (trans > 0.0)
+                for (int k = 0; k < 4; k++)
+                    light += trans * sample_light(bp, -n, vec2(bare_random(seed), bare_random(seed))) / PI * 0.25;
+            light += vec3(0.06) * (1.0 + trans);
         } else {
             light = sample_light(lp, n, bare_blue2(u_blue, px, fr, 2)) / PI;
-            light += path(lp, cosine_dir(n, bare_blue2(u_blue, px, fr, 4)), false, chain + 1, seed, hit_dist);
+            if (trans > 0.0) light += trans * sample_light(bp, -n, vec2(bare_random(seed), bare_random(seed))) / PI;
+            bool through = trans > 0.0 && bare_random(seed) * (1.0 + trans) >= 1.0;
+            light += (1.0 + trans) * path(through ? bp : lp, cosine_dir(through ? -n : n, bare_blue2(u_blue, px, fr, 4)),
+                                          false, chain + 1, seed, hit_dist);
         }
         // Direct light changes over about the distance to the light (steeply
         // right beside it), so that bounds how far it may be blurred too.

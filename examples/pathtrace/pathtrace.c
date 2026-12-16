@@ -1,6 +1,6 @@
 /* pathtrace.c: a path traced room, on the GPU's ray tracing hardware (bare_rt).
  *
- * The room is nine meshes in one BareScene; a pass whose shader includes
+ * The room is thirteen meshes in one BareScene (seeded rooms add plants and a head of hair); a pass whose shader includes
  * bare_rt.glsl traces it, one sample a pixel a frame. Path traced: full light
  * transport; ray traced: four shadow rays and mirrors, cheaper. The gold ball
  * orbits by bare_scene_move: only the top level of the scene is rebuilt.
@@ -21,92 +21,67 @@
  * `nopanel`, `ballt=T` the ball held where it is at T seconds, `view=N`, `merged` all light as one
  * signal (no separate specular: how phase 2 of docs/DENOISER.md denoised it), `scale=S` traces S of the
  * window's pixels on each axis (0.5 = a quarter of the rays) and lets the denoiser upsample.
+ * Training data (dataset.c, neural/make_dataset.py): `seed=S` a seeded variation of the room on a scripted camera
+ * path, `dump=DIR` writes `frames=N` frames of it (the guides and bare_denoise's picture; with `ref`, each frame's
+ * mean of `spp=N` samples) and quits, `size=WxH` the window.
  * Built only with -DBARE_RT=ON (it links bare_rt). */
-#include "bare.h"
+#include "pathtrace.h"
 #include "pathtrace_shaders.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { MESHES = 9, LIGHT = 5, BALL = 8, MAX_VERTS = 4096 };
-
-typedef struct Camera { float pos[4], right[4], up[4], fwd[4]; } Camera;   /* camera.glsl */
-
-typedef struct Params {   /* trace.glsl */
-    Camera cam, prev;
-    float frame[4], size[4];
-    float light_corner[4], light_u[4], light_v[4];
-    float albedo[MESHES][4];
-    float emission[MESHES][4];
-    float shape[MESHES][4];
-} Params;
-
 static const char *const view_names[] = { "denoised", "noisy", "history", "noise left", "hit distance", "motion",
                                              "specular" };
 
-/* Mesh building: positions, indices and (for the spheres) normals. */
-typedef struct Mesh { float pos[MAX_VERTS * 3], nrm[MAX_VERTS * 3]; uint32_t idx[MAX_VERTS * 6]; int nv, ni; } Mesh;
-static Mesh meshes[MESHES];
-
-static void quad(Mesh *m, const float a[3], const float u[3], const float v[3]) {
-    for (int k = 0; k < 4; k++)
-        for (int c = 0; c < 3; c++) m->pos[(m->nv + k) * 3 + c] = a[c] + (k & 1 ? u[c] : 0) + (k & 2 ? v[c] : 0);
-    const uint32_t q[6] = { 0, 1, 3, 0, 3, 2 };
-    for (int k = 0; k < 6; k++) m->idx[m->ni++] = (uint32_t)m->nv + q[k];
-    m->nv += 4;
-}
-
-static void box(Mesh *m, float sx, float sy, float sz) {   /* centred on x and z, standing on y = 0 */
-    float x = sx / 2, z = sz / 2;
-    quad(m, (float[]){ -x, 0, z }, (float[]){ sx, 0, 0 }, (float[]){ 0, sy, 0 });
-    quad(m, (float[]){ -x, 0, -z }, (float[]){ sx, 0, 0 }, (float[]){ 0, sy, 0 });
-    quad(m, (float[]){ -x, 0, -z }, (float[]){ 0, 0, sz }, (float[]){ 0, sy, 0 });
-    quad(m, (float[]){ x, 0, -z }, (float[]){ 0, 0, sz }, (float[]){ 0, sy, 0 });
-    quad(m, (float[]){ -x, sy, -z }, (float[]){ sx, 0, 0 }, (float[]){ 0, 0, sz });
-}
-
-static void sphere(Mesh *m, float r) {   /* centred on the origin, smooth normals */
-    enum { SEG = 48, RINGS = 24 };
-    for (int j = 0; j <= RINGS; j++)
-        for (int i = 0; i <= SEG; i++) {
-            float th = (float)j / RINGS * 3.14159265f, ph = (float)i / SEG * 6.2831853f;
-            float n[3] = { sinf(th) * cosf(ph), cosf(th), sinf(th) * sinf(ph) };
-            for (int c = 0; c < 3; c++) m->nrm[m->nv * 3 + c] = n[c], m->pos[m->nv * 3 + c] = n[c] * r;
-            m->nv++;
-        }
-    for (int j = 0; j < RINGS; j++)
-        for (int i = 0; i < SEG; i++) {
-            uint32_t a = (uint32_t)(j * (SEG + 1) + i), b = a + SEG + 1;
-            const uint32_t t[6] = { a, b, a + 1, a + 1, b, b + 1 };
-            for (int k = 0; k < 6; k++) m->idx[m->ni++] = t[k];
-        }
-}
-
-static void translate(float t[12], float x, float y, float z, float yaw) {
+void pt_translate(float t[12], float x, float y, float z, float yaw) {
     float c = cosf(yaw), s = sinf(yaw);
     float m[12] = { c, 0, s, x, 0, 1, 0, y, -s, 0, c, z };
     memcpy(t, m, sizeof m);
 }
 
-static BareScene build_scene(void) {
-    quad(&meshes[0], (float[]){ -1, 0, -1 }, (float[]){ 2, 0, 0 }, (float[]){ 0, 0, 2 });   /* floor */
-    quad(&meshes[1], (float[]){ -1, 2, -1 }, (float[]){ 2, 0, 0 }, (float[]){ 0, 0, 2 });   /* ceiling */
-    quad(&meshes[2], (float[]){ -1, 0, -1 }, (float[]){ 2, 0, 0 }, (float[]){ 0, 2, 0 });   /* back */
-    quad(&meshes[3], (float[]){ -1, 0, -1 }, (float[]){ 0, 0, 2 }, (float[]){ 0, 2, 0 });   /* left, red */
-    quad(&meshes[4], (float[]){ 1, 0, -1 }, (float[]){ 0, 0, 2 }, (float[]){ 0, 2, 0 });    /* right, green */
-    quad(&meshes[LIGHT], (float[]){ -0.3f, 1.985f, -0.3f }, (float[]){ 0.6f, 0, 0 }, (float[]){ 0, 0, 0.6f });
-    box(&meshes[6], 0.55f, 1.15f, 0.55f);
-    sphere(&meshes[7], 0.36f);
-    sphere(&meshes[BALL], 0.17f);
+void pt_transform(float t[12], float x, float y, float z, float yaw, float pitch, float roll) {
+    float cy = cosf(yaw), sy = sinf(yaw), cp = cosf(pitch), sp = sinf(pitch), cr = cosf(roll), sr = sinf(roll);
+    /* Ry * Rx * Rz */
+    float m[12] = { cy * cr + sy * sp * sr, -cy * sr + sy * sp * cr, sy * cp, x,
+                    cp * sr,                cp * cr,                 -sp,     y,
+                    -sy * cr + cy * sp * sr, sy * sr + cy * sp * cr, cy * cp, z };
+    memcpy(t, m, sizeof m);
+}
+
+void pt_hide(BareScene scene, int mesh) {
+    float t[12];
+    pt_translate(t, 0, PT_HIDDEN_Y, 0, 0);
+    bare_scene_move(scene, mesh, t);
+}
+
+/* The room; the plants and the head (seed's styles) wait below it until a shot places them. */
+static BareScene build_scene(int seed) {
+    static Mesh meshes[MESHES];
+    mesh_quad(&meshes[0], (float[]){ -1, 0, -1 }, (float[]){ 2, 0, 0 }, (float[]){ 0, 0, 2 });   /* floor */
+    mesh_quad(&meshes[1], (float[]){ -1, 2, -1 }, (float[]){ 2, 0, 0 }, (float[]){ 0, 0, 2 });   /* ceiling */
+    mesh_quad(&meshes[2], (float[]){ -1, 0, -1 }, (float[]){ 2, 0, 0 }, (float[]){ 0, 2, 0 });   /* back */
+    mesh_quad(&meshes[3], (float[]){ -1, 0, -1 }, (float[]){ 0, 0, 2 }, (float[]){ 0, 2, 0 });   /* left, red */
+    mesh_quad(&meshes[4], (float[]){ 1, 0, -1 }, (float[]){ 0, 0, 2 }, (float[]){ 0, 2, 0 });    /* right, green */
+    mesh_quad(&meshes[LIGHT], (float[]){ -0.3f, 1.985f, -0.3f }, (float[]){ 0.6f, 0, 0 }, (float[]){ 0, 0, 0.6f });
+    mesh_box(&meshes[BOX], 0.55f, 1.15f, 0.55f);
+    mesh_sphere(&meshes[SPHERE], 0.36f);
+    mesh_sphere(&meshes[BALL], 0.17f);
+    prop_plant(&meshes[PLANT], seed * 2);
+    prop_plant(&meshes[PLANT2], seed * 2 + 1);
+    prop_hair(&meshes[HEAD], &meshes[HAIR], seed, PT_HEAD_RADIUS);
     BareMesh m[MESHES];
     for (int k = 0; k < MESHES; k++)
         m[k] = (BareMesh){ .positions = meshes[k].pos, .vertex_count = meshes[k].nv, .indices = meshes[k].idx,
-                           .index_count = meshes[k].ni, .normals = k >= 7 ? meshes[k].nrm : NULL };
-    translate(m[6].transform, -0.38f, 0, -0.3f, 0.33f);
-    translate(m[7].transform, 0.4f, 0.36f, 0.25f, 0);
-    translate(m[BALL].transform, 0, 0.6f, 0.5f, 0);
-    return bare_scene(m, MESHES);
+                           .index_count = meshes[k].ni, .normals = k >= SPHERE ? meshes[k].nrm : NULL };
+    pt_translate(m[BOX].transform, -0.38f, 0, -0.3f, 0.33f);
+    pt_translate(m[SPHERE].transform, 0.4f, 0.36f, 0.25f, 0);
+    pt_translate(m[BALL].transform, 0, 0.6f, 0.5f, 0);
+    for (int k = PLANT; k <= HAIR; k++) pt_translate(m[k].transform, 0, PT_HIDDEN_Y, 0, 0);
+    BareScene scene = bare_scene(m, MESHES);   /* copied */
+    for (int k = 0; k < MESHES; k++) mesh_free(&meshes[k]);
+    return scene;
 }
 
 static void materials(Params *p) {
@@ -127,7 +102,7 @@ static void materials(Params *p) {
 }
 
 /* Orbiting the middle of the room. */
-static Camera orbit(float yaw, float pitch, float dist) {
+Camera pt_orbit(float yaw, float pitch, float dist) {
     float fwd[3] = { -sinf(yaw) * cosf(pitch), -sinf(pitch), -cosf(yaw) * cosf(pitch) };
     float right[3] = { cosf(yaw), 0, -sinf(yaw) };
     Camera c = { { -fwd[0] * dist, 1 - fwd[1] * dist, -fwd[2] * dist, tanf(0.5f * 0.75f) },
@@ -164,16 +139,17 @@ static void panel_ui(bool rt, bool *ray_mode, bool *denoise, bool *move_ball, in
     }
 }
 
-static void place_ball(BareScene scene, float t) {
+void pt_place_ball(BareScene scene, float t) {
     float tr[12];
-    translate(tr, 0.62f * sinf(t * 0.9f), 0.6f + 0.25f * sinf(t * 1.7f), 0.35f * cosf(t * 0.9f), 0);
+    pt_translate(tr, 0.62f * sinf(t * 0.9f), 0.6f + 0.25f * sinf(t * 1.7f), 0.35f * cosf(t * 0.9f), 0);
     bare_scene_move(scene, BALL, tr);
 }
 
 int main(int argc, char **argv) {
     bool ray_mode = false, move_ball = false, merged = false, denoise = true, spin = false, reference = false, panel = true;
     float ball_at = -1, trace_scale = 1;
-    int view = 0;
+    int view = 0, seed = -1, dump_frames = 32, spp = 256, win_w = 1280, win_h = 800;
+    const char *dump_dir = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "ray")) ray_mode = true;
         if (!strcmp(argv[i], "ball")) move_ball = true;
@@ -185,11 +161,31 @@ int main(int argc, char **argv) {
         if (!strncmp(argv[i], "view=", 5)) view = abs(atoi(argv[i] + 5)) % 7;
         if (!strcmp(argv[i], "merged")) merged = true;
         if (!strncmp(argv[i], "scale=", 6)) trace_scale = fmaxf(0.25f, fminf(1, (float)atof(argv[i] + 6)));
+        if (!strncmp(argv[i], "seed=", 5)) seed = abs(atoi(argv[i] + 5));
+        if (!strncmp(argv[i], "dump=", 5)) dump_dir = argv[i] + 5;
+        if (!strncmp(argv[i], "frames=", 7)) dump_frames = abs(atoi(argv[i] + 7));
+        if (!strncmp(argv[i], "spp=", 4)) spp = abs(atoi(argv[i] + 4));
+        if (!strncmp(argv[i], "size=", 5)) sscanf(argv[i] + 5, "%dx%d", &win_w, &win_h);
     }
-    if (!bare_window(1280, 800, "Bare: path tracing")) return 1;
+    if (dump_dir && seed < 0) seed = 0;
+    if (spp < 1) spp = 1;
+    if (!bare_window(win_w, win_h, "Bare: path tracing")) return 1;
     bool rt = bare_ray_tracing();
-    BareScene scene = rt ? build_scene() : 0;
-    if (scene && ball_at >= 0) place_ball(scene, ball_at);
+    if (dump_dir && !rt) {
+        fprintf(stderr, "pathtrace: dump needs a GPU that traces rays\n");
+        bare_quit();
+        return 1;
+    }
+    BareScene scene = rt ? build_scene(seed < 0 ? 0 : seed) : 0;
+    if (scene && ball_at >= 0) pt_place_ball(scene, ball_at);
+    /* seed=S: a seeded variation of the room on a scripted camera path (dataset.c); dump=DIR writes
+     * `frames` frames of it: the guides and bare_denoise's picture, or with `ref` the mean of `spp`
+     * samples of each frame. The shot's clock is the frame number / 60, whatever the real one says. */
+    bool seeded = seed >= 0 && scene, ref_dump = dump_dir && reference;
+    Shot shot;
+    int shot_frame = 0, sub = 0;   /* the frame being dumped; with ref, the sample within it */
+    if (seeded) panel = false;
+    if (dump_dir) dump_open(dump_dir, seed, ref_dump ? spp : 1, win_w, win_h);
     BareShader trace = bare_shader(&trace_shader), show = bare_shader(&show_shader);
     BareShader mean = bare_shader(&reference_shader);
     BareDenoiseGuides g = { 0 };
@@ -203,12 +199,15 @@ int main(int argc, char **argv) {
     Params p;
     memset(&p, 0, sizeof p);
     materials(&p);
-    Camera prev_cam = orbit(yaw, pitch, dist);
+    if (seeded) shot_make(&shot, seed, &p, scene);
+    Camera prev_cam = seeded ? shot_camera(&shot, 0) : pt_orbit(yaw, pitch, dist);
 
     while (bare_frame()) {
+        if (dump_dir && shot_frame >= dump_frames) break;   /* the last frame's reads arrived in bare_frame */
         BareVec2 win = bare_window_size();
         float scale = bare_pixel_scale();
         int w = (int)lroundf(win.x * scale), h = (int)lroundf(win.y * scale);
+        if (dump_dir) w = win_w, h = win_h;   /* the dump keeps its size whatever happens to the window */
         if (w < 1 || h < 1) continue;
         int tw = (int)lroundf((float)w * trace_scale), th = (int)lroundf((float)h * trace_scale);
         if (w != cw || h != ch) {
@@ -245,36 +244,64 @@ int main(int argc, char **argv) {
         if (spin) yaw = 0.3f * sinf((float)bare_time() * 0.6f);
         if (!rt) continue;
 
-        if (move_ball) place_ball(scene, (float)bare_time());
-        Camera cam = orbit(yaw, pitch, dist);
-        bool still = !memcmp(&cam, &prev_cam, sizeof cam) && !move_ball;
+        float shot_t = dump_dir ? (float)shot_frame / 60.0f : (float)bare_time();
+        if (seeded) shot_animate(&shot, scene, shot_t);
+        else if (move_ball) pt_place_ball(scene, (float)bare_time());
+        Camera cam = seeded ? shot_camera(&shot, shot_t) : pt_orbit(yaw, pitch, dist);
+        bool still = !memcmp(&cam, &prev_cam, sizeof cam) && !move_ball && !seeded;
         frames = still && !forget ? frames + 1 : 1;
-
-        p.cam = cam, p.prev = forget ? cam : prev_cam;
-        p.frame[0] = (float)(frame_no & 0xffffff), p.frame[1] = ray_mode ? 1.f : 0.f, p.frame[2] = 8;
-        p.frame[3] = merged ? 1.f : 0.f;
-        BareVec2 jitter = bare_denoise_jitter(frame_no);
+        BareImage shown = 0;
+        BareVec2 jitter = { 0, 0 };
         bool upsample = tw != w || th != h;
-        p.size[0] = (float)tw, p.size[1] = (float)th;
-        p.size[2] = upsample ? jitter.x : -2, p.size[3] = upsample ? jitter.y : 0;
-        bare_pass(BARE_DENOISE_TARGETS(g), .shader = trace, .inputs = { blue }, .scene = scene, BARE_PARAMS(p));
-
-        BareImage shown;
-        if (reference) {   /* the running mean of every frame since the camera last moved */
-            float count[4] = { (float)frames, 0, 0, 0 };
-            int k = frames & 1;
-            bare_pass(.target = ref[k], .shader = mean, .inputs = { g.diffuse, g.specular, g.albedo, g.emission, ref[1 - k] },
-                      BARE_PARAMS(count));
-            shown = ref[k];
-        } else {
+        /* A reference takes many samples a presented frame: presenting has a floor of a few ms here. */
+        int samples = ref_dump ? (spp - sub < 32 ? spp - sub : 32) : 1;
+        for (int s = 0; s < samples; s++) {
+            if (ref_dump) forget = sub == 0, frames = sub + 1;   /* each frame's mean starts afresh */
+            p.cam = cam, p.prev = forget ? cam : prev_cam;
+            p.frame[0] = (float)(frame_no & 0xffffff), p.frame[1] = ray_mode ? 1.f : 0.f, p.frame[2] = 8;
+            p.frame[3] = merged ? 1.f : 0.f;
+            jitter = bare_denoise_jitter(frame_no);
+            p.size[0] = (float)tw, p.size[1] = (float)th;
+            p.size[2] = upsample ? jitter.x : -2, p.size[3] = upsample ? jitter.y : 0;
+            bare_pass(BARE_DENOISE_TARGETS(g), .shader = trace, .inputs = { blue }, .scene = scene, BARE_PARAMS(p));
+            if (reference) {   /* the running mean of every frame since the camera last moved */
+                float count[4] = { (float)frames, 0, 0, 0 };
+                int k = frames & 1;
+                bare_pass(.target = ref[k], .shader = mean,
+                          .inputs = { g.diffuse, g.specular, g.albedo, g.emission, ref[1 - k] }, BARE_PARAMS(count));
+                shown = ref[k];
+            }
+            if (ref_dump) sub++;
+            if (s + 1 < samples) frame_no++;
+        }
+        if (!reference)
             shown = bare_denoise(.guides = g, .reset = forget, .width = w, .height = h,
                                  .jitter = { upsample ? jitter.x : 0, upsample ? jitter.y : 0 },
                                  .view = denoise ? (BareDenoiseView)view : BARE_DENOISE_NOISY);
-        }
         float look[4] = { 1.0f, denoise && view >= 2 && view != BARE_DENOISE_SPECULAR && !reference ? 1.f : 0.f, 0, 0 };
         if (shown) bare_pass(.target = display, .shader = show, .inputs = { shown }, BARE_PARAMS(look));
+        if (dump_dir && ref_dump) {
+            if (sub == spp) {
+                dump_read(shown, "reference", shot_frame);
+                dump_frame_info(shot_frame, shot_t, &p);
+                sub = 0, shot_frame++;
+            }
+        } else if (dump_dir) {
+            static const char *const names[7] = { "diffuse", "specular", "surface", "depth_motion", "albedo",
+                                                  "emission", "reflection_motion" };
+            const BareImage *guide = &g.diffuse;
+            for (int k = 0; k < 7; k++) dump_read(guide[k], names[k], shot_frame);
+            if (shown) dump_read(shown, "bare_denoise", shot_frame);
+            dump_frame_info(shot_frame, shot_t, &p);
+            shot_frame++;
+        }
         prev_cam = cam, forget = false, frame_no++;
-        bare_continuous(ray_mode || move_ball || spin || frames < (reference ? 1 << 20 : 256));   /* idle once settled */
+        bare_continuous(dump_dir || seeded || ray_mode || move_ball || spin || frames < (reference ? 1 << 20 : 256));   /* idle once settled */
+    }
+    if (dump_dir && !dump_close()) {
+        fprintf(stderr, "pathtrace: the dump in %s is incomplete\n", dump_dir);
+        bare_quit();
+        return 1;
     }
     bare_quit();
 }

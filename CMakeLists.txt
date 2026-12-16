@@ -67,6 +67,7 @@ add_library(bare_core STATIC
     src/core/edit.c
     src/core/field.c
     src/core/widgets.c
+    src/core/a11y.c
     src/core/doc.c
     src/core/doc_edit.c
     src/core/doc_view.c
@@ -149,6 +150,11 @@ if(BARE_BACKEND STREQUAL "SDL3")
         if(WIN32)
             # bare_window_backdrop (desktop duplication) and frameless windows (DWM corners)
             target_sources(${name} PRIVATE src/backend/backdrop_win32.c)
+            # Screen readers: Windows UI Automation over the accessibility tree
+            target_sources(${name} PRIVATE src/backend/uia_win32.c)
+            # bare_system_contrast: high contrast and the colours of the contrast theme
+            target_sources(${name} PRIVATE src/backend/contrast_win32.c)
+            target_link_libraries(${name} PRIVATE uiautomationcore oleaut32)
             target_link_libraries(${name} PRIVATE d3d11 dxgi dxguid dwmapi)
             # bare_picture: the shell's thumbnail cache, WIC still pictures, Media Foundation video (on the GPU)
             target_link_libraries(${name} PRIVATE windowscodecs mfplat mfreadwrite mfuuid ole32 uuid shell32 gdi32)
@@ -223,6 +229,21 @@ endif()
 
 # Apps' own shaders for canvas passes: bare_add_shaders() (cmake/BareShaders.cmake).
 include(${PROJECT_SOURCE_DIR}/cmake/BareShaders.cmake)
+
+# Install the public C API and the libraries needed to link it. Keep the
+# advanced headers under bare/ so both <bare.h> and <bare/bare_core.h> work.
+install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/ DESTINATION include)
+install(TARGETS bare_core bare ARCHIVE DESTINATION lib)
+if(TARGET bare_rt)
+    install(TARGETS bare_rt ARCHIVE DESTINATION lib)
+endif()
+if(WIN32)
+    set(BARE_PC_PRIVATE_LIBS "-lm -ld3d11 -ldxgi -ldxguid -ldwmapi -lwindowscodecs -lmfplat -lmfreadwrite -lmfuuid -lole32 -luuid -lshell32 -lgdi32")
+else()
+    set(BARE_PC_PRIVATE_LIBS "-lm -pthread")
+endif()
+configure_file(${PROJECT_SOURCE_DIR}/cmake/bare.pc.in ${PROJECT_BINARY_DIR}/bare.pc @ONLY)
+install(FILES ${PROJECT_BINARY_DIR}/bare.pc DESTINATION lib/pkgconfig)
 
 # Bare's own denoiser (bare_denoise): its passes, header committed like the others.
 bare_add_shaders(bare_core OUTPUT ${PROJECT_SOURCE_DIR}/shaders/generated/denoise_shaders.h

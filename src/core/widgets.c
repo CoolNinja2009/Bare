@@ -25,6 +25,7 @@ BareState bare_button_(const char *label, const BareBox *box, const char *file, 
     const BareTheme *t = bare_theme();
     BareBox b = with_style(box, &t->button);
     b.dir = BARE_ROW;
+    if (!b.a11y.role) b.a11y.role = BARE_ROLE_BUTTON;
     BareState s;
     memset(&s, 0, sizeof s);
     bare_open_(&b, file, line);
@@ -44,6 +45,9 @@ bool bare_checkbox_(const char *label, bool *value, const BareBox *box, const ch
     BareBox b = with_style(box, &row);
     b.dir = BARE_ROW;
     bool on = value && *value, changed = false;
+    if (!b.a11y.role) b.a11y.role = BARE_ROLE_CHECKBOX;
+    if (!b.a11y.label) b.a11y.label = label ? label : "";   /* not the tick's glyph */
+    b.a11y.checked = on;
     bare_open_(&b, file, line);
     {
         BareState s = bare_this();
@@ -82,6 +86,10 @@ bool bare_slider_(float *value, float lo, float hi, const BareBox *box, const ch
     BareBox b = with_style(box, &area);
     b.dir = BARE_ROW;
     float v = value ? *value : lo, old = v;
+    if (!b.a11y.role) b.a11y.role = BARE_ROLE_SLIDER;
+    b.a11y.now = v;
+    b.a11y.min = lo;
+    b.a11y.max = hi;
     float span = hi - lo;
     bare_open_(&b, file, line);
     {
@@ -89,6 +97,8 @@ bool bare_slider_(float *value, float lo, float hi, const BareBox *box, const ch
         /* Pressed: the knob follows the mouse, even outside the slider (the
          * press stays with it until the button comes up). */
         float w = s.rect.w - KNOB;
+        float said;
+        if (bare_a11y_value(0, &said)) v = said;   /* a screen reader set it */
         if (s.pressed && w > 0 && span != 0) {
             float f = (bare_mouse().x - s.rect.x - KNOB * 0.5f) / w;
             v = lo + (f < 0 ? 0 : f > 1 ? 1 : f) * span;
@@ -132,6 +142,8 @@ BareState bare_list_item_(const char *label, bool selected, const BareBox *box, 
     BareBox b = with_style(box, &t->row);
     b.dir = BARE_ROW;
     if (!b.width) b.width = BARE_GROW;
+    if (!b.a11y.role) b.a11y.role = BARE_ROLE_LIST_ITEM;
+    b.a11y.selected = selected;
     if (selected) {
         BareColor c = t->accent;
         c.a = 46;

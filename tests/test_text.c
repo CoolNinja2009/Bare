@@ -615,6 +615,38 @@ TEST(nowrap_ellipsis_cuts_at_the_width_and_can_be_squeezed) {
     CHECK(line_is(e->text, 0, "hello w") && e->text->lines[0].cut);
 }
 
+TEST(word_ellipsis_keeps_whole_words_when_cutting) {
+    fresh(false);
+    begin(1);
+    BareTextStyle st = { .max_lines = 1, .ellipsis = true, .word_ellipsis = true };
+    BareText *t = wrap_style("aaa bbb ccc", 35, st);
+    CHECK(t->line_count == 1 && line_is(t, 0, "aaa") && t->lines[0].cut);
+    CHECK(t->lines[0].width <= 35);
+    st.max_lines = 2;
+    t = wrap_style("aaaa bbbb cccc dddd eeee", 45, st);
+    CHECK(t->line_count == 2 && line_is(t, 0, "aaaa bbbb"));
+    CHECK(line_is(t, 1, "cccc") && t->lines[1].cut);
+    bare_ctx_end(ctx, NULL);
+}
+
+TEST(word_ellipsis_marks_an_oversized_word) {
+    fresh(false);
+    begin(1);
+    BareTextStyle st = { .max_lines = 2, .ellipsis = true, .word_ellipsis = true };
+    BareText *t = wrap_style("abcdefghij", 22, st);
+    CHECK(t->line_count == 1 && line_is(t, 0, "abc") && t->lines[0].cut);
+    CHECK(t->min_word <= 22);
+    t = wrap_style("abcdefghij", 22, (BareTextStyle){ .word_ellipsis = true });
+    CHECK(t->line_count == 1 && t->lines[0].cut);
+    t = wrap_style("verylongword next", 22, st);
+    CHECK(t->line_count == 2 && t->lines[0].cut && line_is(t, 1, "next"));
+    st.max_lines = 4;
+    t = wrap_style("cord-2026-03-28", 30, st);
+    CHECK(t->line_count == 3 && line_is(t, 0, "cord-") && line_is(t, 1, "2026-") &&
+          line_is(t, 2, "03-28"));
+    bare_ctx_end(ctx, NULL);
+}
+
 TEST(emit_draws_the_ellipsis_and_lines) {
     fresh(false);
     begin(1);
@@ -739,6 +771,8 @@ int main(void) {
     RUN(letter_spacing_widens_every_character);
     RUN(max_lines_cuts_and_ellipsis_ends_the_last_line);
     RUN(nowrap_ellipsis_cuts_at_the_width_and_can_be_squeezed);
+    RUN(word_ellipsis_keeps_whole_words_when_cutting);
+    RUN(word_ellipsis_marks_an_oversized_word);
     RUN(emit_draws_the_ellipsis_and_lines);
     RUN(text_opacity_and_absolute_position);
     RUN(weight_and_italic_pick_the_family_face);

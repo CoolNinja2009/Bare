@@ -77,6 +77,8 @@ assets/icon/              the logo (logo.png master), bare.ico (every example ex
 tests/                    headless tests; bare_test.h is the runner
 examples/                 one small program per feature; fluid/ = canvas showcase with its own shaders
 bench/                    benchmarks vs the browser (bench.ps1; README.md has the method and results)
+neural/                   the learned denoiser (Python, PyTorch): dataset.py loads / checks pathtrace dumps,
+                          make_dataset.py renders a training set (docs/DENOISER.md §9)
 docs/                     ARCHITECTURE.md, ROADMAP.md
 ```
 
@@ -158,6 +160,21 @@ then update `bench/README.md` and the **Optimizations** list below. Keep `docs/G
 - GCC and MSVC Debug builds and headless suites passed before the final document regression; see current audit validation for the final run. MSVC reports existing CRT deprecation and Singularity C4701 warnings.
 
 ## Current status
+
+**2026-12-01: learned denoiser v1 trained (DENOISER.md §9).** Dataset of 64 shots (J:are_data, 40 GB). On 8 held-out
+shots the small model (32k multiply-adds a pixel) scores 37.7 dB vs bare_denoise's 35.2 (frames 0-3: 37.2 vs 34.3),
+relMSE halved, the same flicker; big (93k) is barely better. Not yet: real-time size (~3x over budget), the
+bare_compute port, foliage / hair data, scenes other than the room. Runs in J:are_runs.
+
+**2026-11-30 (later): learned denoiser started (DENOISER.md §9, phase 5b).** Its training data is done, the
+network isn't. `bare_canvas_read` (WebGL's readPixels: queued in call order, `done` at frame end with the stored
+format; SDL GPU and Diligent; `test_gpu.c`); D3D12 = Vulkan byte for byte. `examples/pathtrace`: `seed=` (seeded
+room variations and camera paths, `dataset.c` + `pathtrace.h`), `dump=` / `frames=` / `size=`, `ref spp=` (each
+frame's reference, 32 samples a presented frame: 7.6x faster, identical). `neural/dataset.py check` (noisy mean =
+reference within 1 %, motion vectors verified by warping), `neural/make_dataset.py`. Found: Diligent windows have a
+~6 ms per-frame floor whatever the size or vsync (Present(0) changed nothing); not investigated. Not done: rendering
+the dataset (~43 GB for 64 x 32 frames at 640x400; where to keep it is the user's call), the network, inference.
+22 suites pass on GCC, GCC + bare_rt and MSVC.
 
 **2026-11-30: startup.** D3D12 device made once, early (`src/backend/sdl3/d3d12_warm.c`): `hello` shows its window
 at ~250-280 ms instead of 480-610. Then **the Beater** (`src/beater.c`, the user's name for it): the last frame is
@@ -457,8 +474,8 @@ Ordered by impact on the "beats the browser" claim. Numbers from `bench/` on the
    share one copy between non-overlapping groups.
 6. **Showing a canvas** costs an extra full-screen draw (pass into a canvas, then the box samples it). Later: let a
    pass draw straight into a box's area of the frame.
-7. **Canvas API gaps found by the port:** updating an image's pixels in place (video and GIF previews for
-   ScreenPlus), reading a canvas back, compute shaders, passes into a sub-rectangle.
+7. **Canvas API gaps found by the port:** passes into a sub-rectangle (image updates, reading back and compute
+   shaders are done).
 8. **Text layout per frame:** `examples/ascii.c` spends ~5 ms of CPU a frame laying out ~12k monospace characters
    (70 rows of spans). Profile `bare__text_runs` / emit; cache a paragraph's layout when its text and spans are
    unchanged; a fast path for monospace (no kerning, fixed advance).

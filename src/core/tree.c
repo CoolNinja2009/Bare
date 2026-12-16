@@ -72,6 +72,7 @@ int bare__tree_push(BareContext *ctx, const BareBox *in, const char *file, int l
     BareElem *e = &ctx->elems[index];
     memset(e, 0, sizeof *e);
     bare__style_box(ctx, in, &e->box, file, line);   /* its style chain under it */
+    if (ctx->a11y_listening && e->box.a11y.role) bare__a11y_keep(ctx, &e->box.a11y);
     const BareBox *box = &e->box;
     const BareLook hover = box->hover, press = box->press, focus = box->focus;
     const BareCursor cursor = box->cursor;
@@ -95,6 +96,12 @@ int bare__tree_push(BareContext *ctx, const BareBox *in, const char *file, int l
         }
     }
     e->id = make_id(ctx, index, parent_id);
+    if (ctx->a11y_value_id && e->id == ctx->a11y_value_id && e->box.a11y.role == BARE_ROLE_SLIDER &&
+        !e->box.a11y.disabled && !e->box.a11y.read_only) {   /* a screen reader set it: the node has it now */
+        double v = ctx->a11y_value, a = BARE__MIN(e->box.a11y.min, e->box.a11y.max);
+        double z = BARE__MAX(e->box.a11y.min, e->box.a11y.max);
+        e->box.a11y.now = (float)(v < a ? a : v > z ? z : v);
+    }
     e->node = bare__store_get(ctx, e->id, NULL);
     if (e->node >= 0) ctx->store.nodes[e->node].last_frame = ctx->frame_index;
 
@@ -159,6 +166,10 @@ BareState bare__state_of(BareContext *ctx, int index) {
     s.double_clicked = s.clicked && ctx->click_count == 2;
     s.right_clicked = bare__chain_has(&ctx->clicked[BARE__PRESS_RIGHT], e->id);
     s.focused = e->id == ctx->focus_id;
+    if (ctx->a11y_click && e->id == ctx->a11y_click) {   /* a screen reader pressed it */
+        s.clicked = true;
+        s.double_clicked = ctx->a11y_double;
+    }
     if (e->node >= 0) {
         s.rect = ctx->store.nodes[e->node].rect;   /* last frame's */
         s.scroll = ctx->store.nodes[e->node].scroll;

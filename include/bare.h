@@ -237,6 +237,88 @@ typedef enum BareCursor {
     BARE_CURSOR_RESIZE_NESW
 } BareCursor;
 
+/* Accessibility (screen readers, Windows UI Automation). An element with a
+ * .a11y role is what a screen reader sees: its kind, its name, its state.
+ * Bare's widgets set this themselves; boxes an app builds into a control say
+ * what they are:
+ *
+ *     bare_row(.id = BARE_ID("back"), .a11y = { .role = BARE_ROLE_BUTTON, .label = "Back" }) { icon }
+ *     bare_row(.a11y = { .role = BARE_ROLE_LIST_ITEM, .selected = sel, .index = i + 1, .count = n }) { name }
+ *
+ * With no .label the name is the text inside it (a dialog's: its first
+ * text, as a title names a window). Text that isn't inside a
+ * control is read as text of its own. Screen readers can press a control
+ * (a click on it next frame: BareState.clicked), type into a field and move
+ * focus; nothing is built while no screen reader is listening.
+ *
+ * Tables: a BARE_ROLE_TABLE of BARE_ROLE_ROWs, each row's columns a
+ * BARE_ROLE_CELL, and a BARE_ROLE_HEADER of BARE_ROLE_HEADER_ITEMs as the
+ * table's first child or the element just before it. A long list or table
+ * whose items are declared with bare_visible in the box that has the role
+ * lets a screen reader reach the items not declared: it scrolls there. */
+typedef enum BareRole {
+    BARE_ROLE_NONE = 0,
+    BARE_ROLE_BUTTON, BARE_ROLE_SPLIT_BUTTON, BARE_ROLE_LINK, BARE_ROLE_CHECKBOX, BARE_ROLE_RADIO,
+    BARE_ROLE_EDIT, BARE_ROLE_COMBO_BOX, BARE_ROLE_SLIDER, BARE_ROLE_PROGRESS,
+    BARE_ROLE_TEXT, BARE_ROLE_IMAGE,
+    BARE_ROLE_LIST, BARE_ROLE_LIST_ITEM,
+    BARE_ROLE_TABLE, BARE_ROLE_ROW, BARE_ROLE_HEADER, BARE_ROLE_HEADER_ITEM,
+    BARE_ROLE_TREE, BARE_ROLE_TREE_ITEM,
+    BARE_ROLE_TAB_LIST, BARE_ROLE_TAB,
+    BARE_ROLE_MENU_BAR, BARE_ROLE_MENU, BARE_ROLE_MENU_ITEM,
+    BARE_ROLE_TOOLBAR, BARE_ROLE_STATUS_BAR, BARE_ROLE_TOOLTIP,
+    BARE_ROLE_GROUP, BARE_ROLE_PANE, BARE_ROLE_DIALOG, BARE_ROLE_SEPARATOR,
+    BARE_ROLE_CELL,
+    BARE_ROLE_COUNT
+} BareRole;
+
+typedef enum BareExpand { BARE_EXPAND_NONE = 0, BARE_COLLAPSED, BARE_EXPANDED } BareExpand;
+
+typedef struct BareA11y {
+    BareRole role;
+    const char *label;          /* its name; NULL = the text inside it */
+    const char *value;          /* a field's text, a row's details ("Folder, 3 items"), a progress bar's text */
+    const char *help;           /* a longer description, as a tooltip gives */
+    const char *keys;           /* its shortcut, "Ctrl+C" */
+    const char *status;         /* a passing state read after the name: "Sorted ascending", "Copying" */
+    bool selected;              /* list items, rows, tabs, tree items */
+    bool checked, mixed;        /* check boxes, radio buttons, toggle buttons and menu items */
+    bool disabled;
+    bool read_only;
+    bool multiple;              /* a list, table or tree where several items can be selected */
+    bool focused;               /* keyboard focus is here, for apps that move focus themselves (a file list's
+                                   current row); otherwise the element with Bare's focus, or its control */
+    BareExpand expand;          /* menus, tree items, combo boxes, split buttons */
+    int index, count;           /* items: position from 1 and the size of the whole set (a virtual list's
+                                   rows not declared count too; a table's rows, as the
+                                   items of a bare_visible run are, in order) */
+    int level;                  /* tree items: depth from 1 */
+    float now, min, max;        /* sliders and progress bars */
+} BareA11y;
+
+/* Says something to a screen reader without moving focus: a toast, a job
+ * finished. interrupt: drop what it's saying now. */
+void bare_announce(const char *text, bool interrupt);
+
+/* True in the frame where a screen reader set the value of the slider `id` (0: the element open now),
+ * with the value in *value. bare_slider does this itself; use it for a slider you build. */
+bool bare_a11y_value(BareId id, float *value);
+
+/* The system's high-contrast mode and its colours (Windows: Settings > Accessibility > Contrast themes).
+ * Returns on; out can be NULL. Call it on the main thread. Elsewhere, on is false. For captures, the
+ * variable BARE_CONTRAST=off|aquatic|desert|dusk|nightsky replaces the system's answer. */
+typedef struct BareContrast {
+    bool on;
+    BareColor window, text, hot, gray, highlight, highlight_text, button, button_text;
+} BareContrast;
+bool bare_system_contrast(BareContrast *out);
+
+/* A ring around the element that has Bare's focus, drawn after it and its children, inside the clip of
+ * its scroll parents. width 0 = none (the default). always: for a focus from the mouse too; otherwise
+ * only for the keyboard and bare_focus. */
+typedef struct BareFocusRing { BareColor color; float width, offset; bool always; } BareFocusRing;
+void bare_set_focus_ring(BareFocusRing ring);
+
 /* ------------------------------------------------------------------------ */
 /* Animation                                                                */
 /* ------------------------------------------------------------------------ */
@@ -417,6 +499,32 @@ typedef struct BareCanvas {
 } BareCanvas;
 
 #define bare_canvas(...)  bare_canvas_(&(BareCanvas){ __VA_ARGS__ })
+
+/* Reading pixels back (WebGL's readPixels): queued in call order like a pass,
+ * so `done` gets the canvas as it is at that point, after the passes before
+ * the call and before those after it. `done` runs on the main thread at the
+ * end of the frame the call was made in, once the GPU got there; the frame
+ * waits for it, so this is for tools, tests, captures and training data, not
+ * for every frame of a normal app.
+ *
+ *   static void got(void *user, const BarePixels *p) { if (p->pixels) fwrite(...); }
+ *   bare_canvas_read(guide, got, NULL);
+ *
+ * Rows come in the canvas's own order (the first row is the top, or the
+ * bottom for a .bottom_up canvas), `pitch` bytes apart. The format is what the
+ * GPU stores, which may be wider than the one asked for: R16F and RG16F can
+ * arrive as RGBA16F, RGBA32F as RGBA16F where the GPU has no 32-bit floats.
+ * Half floats are IEEE 754 binary16. Works on images too (RGBA8); not on
+ * BARE_DEPTH canvases. If the backend can't read it, `pixels` is NULL. */
+typedef struct BarePixels {
+    const void *pixels;   /* valid only during the call */
+    int width, height;
+    int pitch;            /* bytes from one row to the next */
+    BareFormat format;
+} BarePixels;
+
+typedef void (*BareReadFn)(void *user, const BarePixels *pixels);
+void bare_canvas_read(BareImage canvas, BareReadFn done, void *user);
 
 /* Compiled shader code; bare_add_shaders() generates one per .glsl file. */
 typedef struct BareShaderCode {
@@ -771,6 +879,8 @@ typedef struct BareBox {
     /* animation */
     BareAnim animate;           /* how every animatable property moves to its new value (default: instantly) */
     BareAnim animate_layout;    /* overrides .animate for position and size */
+
+    BareA11y a11y;              /* what a screen reader sees (see BareA11y); not taken from .style */
 } BareBox;
 
 typedef enum BareTransform { BARE_TRANSFORM_NONE = 0, BARE_UPPERCASE, BARE_LOWERCASE } BareTransform;
@@ -789,6 +899,7 @@ typedef struct BareTextStyle {
     bool nowrap;                /* default: wraps at spaces and after hyphens to fit its width */
     int max_lines;              /* cut after this many lines (0 = no limit) */
     bool ellipsis;              /* end cut text with "…" (with .max_lines, or .nowrap text narrower than itself) */
+    bool word_ellipsis;         /* prefer whole words when wrapping/truncating; long single words still end in … */
     bool underline, strike;     /* lines under / through the text, in its colour */
     float letter_spacing;       /* extra pixels after every character (may be negative) */
     BareTransform transform;    /* BARE_UPPERCASE / BARE_LOWERCASE (Latin) */
@@ -878,6 +989,16 @@ BareState bare_this(void);
 #define bare_visible(i, count, size) \
     for (int i = bare_visible_((count), (float)(size), __FILE__, __LINE__); bare_visible_more_(i); i++)
 
+/* Moves the scroll box with this id (it needs an .id) to x, y: logical pixels
+ * into its content, from its start; a negative value leaves that axis where it
+ * is. It glides there like a wheel notch, or jumps with `instant` (restoring a
+ * view, following a keyboard selection). Applied when the next frame starts, so
+ * that frame's bare_this().scroll and bare_visible already have it; a box that
+ * isn't on screen yet is moved when it appears (within a couple of frames).
+ * Kept within the content.
+ *     bare_scroll_to(BARE_ID("files"), -1, row * 28, true); */
+void bare_scroll_to(BareId id, float x, float y, bool instant);
+
 /* ------------------------------------------------------------------------ */
 /* Keyboard focus and text fields                                           */
 /* ------------------------------------------------------------------------ */
@@ -904,6 +1025,7 @@ typedef struct BareInput {
     float width, height;            /* 0 = the style's; multi-line height defaults to .lines lines */
     int lines;                      /* multiline: visible lines when .height isn't set (0 = default 4) */
     const char *placeholder;        /* shown while empty */
+    const char *label;              /* its name for screen readers (default: the placeholder) */
     bool multiline;                 /* Enter adds a line (Shift+Enter always does); wraps and scrolls */
     bool password;                  /* shows dots; can't be cut or copied */
     bool tabs;                      /* multiline: Tab types a tab instead of moving focus */
@@ -1208,8 +1330,24 @@ bool  bare_window_frames(BareFrameFn fn, void *user);
  * 0 until the first picture arrives (and where unsupported: Windows 10 2004
  * and later only, so far), so keep a background colour for that. The window
  * is left out of screenshots and screen sharing while this runs (that is how
- * it can see behind itself). */
+ * it can see behind itself), and comes back into them a moment after the
+ * window comes to rest, keeping the last picture; windows moving, opening or
+ * closing behind it take a fresh look.
+ *
+ * bare_window_backdrop_mode picks how it keeps up while the window rests:
+ *   BARE_BACKDROP_RESTING (default): capturable at rest, so screenshots and
+ *     screen sharing show the window; a fresh look when windows behind move,
+ *     and with refresh_seconds > 0 a quick look that often too (hidden from
+ *     capture for tens of milliseconds), so a video or a page behind shows up
+ *     within that time.
+ *   BARE_BACKDROP_LIVE: out of capture at rest too, so everything behind
+ *     shows through as it changes, but the window is missing from screenshots
+ *     and screen sharing the whole time.
+ *   BARE_BACKDROP_OFF: no capture at all; the window is an ordinary one again
+ *     and bare_window_backdrop returns 0 until another mode is chosen. */
+typedef enum BareBackdropMode { BARE_BACKDROP_RESTING, BARE_BACKDROP_LIVE, BARE_BACKDROP_OFF } BareBackdropMode;
 BareImage bare_window_backdrop(void);
+void      bare_window_backdrop_mode(BareBackdropMode mode, float refresh_seconds);
 
 /* Ends the previous frame (layout, animate, draw) and starts the next one.
  * Returns false when the window is closed. When nothing is animating and no

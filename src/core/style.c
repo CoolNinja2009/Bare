@@ -41,7 +41,8 @@ static const Field box_fields[] = {
 static const Field text_fields[] = {
     F(BareTextStyle, font), F(BareTextStyle, size), F(BareTextStyle, color), F(BareTextStyle, line_height),
     F(BareTextStyle, align), F(BareTextStyle, nowrap), F(BareTextStyle, animate),
-    F(BareTextStyle, max_lines), F(BareTextStyle, ellipsis), F(BareTextStyle, underline), F(BareTextStyle, strike),
+    F(BareTextStyle, max_lines), F(BareTextStyle, ellipsis), F(BareTextStyle, word_ellipsis),
+    F(BareTextStyle, underline), F(BareTextStyle, strike),
     F(BareTextStyle, letter_spacing), F(BareTextStyle, transform), F(BareTextStyle, opacity),
     F(BareTextStyle, position), F(BareTextStyle, anchor), F(BareTextStyle, x), F(BareTextStyle, y),
     F(BareTextStyle, weight), F(BareTextStyle, italic), F(BareTextStyle, background), F(BareTextStyle, shadow),
@@ -99,6 +100,7 @@ void bare__style_box(BareContext *ctx, const BareBox *box, BareBox *out, const c
     lay(out, box, box_fields, nf);
     out->id = box->id;
     out->dir = box->dir;
+    out->a11y = box->a11y;   /* says what this one element is: never shared through a style */
     out->style = NULL;
 }
 

@@ -3,6 +3,10 @@
 #include "bare/bare_backend.h"
 #include "backend/record.h"
 #include "beater.h"
+#ifdef _WIN32
+#include "backend/uia.h"
+#include "backend/contrast.h"
+#endif
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,6 +43,7 @@ static struct {
     double        fixed_dt;           /* BARE_FIXED_DT: seconds per frame, whatever the clock says */
     const char   *script;             /* BARE_EVENTS: input to play, by frame (see play_script) */
     long          frames;             /* frames begun */
+    int           script_up[5], script_ups, script_up_mods;   /* a scripted chord, released the frame after */
     BareTextInputKind text_input;     /* what the platform was last told */
     BareRect      text_rect;
     BareEvent     events[MAX_EVENTS];
@@ -54,7 +59,22 @@ static struct {
     int           backdrop_w, backdrop_h;
     bool          no_snapshot;        /* BareWindowOptions.no_snapshot */
     char          beater_path[1024];  /* the Beater's snapshot; empty = off */
+#ifdef _WIN32
+    BareUia      *uia;                /* screen readers (UI Automation) */
+#endif
 } app;
+
+/* Screen readers: what they asked for goes in before the frame, the new tree out after it. */
+static void a11y_begin(void) {
+#ifdef _WIN32
+    bare__uia_frame_begin(app.uia);
+#endif
+}
+static void a11y_end(void) {
+#ifdef _WIN32
+    bare__uia_frame_end(app.uia);
+#endif
+}
 
 static const char *clip_get(void *user) { (void)user; return app.platform.clipboard_get(app.platform.self); }
 static void clip_set(void *user, const char *text) { (void)user; app.platform.clipboard_set(app.platform.self, text); }
@@ -155,6 +175,11 @@ static bool window_open(int width, int height, const char *title, unsigned flags
     }
     bare_ctx_make_current(app.ctx);
     bare_ctx_set_clipboard(app.ctx, clip_get, clip_set, NULL);
+#ifdef _WIN32
+    if (app.platform.native)
+        app.uia = bare__uia_start(app.platform.native(app.platform.self, BARE_NATIVE_HWND), app.ctx,
+                                  app.platform.wake, app.platform.self);
+#endif
     app.platform.window_size(app.platform.self, &app.width, &app.height, &app.scale);
     app.width /= app.zoom, app.height /= app.zoom, app.scale *= app.zoom;
     app.start = app.prev_time = app.platform.time(app.platform.self);
@@ -203,6 +228,48 @@ bool bare_ray_tracing(void) {
     return app.open && app.renderer.ray_tracing && app.renderer.ray_tracing(app.renderer.self);
 }
 void bare_window_close(void) { app.quit = true; if (app.open) app.platform.wake(app.platform.self); }
+
+/* BARE_CONTRAST presets: near copies of the Windows 11 contrast themes, for captures only.
+ * window, text, hot, gray, highlight, highlight_text, button, button_text (0xRRGGBB). */
+static const struct { const char *name; uint32_t c[8]; } contrast_presets[] = {
+    { "aquatic",  { 0x202020, 0xFFFFFF, 0x75E9FC, 0xA6A6A6, 0x8EE3F0, 0x263B50, 0x202020, 0xFFFFFF } },
+    { "desert",   { 0xFFFAEF, 0x3D3D3D, 0x1C5E75, 0x676767, 0x903909, 0xFFF5E3, 0xFFFAEF, 0x202020 } },
+    { "dusk",     { 0x2D3236, 0xFFFFFF, 0x70EBDE, 0xA6A6A6, 0xA1BFDE, 0x212D3B, 0x2D3236, 0xFFFFFF } },
+    { "nightsky", { 0x000000, 0xFFFFFF, 0x8080FF, 0xA6A6A6, 0xD6B4FD, 0x2B2B2B, 0x000000, 0xFFFFFF } },
+};
+
+bool bare_system_contrast(BareContrast *out) {
+    BareContrast c;
+    memset(&c, 0, sizeof c);
+    const char *force = getenv("BARE_CONTRAST");
+    bool forced = false;
+    if (force && !strcmp(force, "off")) forced = true;
+    for (size_t i = 0; force && !forced && i < sizeof contrast_presets / sizeof *contrast_presets; i++) {
+        if (strcmp(force, contrast_presets[i].name)) continue;
+        BareColor *dst[8] = { &c.window, &c.text, &c.hot, &c.gray, &c.highlight, &c.highlight_text, &c.button,
+                              &c.button_text };
+        for (int k = 0; k < 8; k++) {
+            uint32_t v = contrast_presets[i].c[k];
+            *dst[k] = (BareColor){ (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v, 255 };
+        }
+        c.on = forced = true;
+    }
+#ifdef _WIN32
+    if (!forced) bare__contrast_system(&c);
+#endif
+    if (out) *out = c;
+    return c.on;
+}
+
+void bare_window_backdrop_mode(BareBackdropMode mode, float refresh_seconds) {
+    if (!app.open || !app.platform.backdrop_mode) return;
+    int ms = mode == BARE_BACKDROP_RESTING && refresh_seconds > 0 ? (int)(refresh_seconds * 1000.0f) : 0;
+    app.platform.backdrop_mode(app.platform.self, (int)mode, ms);
+    if (mode == BARE_BACKDROP_OFF && app.backdrop) {   /* its last picture goes too */
+        bare_image_free(app.backdrop);
+        app.backdrop = 0;
+    }
+}
 
 BareImage bare_window_backdrop(void) {
     if (!app.open || !app.platform.backdrop) return 0;
@@ -276,6 +343,7 @@ static void end_frame(void) {
     bool animating = false;
     const BareDrawList *list = bare_ctx_end(app.ctx, &animating);
     app.renderer.render(app.renderer.self, list);
+    a11y_end();
     app.platform.set_cursor(app.platform.self, bare_ctx_cursor(app.ctx));   /* no-op when unchanged */
     /* Text input on while a field has focus, the IME window following the caret. */
     BareRect caret;
@@ -308,11 +376,55 @@ static void end_frame(void) {
     }
 }
 
+/* "ctrl+shift+l", "enter", "f4", "a" -> a BareKey and BARE_MOD_* bits (0: unknown). */
+static int script_key(const char *s, size_t n, int *mods) {
+    static const struct { const char *name; int key; } named[] = {
+        { "esc", BARE_KEY_ESCAPE }, { "escape", BARE_KEY_ESCAPE }, { "enter", BARE_KEY_ENTER },
+        { "space", BARE_KEY_SPACE }, { "tab", BARE_KEY_TAB }, { "backspace", BARE_KEY_BACKSPACE },
+        { "delete", BARE_KEY_DELETE }, { "home", BARE_KEY_HOME }, { "end", BARE_KEY_END },
+        { "pageup", BARE_KEY_PAGE_UP }, { "pagedown", BARE_KEY_PAGE_DOWN }, { "left", BARE_KEY_LEFT },
+        { "right", BARE_KEY_RIGHT }, { "up", BARE_KEY_UP }, { "down", BARE_KEY_DOWN },
+        { "comma", BARE_KEY_COMMA }, { "period", BARE_KEY_PERIOD }, { "slash", BARE_KEY_SLASH },
+    };
+    *mods = 0;
+    for (;;) {
+        const char *plus = memchr(s, '+', n);
+        if (!plus || plus == s + n - 1) break;
+        size_t m = (size_t)(plus - s);
+        if (m == 4 && !strncmp(s, "ctrl", 4)) *mods |= BARE_MOD_CTRL;
+        else if (m == 5 && !strncmp(s, "shift", 5)) *mods |= BARE_MOD_SHIFT;
+        else if (m == 3 && !strncmp(s, "alt", 3)) *mods |= BARE_MOD_ALT;
+        else if (m == 5 && !strncmp(s, "super", 5)) *mods |= BARE_MOD_SUPER;
+        else return 0;
+        n -= m + 1, s = plus + 1;
+    }
+    if (n == 1 && s[0] >= 'a' && s[0] <= 'z') return BARE_KEY_A + (s[0] - 'a');
+    if (n == 1 && s[0] >= '0' && s[0] <= '9') return BARE_KEY_0 + (s[0] - '0');
+    if (n >= 2 && n <= 3 && s[0] == 'f') {
+        int f = atoi(s + 1);
+        if (f >= 1 && f <= 12) return BARE_KEY_F1 + f - 1;
+    }
+    for (size_t i = 0; i < sizeof named / sizeof named[0]; i++)
+        if (strlen(named[i].name) == n && !strncmp(s, named[i].name, n)) return named[i].key;
+    return 0;
+}
+
 /* BARE_EVENTS="2:move:640:360; 3:down:640:360; 4:up:640:360; 5:wheel:-100":
  * input played at the start of frame N (logical pixels; wheel in the DOM's
- * deltaY), so tests and captures can hover, click and scroll.
- * "6:drop:C:/clips/a.mp4" drops a file on the window (the path runs to the ';'). */
+ * deltaY), so tests and captures can hover, click and scroll ("rdown"/"rup": the right button).
+ * "6:drop:C:/clips/a.mp4" drops a file on the window (the path runs to the ';').
+ * "7:key:ctrl+l" presses a key (released the next frame); "8:text:hello" types
+ * text (it runs to the ';'). */
 static void play_script(void) {
+    while (app.script_ups > 0) {   /* the key first, then its modifiers, as fingers lift */
+        BareEvent up;
+        memset(&up, 0, sizeof up);
+        up.time = -1;
+        up.kind = BARE_EVENT_KEY;
+        up.as.key.key = app.script_up[--app.script_ups];
+        up.as.key.mods = app.script_up_mods;
+        apply(&up);
+    }
     for (const char *p = app.script; p && *p;) {
         while (*p == ' ' || *p == ';') p++;
         char kind[8] = { 0 };
@@ -328,6 +440,43 @@ static void play_script(void) {
             app.dropped[app.drops++][n] = 0;
             continue;
         }
+        if (used && (!strcmp(kind, "key") || !strcmp(kind, "text"))) {
+            const char *arg = p + used, *end = strchr(arg, ';');
+            size_t n = end ? (size_t)(end - arg) : strlen(arg);
+            p = arg + n;
+            if (frame != app.frames + 1 || !n) continue;
+            BareEvent e;
+            memset(&e, 0, sizeof e);
+            e.time = -1;
+            if (kind[0] == 't') {
+                e.kind = BARE_EVENT_TEXT;
+                e.as.text.utf8 = arg;
+                e.as.text.len = (int)n;
+            } else {
+                int mods, key = script_key(arg, n, &mods);
+                if (!key || app.script_ups) continue;
+                /* the modifiers go down first, like a real chord, so bare_key_down sees them */
+                static const int mod_bit[4] = { BARE_MOD_CTRL, BARE_MOD_SHIFT, BARE_MOD_ALT, BARE_MOD_SUPER };
+                static const int mod_key[4] = { BARE_KEY_CTRL, BARE_KEY_SHIFT, BARE_KEY_ALT, BARE_KEY_SUPER };
+                e.kind = BARE_EVENT_KEY;
+                e.as.key.down = true;
+                int held = 0;
+                for (int m = 0; m < 4; m++) {
+                    if (!(mods & mod_bit[m])) continue;
+                    held |= mod_bit[m];
+                    e.as.key.key = mod_key[m];
+                    e.as.key.mods = held;
+                    app.script_up[app.script_ups++] = mod_key[m];
+                    apply(&e);
+                }
+                e.as.key.key = key;
+                e.as.key.mods = mods;
+                app.script_up[app.script_ups++] = key;
+                app.script_up_mods = mods;
+            }
+            apply(&e);
+            continue;
+        }
         if (sscanf(p, "%ld:%7[a-z]:%f%n", &frame, kind, &x, &used) < 2) break;
         p += used;
         if (*p == ':') { p++; sscanf(p, "%f%n", &y, &used); p += used; }
@@ -339,10 +488,10 @@ static void play_script(void) {
         if (!strcmp(kind, "move")) {
             e.kind = BARE_EVENT_MOUSE_MOVE;
             e.as.mouse.x = x, e.as.mouse.y = y;
-        } else if (!strcmp(kind, "down") || !strcmp(kind, "up")) {
+        } else if (!strcmp(kind, "down") || !strcmp(kind, "up") || !strcmp(kind, "rdown") || !strcmp(kind, "rup")) {
             e.kind = BARE_EVENT_MOUSE_BUTTON;
-            e.as.button.button = 1;
-            e.as.button.down = kind[0] == 'd';
+            e.as.button.button = kind[0] == 'r' ? BARE_MOUSE_RIGHT : BARE_MOUSE_LEFT;
+            e.as.button.down = kind[0] == 'd' || kind[1] == 'd';
             e.as.button.x = x, e.as.button.y = y;
         } else if (!strcmp(kind, "wheel")) {
             e.kind = BARE_EVENT_WHEEL;
@@ -383,6 +532,7 @@ bool bare_frame(void) {
     app.prev_time = app.time;
     app.time = app.fixed_dt > 0 ? (double)app.frames * app.fixed_dt : app.platform.time(app.platform.self) - app.start;
     app.frames++;
+    a11y_begin();
     bare_ctx_begin(app.ctx, app.width, app.height, app.scale, app.time);
     app.in_frame = true;
     return true;
@@ -413,6 +563,7 @@ static void live(void *user, const BareEvent *e) {
     app.prev_time = app.time;
     app.time = app.fixed_dt > 0 ? (double)app.frames * app.fixed_dt : app.platform.time(app.platform.self) - app.start;
     app.frames++;
+    a11y_begin();
     bare_ctx_begin(app.ctx, app.width, app.height, app.scale, app.time);
     app.in_frame = true;
     app.run_frame(app.run_user);
@@ -438,6 +589,9 @@ void bare_run(void (*frame)(void *user), void *user) {
 void bare_quit(void) {
     if (!app.open) return;
     if (app.in_frame) bare_ctx_end(app.ctx, NULL);
+#ifdef _WIN32
+    bare__uia_stop(app.uia);
+#endif
     bare__pictures_stop();
     bare__videos_stop();
     record_stop();

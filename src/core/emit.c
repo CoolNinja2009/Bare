@@ -208,6 +208,26 @@ static void emit_box(BareContext *ctx, int i, BareRect r, int *last_glass_cmd, i
     }
 }
 
+/* The focus ring: a border around r, outside it by the ring's offset, in the clip the element had. */
+static void emit_ring(BareContext *ctx, BareRect r, float radius, BareRect clip, bool clipped) {
+    const BareFocusRing *f = &ctx->focus_ring;
+    float s = ctx->scale, w = roundf(f->width * s), out = roundf((f->offset + f->width) * s);
+    if (w < 1) w = 1;
+    if (clipped) push_clip(ctx, clip);
+    BareDrawCmd *cmd = push_cmd(ctx);
+    if (cmd) {
+        cmd->kind = BARE_CMD_RECT;
+        BareRectCmd *rc = &cmd->as.rect;
+        memset(rc, 0, sizeof *rc);
+        rc->rect = (BareRect){ r.x - out, r.y - out, r.w + 2 * out, r.h + 2 * out };
+        rc->border = w;
+        rc->border_color = color_f(f->color, 1.0f);
+        float half = BARE__MIN(rc->rect.w, rc->rect.h) * 0.5f;
+        for (int k = 0; k < 4; k++) rc->radius[k] = BARE__MIN(radius > 0 ? radius + out : out, half);
+    }
+    if (clipped) pop_clip(ctx);
+}
+
 void bare__emit(BareContext *ctx) {
     ctx->cmd_count = 0;
     bare__text_begin_emit(ctx);
@@ -233,9 +253,20 @@ void bare__emit(BareContext *ctx) {
     }
     int depth = 0;
     open_rect[0] = (BareRect){ -1e30f, -1e30f, 2e30f, 2e30f };
+    /* The focus ring, drawn when the focused element's subtree ends: over its children, under what follows. */
+    const BareFocusRing *fr = &ctx->focus_ring;
+    bool ring_on = fr->width > 0 && fr->color.a > 0 && ctx->focus_id && (fr->always || ctx->focus_how != 1);
+    int ring_end = -1;
+    BareRect ring_r = { 0 }, ring_clip = { 0 };
+    float ring_radius = 0;
+    bool ring_clipped = false;
 
     for (int i = 0; i < n; i++) {
         const BareElem *e = &ctx->elems[i];
+        if (ring_end >= 0 && i > ring_end) {
+            emit_ring(ctx, ring_r, ring_radius, ring_clip, ring_clipped);
+            ring_end = -1;
+        }
         while (depth > 0 && open_end[depth] < i) { pop_clip(ctx); depth--; }
         if (ink) {
             BareColor up = e->parent >= 0 ? ink[e->parent] : ctx->theme.text;
@@ -252,6 +283,14 @@ void bare__emit(BareContext *ctx) {
             clip = intersect(open_rect[depth], (BareRect){ x0, y0, x1 - x0, y1 - y0 });
         }
         bool seen = r.w > 0 && r.h > 0 && overlaps(ink_bounds(e, r, s), open_rect[depth]);
+        if (ring_on && seen && e->id == ctx->focus_id) {
+            ring_on = false;
+            ring_end = end[i];
+            ring_r = r;
+            ring_radius = e->box.radius * s * e->vscale;
+            ring_clip = open_rect[depth];
+            ring_clipped = depth > 0;
+        }
         if (seen && e->text) {
             bool snap = e->vscale == 1.0f && !e->moving;
             BareColorF tc = color_f(ink ? ink[i] : ctx->theme.text, e->opacity);
@@ -275,6 +314,7 @@ void bare__emit(BareContext *ctx) {
             }
         }
     }
+    if (ring_end >= 0) emit_ring(ctx, ring_r, ring_radius, ring_clip, ring_clipped);
     while (depth > 0) { pop_clip(ctx); depth--; }
 
     BareDrawList *l = &ctx->list;

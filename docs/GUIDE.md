@@ -575,6 +575,54 @@ for (int i = 0; i < n; i++)
 They take any box option (`.width`, `.style`, `.hover`...), and they're built only from the elements above, so
 copying one into your app to change it is fine. `examples/widgets.c` has them all.
 
+### Screen readers
+
+Narrator and other screen readers see a Bare window through Windows UI Automation. Bare's widgets describe
+themselves; a control you build from boxes says what it is with `.a11y`:
+
+```c
+if (bare_row(.id = BARE_ID("back"), .a11y = { .role = BARE_ROLE_BUTTON, .label = "Back" }) { icon(); }
+bare_row(.id = BARE_IDI("row", i), .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = name, .value = "Folder",
+                                            .selected = sel, .focused = i == current, .index = i + 1, .count = n }) { ... }
+bare_announce("Copied 3 items", false);   /* read out without moving focus */
+```
+
+With no `.label` a control is named by the text inside it (icon-font glyphs are skipped); text that isn't inside a
+control is read as text of its own. A screen reader pressing a control is a click on it in the next frame
+(`BareState.clicked`, `.double_clicked` for opening a list item), typing into a `bare_input` changes its text, and
+`.focused` tells it where your own keyboard focus is (a list's current row). Nothing is built until a screen reader
+asks. `.a11y` is never taken from a `.style`.
+
+A table is a `BARE_ROLE_TABLE` of `BARE_ROLE_ROW`s whose columns are `BARE_ROLE_CELL`s, with a `BARE_ROLE_HEADER`
+of `BARE_ROLE_HEADER_ITEM`s just before it (`.status = "Sorted ascending"` on the sorted one). A long list or table
+can declare only the rows on screen with `bare_visible`, in the box that has the role, and give each item its
+`.index` and `.count`: a screen reader still reaches the rest, and asking for one scrolls there. A dialog with no
+`.label` is named by its first text.
+
+A dialog (`BARE_ROLE_DIALOG`) keeps Tab and Shift+Tab inside it while it is on screen, as a modal window does.
+
+A screen reader can set the value of a slider (UI Automation RangeValue). `bare_slider` takes the value itself. For a
+slider you build (`.a11y.role = BARE_ROLE_SLIDER`, with `.now`, `.min` and `.max`), read the value in its block:
+
+```c
+float v;
+if (bare_a11y_value(0, &v)) seek_to(v);   /* 0: the element open now; the value is in min..max */
+```
+
+A slider with `.read_only` or `.disabled` refuses the value.
+
+### High contrast and the focus ring
+
+`bare_system_contrast(&c)` tells whether the system's high-contrast mode is on, with the colours of the contrast
+theme (`c.window`, `c.text`, `c.hot`, `c.gray`, `c.highlight`, `c.highlight_text`, `c.button`, `c.button_text`).
+Call it about once a second and redraw in those colours when it changes. On other systems it returns false. For
+captures, `BARE_CONTRAST=aquatic`, `desert`, `dusk` or `nightsky` gives near copies of the Windows 11 contrast
+themes, and `BARE_CONTRAST=off` turns it off.
+
+`bare_set_focus_ring((BareFocusRing){ color, width, offset, always })` draws a ring around the element that has
+Bare's focus, after it and its children and inside the clip of its scroll parents. Without `always`, the ring shows
+only for a focus from the keyboard or `bare_focus`. Width 0 (the default) draws no ring.
+
 ### Opening and saving files
 
 `bare_file_dialog` shows the system's open, save or folder dialog. It doesn't block: the app keeps drawing, and the
@@ -915,6 +963,28 @@ void main() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); ... imageStore(u_next, 
 output of one dispatch, so ping-pong two as with passes. `examples/compute/` is reaction-diffusion stepped 12 times a
 frame, with a palette buffer and an atomic counter.
 
+### Reading pixels back
+
+`bare_canvas_read` is WebGL's `readPixels`: it hands you a canvas's (or an image's) pixels on the CPU. It takes its
+place in the order like a pass, so you get the canvas as it is at that point. Your function is called at the end of
+the frame, once the GPU has got there:
+
+```c
+static void save(void *user, const BarePixels *p) {
+    if (!p->pixels) return;                              /* this backend couldn't read it */
+    for (int y = 0; y < p->height; y++)                  /* rows top first, p->pitch bytes apart */
+        fwrite((const char *)p->pixels + y * p->pitch, 1, p->width * 8, user);   /* RGBA16F: 8 bytes a pixel */
+}
+
+bare_pass(.target = field, .shader = step, ...);
+bare_canvas_read(field, save, file);                     /* field after this pass, before the next */
+```
+
+`p->format` is what the GPU stored, which can be wider than the one you asked for (an `R16F` canvas may come back
+as `RGBA16F`). Half floats are IEEE binary16. The frame waits for the GPU, so use it for screenshots, tests and
+exporting data, not for every frame of an app. Depth canvases can't be read. `examples/pathtrace` reads its guides
+back this way to write training data (`dump=`).
+
 ### Ray tracing and path tracing (bare_rt)
 
 A shader can trace rays through your triangles, on the GPU's ray tracing hardware. It's opt-in: configure with
@@ -1089,7 +1159,10 @@ bare_denoise_write(o);
 - **Record a video:** set `BARE_RECORD` to an .mp4 path and the app records itself and quits: H.264, every frame,
   on a fixed clock, so the video is smooth even when frames are slow to make (Windows for now).
   `BARE_RECORD_SECONDS` (default 10) and `BARE_RECORD_FPS` (default 60) set the length and rate. Mouse and keys
-  are ignored while recording; `BARE_EVENTS` can script them.
+  are ignored while recording; `BARE_EVENTS` can script them (`"30:move:640:360; 31:down:640:360; 32:up:640:360;
+  40:key:ctrl+l; 41:text:cmd /k ver; 42:key:enter"`: by frame; keys are released the frame after (named keys
+  include `comma`, `period` and `slash`); text runs to
+  the `;`).
 
   ```powershell
   $env:BARE_RECORD = "C:\temp\demo.mp4"; $env:BARE_RECORD_SECONDS = 14; .\build\bin\voice.exe

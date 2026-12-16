@@ -1,0 +1,11 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: Bare
+Description: Bare native UI framework
+Version: @PROJECT_VERSION@
+Requires.private: sdl3
+Libs: -L${libdir} -lbare -lbare_core
+Libs.private: @BARE_PC_PRIVATE_LIBS@
+Cflags: -I${includedir}

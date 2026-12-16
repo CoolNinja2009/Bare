@@ -69,9 +69,46 @@ static bool step_axis(float *x, float *v, float to, float dt) {
     return true;
 }
 
+static void poke(BareContext *ctx, BareNode *n);
+
+/* bare_scroll_to, applied at the start of a frame so bare_visible and the app
+ * see the new offset in the frame that draws it. Not clamped to the content
+ * here: the content may change this frame, and layout (bare__scroll_fit)
+ * clamps it. A box that doesn't exist yet gets a couple of frames to appear. */
+static void apply_request(BareContext *ctx) {
+    int ni = bare__store_find(ctx, ctx->scroll_req_id);
+    if (ni < 0) {
+        if (--ctx->scroll_req_wait <= 0) ctx->scroll_req_id = 0;
+        return;
+    }
+    BareNode *n = &ctx->store.nodes[ni];
+    for (int a = 0; a < 2; a++) {
+        float s = get(ctx->scroll_req, a);
+        if (s < 0) continue;
+        *axis_of(&n->scroll_to, a) = s;
+        if (ctx->scroll_req_instant) {
+            *axis_of(&n->scroll, a) = s;
+            *axis_of(&n->scroll_v, a) = 0;
+        }
+    }
+    ctx->scroll_req_id = 0;
+    poke(ctx, n);
+}
+
+void bare_scroll_to(BareId id, float x, float y, bool instant) {
+    BareContext *ctx = bare_ctx_current();
+    if (!ctx || !id) return;
+    ctx->scroll_req_id = id;
+    ctx->scroll_req = (BareVec2){ x, y };
+    ctx->scroll_req_instant = instant;
+    ctx->scroll_req_wait = 3;
+    bare__want_frame_at(ctx, ctx->time);
+}
+
 void bare__scroll_begin(BareContext *ctx) {
     ctx->wake_at = -1;
     float dt = step_dt(ctx);
+    if (ctx->scroll_req_id) apply_request(ctx);
     if (!ctx->scroll_active) return;
     bool any = false;
     for (int i = 0; i < ctx->store.node_count; i++) {

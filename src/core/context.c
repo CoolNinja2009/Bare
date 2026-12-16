@@ -62,6 +62,7 @@ void bare_ctx_destroy(BareContext *ctx) {
     bare__anim_free(ctx);
     bare__text_free(ctx);
     bare__focus_free(ctx);
+    bare__a11y_free(ctx);
     bare__free(&ctx->alloc, ctx->elems, (size_t)ctx->elem_cap * sizeof *ctx->elems);
     bare__free(&ctx->alloc, ctx->cmds, (size_t)ctx->cmd_cap * sizeof *ctx->cmds);
     bare__free(&ctx->alloc, ctx->hits, (size_t)ctx->hit_cap * sizeof *ctx->hits);
@@ -124,6 +125,7 @@ const BareDrawList *bare_ctx_end(BareContext *ctx, bool *still_animating) {
     }
     bool more = bare__input_end(ctx) || ctx->anim_active || ctx->text_redraw || ctx->scroll_active;
     bare__focus_end(ctx);
+    bare__a11y_frame_end(ctx);
     if (ctx->in_count > 0) more = true;   /* keys after a Tab go to the next field, next frame */
     ctx->text_redraw = false;
     if (more && still_animating) *still_animating = true;

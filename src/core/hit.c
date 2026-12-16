@@ -47,6 +47,7 @@ void bare__hits_build(BareContext *ctx) {
         h->scroll = (uint8_t)e->box.scroll;
         h->bar = e->overlay;
         h->focus = e->focus;
+        h->dialog = e->box.a11y.role == BARE_ROLE_DIALOG;
         const BareLook *hv = &e->box.hover, *pr = &e->box.press;
         bool reacts = e->box.cursor || e->box.focusable || e->focus || e->box.scroll ||
                       hv->color.a || hv->scale || hv->opacity || hv->border_color.a || hv->offset.x || hv->offset.y ||

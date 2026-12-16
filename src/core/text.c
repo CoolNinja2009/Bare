@@ -45,7 +45,7 @@ static int char_class(const BareText *t, int g) {
     unsigned char c = (unsigned char)t->str[t->glyphs[g].cluster];
     if (c == '\n') return CH_NEWLINE;
     if (c == ' ' || c == '\t' || c == '\r') return CH_SPACE;
-    if (c == '-') return CH_HYPHEN;
+    if (c == '-' || (t->word_ellipsis && (c == '.' || c == '_'))) return CH_HYPHEN;
     return CH_OTHER;
 }
 
@@ -151,7 +151,8 @@ BareText *bare__text_runs(BareContext *ctx, const char *str, int len, const Bare
     t->line_height = t->size * lh_mult;
     t->align = style->align;
     t->nowrap = style->nowrap;
-    t->ellipsis = style->ellipsis;
+    t->ellipsis = style->ellipsis || style->word_ellipsis;
+    t->word_ellipsis = style->word_ellipsis;
     t->max_lines = style->max_lines > 0 ? style->max_lines : 0;
     t->color = style->color;
     t->shadow = style->shadow;
@@ -228,7 +229,8 @@ BareText *bare__text_runs(BareContext *ctx, const char *str, int len, const Bare
     }
     t->max_line = BARE__MAX(t->max_line, ink);
     if (t->nowrap) t->min_word = t->max_line;
-    if (t->nowrap && t->ellipsis) t->min_word = BARE__MIN(t->max_line, t->ell_w);   /* squeezable: it cuts */
+    if ((t->nowrap && t->ellipsis) || t->word_ellipsis)
+        t->min_word = BARE__MIN(t->max_line, t->ell_w);   /* squeezable: it cuts */
     return t;
 }
 
@@ -260,6 +262,15 @@ static void cut_line(BareText *t, BareTextLine *l, float width, bool always) {
     int end = l->first + l->count;
     while (end > l->first && run_width(t, l->first, end) + t->ell_w > width + 0.01f) end--;
     while (end > l->first && char_class(t, end - 1) == CH_SPACE) end--;   /* "word...", not "word ..." */
+    if (t->word_ellipsis && end < l->first + l->count) {
+        int boundary = end;
+        while (boundary > l->first && char_class(t, boundary - 1) != CH_SPACE &&
+               char_class(t, boundary - 1) != CH_HYPHEN) boundary--;
+        if (boundary > l->first) {
+            end = boundary;
+            while (end > l->first && char_class(t, end - 1) == CH_SPACE) end--;
+        }
+    }
     l->count = end - l->first;
     l->width = run_width(t, l->first, end) + t->ell_w;
     l->cut = t->ell_count > 0;
@@ -306,6 +317,7 @@ void bare__text_wrap(BareContext *ctx, BareText *t, float width) {
     if (!t->lines) return;
     float limit = t->nowrap ? INFINITY : width + 0.01f;   /* a text given its own width never wraps */
     int start = 0, brk = -1;
+    bool skipped_final_word = false;
     float x = 0;
     for (int g = 0; g < n; g++) {
         int c = char_class(t, g);
@@ -322,23 +334,35 @@ void bare__text_wrap(BareContext *ctx, BareText *t, float width) {
             x += adv;
             continue;
         }
+        bool skipped_word = false;
         while (x + adv > limit && g > start) {
             if (brk > start) {
                 add_line(t, start, brk);
                 start = brk;
                 while (start < g && char_class(t, start) == CH_SPACE) start++;
             } else {
-                add_line(t, start, g);   /* no break opportunity: break inside the word */
-                start = g;
+                add_line(t, start, g);   /* no break opportunity: one oversized word */
+                if (t->word_ellipsis) {
+                    cut_line(t, &t->lines[t->line_count - 1], width, true);
+                    while (g < n && char_class(t, g) == CH_OTHER) g++;
+                    if (g < n && char_class(t, g) == CH_HYPHEN) g++;
+                    start = g;
+                    while (start < n && char_class(t, start) == CH_SPACE) start++;
+                    skipped_final_word = start == n;
+                    g = start - 1;
+                    skipped_word = true;
+                    break;
+                } else start = g;
             }
             brk = -1;
             x = 0;
             for (int k = start; k < g; k++) x += t->glyphs[k].advance;
         }
+        if (skipped_word) { x = 0; brk = -1; continue; }
         x += adv;
         if (c == CH_HYPHEN) brk = g + 1;
     }
-    add_line(t, start, n);
+    if (!skipped_final_word) add_line(t, start, n);
 
     if (t->max_lines > 0 && t->line_count > t->max_lines) {
         t->line_count = t->max_lines;

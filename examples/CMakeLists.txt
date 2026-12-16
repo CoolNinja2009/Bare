@@ -12,6 +12,13 @@ endforeach()
 set(BARE_EXAMPLE_ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/assets/" CACHE STRING "Folder the examples load their files from")
 target_compile_definitions(text PRIVATE ASSETS="${BARE_EXAMPLE_ASSETS}")
 
+# Reel: a recreation of a product reel, kept out of git (its text and soundtrack aren't ours); built when present.
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/reel/reel.c)
+    add_executable(reel reel/reel.c reel/kit.c reel/ui.c reel/orb.c reel/scenes_a.c reel/scenes_b.c)
+    target_link_libraries(reel PRIVATE bare)
+    target_compile_options(reel PRIVATE ${BARE_WARNINGS})
+endif()
+
 # Write: a Markdown and plain text editor on liquid glass.
 add_executable(write write/write.c write/md.c)
 target_link_libraries(write PRIVATE bare)
@@ -235,12 +242,21 @@ if(TARGET bare_rt)
         endif()
     endforeach()
     # Ray tracing: a path traced room (bare_scene, bare_rt.glsl).
-    add_executable(pathtrace pathtrace/pathtrace.c)
+    add_executable(pathtrace pathtrace/pathtrace.c pathtrace/dataset.c pathtrace/props.c)
     target_link_libraries(pathtrace PRIVATE bare_rt)
     target_compile_options(pathtrace PRIVATE ${BARE_WARNINGS})
     bare_add_shaders(pathtrace OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/pathtrace/generated/pathtrace_shaders.h
                      SOURCES pathtrace/shaders/trace.glsl pathtrace/shaders/reference.glsl
                              pathtrace/shaders/show.glsl)
+    # The reel with its orb ray traced (kept out of git like the reel; built when present).
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/reel/reel.c)
+        add_executable(reel_rt reel/reel.c reel/kit.c reel/ui.c reel/orb.c reel/scenes_a.c reel/scenes_b.c)
+        target_link_libraries(reel_rt PRIVATE bare_rt)
+        target_compile_options(reel_rt PRIVATE ${BARE_WARNINGS})
+        target_compile_definitions(reel_rt PRIVATE REEL_RT)
+        bare_add_shaders(reel_rt OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/reel/generated/reel_shaders.h
+                         SOURCES reel/shaders/orb_trace.glsl reel/shaders/orb_show.glsl)
+    endif()
 endif()
 
 # Every example carries Bare's icon on Windows: Explorer and the taskbar show it, and SDL gives the window the exe's

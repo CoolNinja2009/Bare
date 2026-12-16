@@ -181,6 +181,18 @@ Done 2026-11-28. [DENOISER.md](DENOISER.md) §0 has the measurements.
 **Tests:** `test_denoise.c` (seven guides, wiring of both signals, upsampling, the jitter, size mistakes).
 **Not done:** ReSTIR; specular skipped where there is none (cost); sub-pixel detail through glass when upsampling.
 
+## [ ] The denoiser, phase 5: learned (started)
+
+Started 2026-11-30. [DENOISER.md](DENOISER.md) §9 has the plan and what's built.
+
+- Done: `bare_canvas_read` (WebGL's `readPixels`, SDL GPU and Diligent); training data from
+  `examples/pathtrace/` (`seed=`, `dump=`, `ref spp=`, `size=`; `dataset.c`) and `neural/` (`dataset.py` loads and
+  checks dumps, `make_dataset.py` renders a set).
+- To do: render the dataset, train the recurrent kernel-predicting network, run it with `bare_compute` behind
+  `BareDenoiser`, measure against `bare_denoise`; DLSS Ray Reconstruction (5a) as the yardstick.
+
+**Tests:** `test_gpu.c` (reads queued in order, mistakes).
+
 ## [x] M4: Animation system
 
 Done 2026-11-23. `.scale` / `.offset` transforms had already arrived in M3. Channel sets are allocated only for
@@ -488,7 +500,7 @@ needed; **beyond** = something the web can't do as easily.
 | `devicePixelRatio` | `bare_pixel_scale()` | done |
 | `texImage2D` updates every frame (video) | `bare_image_update`, `bare_video_pixels` | done |
 | WebGPU compute passes, storage buffers and textures | `bare_compute`, `bare_buffer`, `.storage` | done |
-| `readPixels` | | later |
+| `readPixels` | `bare_canvas_read` (any canvas or image, at its point in the order, delivered at frame end) | done |
 | **Transforms and animation** | | |
 | `transform: translate()` | `.offset` (sub-pixel smooth, children included) | done |
 | `transform: scale()` | `.scale` (drawn and hit-tested) | done |
