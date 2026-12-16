@@ -98,6 +98,9 @@ static bool open_window(void *self, int width, int height, const char *title, un
     /* Bare draws the IME's composition inline in the field; the OS still
      * shows the candidate list. */
     SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition");
+    /* The click that activates the window also acts, as in native Windows and macOS apps. SDL's default drops it,
+     * so a button clicked in a window behind another one needed a second click. */
+    SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
         SDL_Log("bare: SDL_Init failed: %s", SDL_GetError());
         return false;
