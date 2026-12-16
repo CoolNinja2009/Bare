@@ -1274,6 +1274,10 @@ const BareTheme *bare_theme_light(void);
 
 /* Opens the window (logical pixels). One window is current; no handle needed. */
 bool  bare_window(int width, int height, const char *title);
+/* Optional: starts making the GPU device now, on a thread, so it overlaps the app's own setup. Call it first in
+ * main when the app does slow work (files, a database) before bare_window. The device is the bulk of the time to
+ * the first frame (about 200 ms on some drivers). Calling it twice, or not at all, is fine. */
+void  bare_prepare(void);
 /* Request an alpha-composited window. Use a transparent bare_background() to
  * let the desktop show through; compositor support varies by platform. */
 bool  bare_window_transparent(int width, int height, const char *title);

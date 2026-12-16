@@ -217,6 +217,10 @@ bool bare_window_transparent(int width, int height, const char *title) {
     return window_open(width, height, title, BARE_WINDOW_TRANSPARENT, 0);
 }
 
+void bare_prepare(void) {
+    if (!app.open) (void)bare__renderer();   /* the renderer starts its device thread when it is made */
+}
+
 bool bare_window_with_(const BareWindowOptions *o) {
     unsigned flags = (o->transparent ? BARE_WINDOW_TRANSPARENT : 0) | (o->frameless ? BARE_WINDOW_FRAMELESS : 0);
     if (!app.open) app.zoom = o->zoom > 0 ? o->zoom : 1, app.no_snapshot = o->no_snapshot;
