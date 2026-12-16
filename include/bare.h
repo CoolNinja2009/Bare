@@ -1026,6 +1026,7 @@ typedef struct BareInput {
     int lines;                      /* multiline: visible lines when .height isn't set (0 = default 4) */
     const char *placeholder;        /* shown while empty */
     const char *label;              /* its name for screen readers (default: the placeholder) */
+    const char *help;               /* its accessible description: what to enter (screen readers read it after the name) */
     bool multiline;                 /* Enter adds a line (Shift+Enter always does); wraps and scrolls */
     bool password;                  /* shows dots; can't be cut or copied */
     bool tabs;                      /* multiline: Tab types a tab instead of moving focus */

@@ -262,6 +262,7 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
     box.cursor = BARE_CURSOR_TEXT;
     box.a11y.role = BARE_ROLE_EDIT;
     box.a11y.label = in->label ? in->label : in->placeholder;
+    box.a11y.help = in->help;
     box.a11y.value = in->password ? NULL : buf;
     box.a11y.read_only = in->read_only;
     int fi = bare__tree_push(ctx, &box, file, line);
