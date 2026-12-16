@@ -18,17 +18,20 @@ _Static_assert(BARE__CH_COUNT <= 64, "one active bit per channel");
 #define MAX_DT (1.0f / 20.0f)   /* a stall can't throw anything across the screen */
 
 /* Settling thresholds per channel, in its own units: a channel closer than this
- * to its target and slower than SETTLE_SPEED of them per second snaps there. */
+ * to its target and slower than SETTLE_SPEED of them per second snaps there.
+ * They are a little under what can be seen, so redrawing stops when the motion
+ * looks finished: a spring's tail below them would only redraw the same picture
+ * (a 300 px panel reaches 0.25 px in about 60% of the time 0.01 px takes). */
 #define SETTLE_SPEED 10.0f
 
 static float settle_eps(int c) {
-    if (c >= BARE__CH_COLOR && c < BARE__CH_BORDER) return 0.25f;   /* 0..255 */
-    if (c >= BARE__CH_GLASS_TINT && c < BARE__CH_GLASS) return 0.25f;
+    if (c >= BARE__CH_COLOR && c < BARE__CH_BORDER) return 0.5f;    /* 0..255: under one step */
+    if (c >= BARE__CH_GLASS_TINT && c < BARE__CH_GLASS) return 0.5f;
     if (c == BARE__CH_OPACITY || c == BARE__CH_GLASS || c == BARE__CH_REFRACTION || c == BARE__CH_DISPERSION ||
         c == BARE__CH_SHINE)
-        return 0.001f;
-    if (c == BARE__CH_SCALE || c == BARE__CH_ZOOM) return 0.0001f;
-    return 0.01f;                                                  /* pixels */
+        return 0.002f;                                             /* about half of 1/255 */
+    if (c == BARE__CH_SCALE || c == BARE__CH_ZOOM) return 0.0005f;  /* 0.25 px across 500 px */
+    return 0.25f;                                                  /* logical pixels */
 }
 
 /* 0 = default, BARE_ZERO = instant (ARCHITECTURE §1). */

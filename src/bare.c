@@ -42,6 +42,7 @@ static struct {
     BareRecorder *recorder;           /* opened on the first frame, when its size is known */
     double        fixed_dt;           /* BARE_FIXED_DT: seconds per frame, whatever the clock says */
     const char   *script;             /* BARE_EVENTS: input to play, by frame (see play_script) */
+    long          script_last;        /* its last frame: until then frames don't wait, on any clock */
     long          frames;             /* frames begun */
     int           script_up[5], script_ups, script_up_mods;   /* a scripted chord, released the frame after */
     BareTextInputKind text_input;     /* what the platform was last told */
@@ -194,6 +195,13 @@ static bool window_open(int width, int height, const char *title, unsigned flags
     app.fixed_dt = fixed ? atof(fixed) : 0;
     if (app.fixed_dt < 0) app.fixed_dt = 0;
     app.script = getenv("BARE_EVENTS");
+    /* Played on the real clock too (no BARE_FIXED_DT), the script must not wait for input that only it brings. */
+    app.script_last = 0;
+    for (const char *p = app.script; p && *p; p++) {
+        long frame;
+        if ((p == app.script || p[-1] == ';' || p[-1] == ' ') && sscanf(p, "%ld:", &frame) == 1 && frame > app.script_last)
+            app.script_last = frame;
+    }
     record_start();
     bare__sound_virtual(app.fixed_dt > 0);
     app.open = true;
@@ -518,7 +526,8 @@ bool bare_frame(void) {
 
     /* Sleep until something happens unless a redraw is already needed. In
      * capture mode never block: there's no user to wake us. */
-    double wait = (app.dirty || app.capture_frames || app.record_path) ? 0.0 : -1.0;
+    bool scripted = app.script && app.frames <= app.script_last;   /* the frame after the last, for its key-ups */
+    double wait = (app.dirty || app.capture_frames || app.record_path || scripted) ? 0.0 : -1.0;
     double wake = bare_ctx_wake_time(app.ctx);   /* something timed, like a scrollbar fading out */
     if (wait < 0 && wake >= 0) {
         double now = app.platform.time(app.platform.self) - app.start;

@@ -142,6 +142,8 @@ bool bare__resolve_glass(BareGlass *g) {
 void bare__resolve_box(BareBox *b) {
     b->opacity = def(b->opacity, 1.0f);
     b->scale = def(b->scale, 1.0f);
+    b->pivot.x = def(b->pivot.x, 0.5f);
+    b->pivot.y = def(b->pivot.y, 0.5f);
     b->grow = def(b->grow, 1.0f);
     b->shrink = def(b->shrink, 1.0f);
     if (b->pad.top == 0 && b->pad.right == 0 && b->pad.bottom == 0 && b->pad.left == 0) {

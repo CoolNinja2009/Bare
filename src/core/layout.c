@@ -376,7 +376,7 @@ static void position_pass(BareContext *ctx) {
 /* ---- visual transforms, top-down ----------------------------------------- */
 
 /* .offset and .scale are like CSS `transform: translate(o) scale(k)` with the
- * origin at the box's centre: they move what's drawn (children included) and
+ * origin at .pivot (the box's centre by default): they move what's drawn (children included) and
  * never the layout. Each element ends up drawn at rect * vscale + vt:
  *   own:   p -> c + o + k (p - c)
  *   total: parent's transform after its own. */
@@ -396,7 +396,7 @@ void bare__transforms(BareContext *ctx) {
             }
         }
         float k = e->box.scale;
-        float cx = e->rect.x + e->rect.w * 0.5f, cy = e->rect.y + e->rect.h * 0.5f;
+        float cx = e->rect.x + e->rect.w * e->box.pivot.x, cy = e->rect.y + e->rect.h * e->box.pivot.y;
         e->vscale = pa * k;
         e->vt.x = pa * (cx + e->box.offset.x - k * cx) + pt.x;
         e->vt.y = pa * (cy + e->box.offset.y - k * cy) + pt.y;

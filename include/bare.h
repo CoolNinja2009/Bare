@@ -192,7 +192,7 @@ typedef struct BareLook {
     BareColor text_color;
     BareShadow shadow;
     float opacity;
-    float scale;          /* visual only: scales about the centre, children included */
+    float scale;          /* visual only: scales about the box's .pivot, children included */
     float radius;
     BareVec2 offset;      /* visual nudge in pixels, e.g. {0, -2} to lift on hover */
 } BareLook;
@@ -859,6 +859,9 @@ typedef struct BareBox {
     float scale;                /* 0 = default 1; visual only (doesn't affect layout) */
     BareVec2 offset;            /* visual move in pixels, children included; doesn't affect layout.
                                    Not snapped to whole pixels, so slow motion stays smooth */
+    BareVec2 pivot;             /* the point .scale scales about, as a fraction of the box: 0 = default 0.5
+                                   (the centre), BARE_ZERO = the left or top edge. A menu sets it on the
+                                   control that opened it, so it grows out of that control */
     BareGlass glass;            /* liquid glass (see BareGlass) */
     BareColor text_color;       /* inherited by text inside; alpha 0 = inherit (white at the top) */
     BareImage image;            /* drawn over .color, rounded by .radius; stretched to the box unless .image_fit */
