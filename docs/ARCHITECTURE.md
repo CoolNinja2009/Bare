@@ -52,9 +52,9 @@ src/
     text.c             UTF-8, line breaking, rich text runs, glyph cache and atlas (font backend below)
     font.c             font handles and families: the built-in faces, bare_font_add_face, .weight / .italic
     font_stb.c         stb_truetype implementation of the font backend
-    doc.c, doc.h       BareDoc: lines (copy on write from the loaded file), selections, undo groups, find
+    doc.c, doc.h       BareDoc: lines (copy on write from the loaded file), selections, undo groups, the watcher, find
     doc_edit.c         the editor's commands on every caret: typing, pairs, indent, line moves, paste
-    doc_view.c         bare_editor: visible lines only, wrapped rows, the gutter, find bar, mouse
+    doc_view.c         bare_editor: visible lines only, wrapped rows, the gutter, find bar, minimap, mouse
     image.c            image handles and pending texture uploads (decoding via stb_image)
     emit.c             tree -> BareDrawList
     gpu.c              images, canvases, shaders and passes: GPU ops queued in call order
@@ -414,6 +414,19 @@ focused field costs nothing.
 **Text geometry** (`caret.c`) is shared by every text element: offset to caret rect (half-leading, ascent +
 descent tall), point to offset, line of an offset, selection rects per line. Clicks, drags (by character, word on
 double click, line on triple click) and arrows all use it.
+
+**The editor** (`doc.c`, `doc_edit.c`, `doc_view.c`) keeps its text in a `BareDoc`. Every change is a raw insert or a
+raw delete; each one calls the document's watcher (`bare_doc_watch`) after it is done, with the range before and
+after and the byte counts, so undo and redo report too; replacing the whole text reports one change with `reset`.
+`bare_doc_mark_saved` sets the saved state to the present state and stops the merge of the last undo step, as
+`bare_doc_save` does. The view colours a line with `.spans` (the app's highlighter, which gets the document and the
+line number, so no states are kept) or else with `.highlight` and its per-line end states. The find bar's passes
+(all matches, replace one, replace all) are in `doc.c` and work on the view's query without a frame; with
+`BARE_FIND_REGEX` and a `.finder` they call the app's `BareFinder` (Bare has no regular expressions of its own), and
+"replace all" makes every replacement from the text as it was before it changes the text, in one undo step. The
+minimap is a box at the right of the text area: an RGBA picture (nearest sampling, so a box at half a pixel stays
+sharp) made again only when the document version, `.spans_version`, the first line shown, the size or the colours
+change. The text area has `BARE_ROLE_EDIT` with `.label` and the caret line (1 KB at most) as its value.
 
 ## 9. Draw commands (`emit.c`)
 

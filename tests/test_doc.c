@@ -238,6 +238,142 @@ TEST(a_million_lines_load_as_one_block) {
     bare_doc_free(d);
 }
 
+/* ---- hooks for apps: watcher, saved state, BOM, finder ----------------------------------- */
+
+typedef struct Seen { BareDocChange c[16]; int n; } Seen;
+static void watcher(void *user, const BareDocChange *c) {
+    Seen *s = user;
+    if (s->n < 16) s->c[s->n++] = *c;
+}
+static bool change_is(const Seen *s, int i, BareTextPos start, BareTextPos old_end, BareTextPos new_end,
+                      size_t old_bytes, size_t new_bytes, bool reset) {
+    if (i >= s->n) { printf("       no change %d (%d seen)\n", i, s->n); return false; }
+    const BareDocChange *c = &s->c[i];
+    bool ok = !bare__pos_cmp(c->start, start) && !bare__pos_cmp(c->old_end, old_end) &&
+              !bare__pos_cmp(c->new_end, new_end) && c->old_bytes == old_bytes && c->new_bytes == new_bytes &&
+              c->reset == reset;
+    if (!ok)
+        printf("       change %d: %d:%d %d:%d %d:%d %d %d %d\n", i, c->start.line, c->start.col, c->old_end.line,
+               c->old_end.col, c->new_end.line, c->new_end.col, (int)c->old_bytes, (int)c->new_bytes, c->reset);
+    return ok;
+}
+
+TEST(the_watcher_sees_every_change) {
+    BareDoc *d = doc_of("alpha\nbeta\ngamma");
+    Seen s;
+    memset(&s, 0, sizeof s);
+    bare_doc_watch(d, watcher, &s);
+    bare__doc_insert(d, P(0, 2), "XY", 2);                       /* in a line */
+    CHECK(change_is(&s, 0, P(0, 2), P(0, 2), P(0, 4), 0, 2, false));
+    bare__doc_insert(d, P(1, 1), "1\n22\n3", 6);                 /* with line breaks */
+    CHECK(change_is(&s, 1, P(1, 1), P(1, 1), P(3, 1), 0, 6, false));
+    CHECK(text_is(d, "alXYpha\nb1\n22\n3eta\ngamma"));
+    bare__doc_delete(d, P(0, 5), P(2, 1));                       /* "ha\nb1\n2" */
+    CHECK(change_is(&s, 2, P(0, 5), P(2, 1), P(0, 5), 7, 0, false));
+    CHECK(text_is(d, "alXYp2\n3eta\ngamma"));
+    CHECK(bare_doc_undo(d));
+    CHECK(change_is(&s, 3, P(0, 5), P(0, 5), P(2, 1), 0, 7, false));
+    CHECK(bare_doc_redo(d));
+    CHECK(change_is(&s, 4, P(0, 5), P(2, 1), P(0, 5), 7, 0, false));
+    bare_doc_set_text(d, "x\ny", -1);                            /* 17 bytes became 3 */
+    CHECK(change_is(&s, 5, P(0, 0), P(2, 5), P(1, 1), 17, 3, true));
+    CHECK(s.n == 6);
+    bare_doc_watch(d, NULL, NULL);
+    bare__doc_insert(d, P(0, 0), "-", 1);
+    CHECK(s.n == 6);
+    bare_doc_free(d);
+}
+
+TEST(mark_saved_and_the_byte_order_mark) {
+    BareDoc *d = doc_of("abc");
+    CHECK(!bare_doc_bom(d));
+    bare_doc_set_text(d, "\xEF\xBB\xBF" "hi", -1);
+    CHECK(bare_doc_bom(d) && text_is(d, "hi") && !bare_doc_modified(d));
+    bare_doc_set_bom(d, false);                                  /* saving would change the file */
+    CHECK(!bare_doc_bom(d) && bare_doc_modified(d));
+    bare_doc_mark_saved(d);
+    CHECK(!bare_doc_modified(d));
+    typ(d, "x");
+    CHECK(bare_doc_modified(d));
+    bare_doc_mark_saved(d);
+    CHECK(!bare_doc_modified(d));
+    typ(d, "y");                                                 /* a new undo step, not a part of "x" */
+    CHECK(text_is(d, "xyhi") && bare_doc_modified(d));
+    CHECK(bare_doc_undo(d));
+    CHECK(text_is(d, "xhi") && !bare_doc_modified(d));
+    CHECK(bare_doc_undo(d));
+    CHECK(text_is(d, "hi") && bare_doc_modified(d));
+    CHECK(bare_doc_redo(d));
+    CHECK(!bare_doc_modified(d));
+    bare_doc_set_bom(d, true);
+    CHECK(bare_doc_bom(d) && bare_doc_modified(d));
+    bare_doc_free(d);
+}
+
+/* A stub finder: the query "[0-9]+" finds runs of digits, a query with "(" is not valid, "$0" in the
+ * replacement puts the match in. */
+static bool digit(char c) { return c >= '0' && c <= '9'; }
+static const char *stub_prepare(void *user, const char *query, int flags) {
+    (void)user; (void)flags;
+    return strchr(query, '(') ? "Missing ) at 1" : NULL;
+}
+static bool stub_match(void *user, const char *s, int len, int from, int *start, int *end) {
+    (void)user;
+    for (int i = from; i < len; i++) {
+        if (!digit(s[i])) continue;
+        int j = i;
+        while (j < len && digit(s[j])) j++;
+        *start = i;
+        *end = j;
+        return true;
+    }
+    return false;
+}
+static int stub_replace(void *user, const char *s, int len, int start, int end, const char *with, char *out,
+                        int cap) {
+    (void)user; (void)len;
+    int k = 0;
+    for (const char *p = with; *p; p++) {
+        if (p[0] == '$' && p[1] == '0') {
+            for (int i = start; i < end; i++, k++) if (k < cap) out[k] = s[i];
+            p++;
+        } else {
+            if (k < cap) out[k] = *p;
+            k++;
+        }
+    }
+    return k;
+}
+static const BareFinder stub = { NULL, stub_prepare, stub_match, stub_replace };
+
+TEST(a_finder_finds_and_replaces_without_a_frame) {
+    BareDoc *d = doc_of("a1 b22 c333\nno digits\n4444x");
+    BareDocView *v = &d->view;
+    strcpy(v->query, "[0-9]+");
+    v->find_flags = BARE_FIND_REGEX;
+    bare__doc_find_all(d, &stub);
+    CHECK(v->match_count == 4 && !v->find_error[0]);
+    CHECK(v->match_count == 4 && v->matches[0].len == 1 && v->matches[1].len == 2 && v->matches[2].len == 3 &&
+          v->matches[3].len == 4 && v->matches[3].line == 2 && v->matches[3].col == 0);
+    strcpy(v->query, "(");                                       /* not valid: the finder's reason */
+    bare__doc_find_all(d, &stub);
+    CHECK(v->match_count == 0 && !strcmp(v->find_error, "Missing ) at 1"));
+    strcpy(v->query, "[0-9]+");
+    strcpy(v->replace, "<$0>");
+    bare_doc_select(d, P(0, 4), P(0, 6));                        /* "22" */
+    CHECK(bare__doc_replace_one(d, &stub));
+    CHECK(text_is(d, "a1 b<22> c333\nno digits\n4444x"));
+    CHECK(bare__doc_replace_all(d, &stub) == 4);                 /* the group put in each one */
+    CHECK(text_is(d, "a<1> b<<22>> c<333>\nno digits\n<4444>x"));
+    CHECK(bare_doc_undo(d));                                     /* one step */
+    CHECK(text_is(d, "a1 b<22> c333\nno digits\n4444x"));
+    v->find_flags = 0;                                           /* the toggle off: plain text, as before */
+    strcpy(v->query, "<22>");
+    bare__doc_find_all(d, &stub);
+    CHECK(v->match_count == 1 && v->matches[0].col == 4 && v->matches[0].len == 4);
+    bare_doc_free(d);
+}
+
 /* ---- the editor ------------------------------------------------------------------------ */
 
 static void *fake_load(const BareAllocator *a, const void *data, int size) {
@@ -386,6 +522,170 @@ TEST(wrapped_lines_take_rows_and_down_walks_them) {
     bare_doc_free(d);
 }
 
+/* A frame with options of the test's own (one call site, so the ids stay the same). */
+static BareState frame_ed(BareDoc *d, BareEditor opt) {
+    opt.style = &flat;
+    opt.font = font;
+    opt.size = 10;
+    now += 0.02;
+    bare_ctx_begin(ctx, 400, 300, 1.0f, now);
+    BareState s = bare_editor_(d, &opt, __FILE__, __LINE__);
+    last = bare_ctx_end(ctx, &again);
+    return s;
+}
+
+static bool shows_text(const char *want) {
+    for (int i = 0; i < ctx->elem_count; i++) {
+        const BareText *t = ctx->elems[i].text;
+        if (t && t->len == (int)strlen(want) && !memcmp(t->str, want, (size_t)t->len)) return true;
+    }
+    return false;
+}
+
+static const BareNode *node_of(BareId id) {
+    int n = bare__store_find(ctx, id);
+    return n >= 0 ? &ctx->store.nodes[n] : NULL;
+}
+
+static int span_lines[64], span_count, span_wrong, highlights;
+static int line_spans_fn(void *user, const BareDoc *doc, int line, BareHighlight *out, int cap) {
+    (void)user;
+    if (span_count < 64) span_lines[span_count++] = line;
+    int n;
+    const char *s = bare_doc_line(doc, line, &n);
+    char want[16];
+    snprintf(want, sizeof want, "line%d", line);
+    if (n != (int)strlen(want) || memcmp(s, want, (size_t)n)) span_wrong++;
+    if (cap < 1) return 0;
+    memset(out, 0, sizeof *out);
+    out[0].start = 0;
+    out[0].end = 4;
+    out[0].color = (BareColor){ 200, 40, 40, 255 };
+    return 1;
+}
+static int state_highlighter(void *user, const char *line, int len, int *state, BareHighlight *out, int cap) {
+    (void)user; (void)line; (void)len; (void)state; (void)out; (void)cap;
+    highlights++;
+    return 0;
+}
+
+TEST(spans_get_the_line_number_and_win_over_highlight) {
+    fresh();
+    BareDoc *d = doc_of("line0\nline1\nline2\nline3\nline4");
+    BareEditor opt;
+    memset(&opt, 0, sizeof opt);
+    opt.spans = line_spans_fn;
+    opt.highlight = state_highlighter;
+    span_count = span_wrong = highlights = 0;
+    frame_ed(d, opt);
+    frame_ed(d, opt);
+    bool seen[5] = { false };
+    for (int i = 0; i < span_count; i++)
+        if (span_lines[i] >= 0 && span_lines[i] < 5) seen[span_lines[i]] = true;
+    CHECK(seen[0] && seen[1] && seen[2] && seen[3] && seen[4]);
+    CHECK(span_wrong == 0);
+    CHECK(highlights == 0);
+    int runs = 0;   /* the span coloured "line" apart from the digit */
+    for (int i = 0; i < ctx->elem_count; i++)
+        if (ctx->elems[i].text && ctx->elems[i].text->run_count >= 2) runs++;
+    CHECK(runs >= 5);
+    bare_doc_free(d);
+}
+
+TEST(the_find_bar_toggles_a_finder_and_shows_its_error) {
+    fresh();
+    BareDoc *d = doc_of("a1 b22\nc333");
+    BareEditor opt;
+    memset(&opt, 0, sizeof opt);
+    opt.finder = &stub;
+    bare_editor_open(d, BARE_EDITOR_BAR_FIND);
+    frame_ed(d, opt);
+    frame_ed(d, opt);
+    CHECK(d->view.find_open && shows_text(".*"));
+    strcpy(d->view.query, "[0-9]+");
+    d->view.find_flags = BARE_FIND_REGEX;
+    frame_ed(d, opt);
+    CHECK(d->view.match_count == 3 && shows_text("0 of 3"));
+    strcpy(d->view.query, "((");
+    frame_ed(d, opt);
+    CHECK(shows_text("Missing ) at 1") && d->view.match_count == 0);
+    opt.finder = NULL;   /* no finder: no toggle */
+    frame_ed(d, opt);
+    CHECK(!shows_text(".*"));
+    bare_doc_free(d);
+}
+
+TEST(bare_editor_open_opens_each_bar) {
+    fresh();
+    BareDoc *d = doc_of("one two\nthree");
+    BareEditor opt;
+    memset(&opt, 0, sizeof opt);
+    frame_ed(d, opt);
+    CHECK(!d->view.find_open && !bare_editor_focused(d));
+    bare_editor_open(d, BARE_EDITOR_BAR_FIND);
+    frame_ed(d, opt);
+    frame_ed(d, opt);
+    CHECK(d->view.find_open && !d->view.replace_open && !d->view.goto_open);
+    CHECK(bare_focused() == d->view.find_field && bare_editor_focused(d));
+    bare_editor_open(d, BARE_EDITOR_BAR_REPLACE);
+    frame_ed(d, opt);
+    CHECK(d->view.find_open && d->view.replace_open && !d->view.goto_open);
+    bare_editor_open(d, BARE_EDITOR_BAR_GOTO);
+    frame_ed(d, opt);
+    frame_ed(d, opt);
+    CHECK(!d->view.find_open && d->view.goto_open && bare_focused() == d->view.goto_field);
+    bare_editor_open(d, BARE_EDITOR_BAR_NONE);
+    frame_ed(d, opt);
+    frame_ed(d, opt);
+    CHECK(!d->view.find_open && !d->view.replace_open && !d->view.goto_open);
+    CHECK(bare_focused() == d->view.area && bare_editor_focused(d));
+    bare_doc_free(d);
+}
+
+TEST(the_minimap_takes_only_its_width_and_scrolls) {
+    fresh();
+    char *s = malloc(1000 * 90);
+    CHECK(s);
+    int k = 0;
+    for (int i = 0; i < 1000; i++) k += sprintf(s + k, "%d word word word word word word word word word word word\n", i);
+    BareDoc *d = bare_doc_create();
+    bare_doc_set_text(d, s, k);
+    free(s);
+    BareEditor opt;
+    memset(&opt, 0, sizeof opt);
+    opt.wrap = true;
+    frame_ed(d, opt);
+    frame_ed(d, opt);
+    const BareNode *n = node_of(d->view.area);
+    CHECK(n);
+    float without = n ? n->view.x : 0;
+    opt.minimap = true;
+    frame_ed(d, opt);
+    frame_ed(d, opt);
+    frame_ed(d, opt);
+    n = node_of(d->view.area);
+    float with = n ? n->view.x : 0;
+    CHECK(with < without && without - with <= 80.5f);
+    CHECK(d->view.mm_image != 0 && d->view.mm_w == 80 && d->view.mm_h == 300);
+    int even_rows = 0;   /* each line is a row of colour and a row of gap, the same from the top to the bottom */
+    for (int y = 0; y < 300; y += 30) {
+        int best = 0;
+        for (int x = 0; x < 80; x++) {
+            const uint8_t *p = d->view.mm_px + ((size_t)y * 80 + (size_t)x) * 4;
+            if (p[3] > best) best = p[3];
+        }
+        if (best == 170) even_rows++;
+    }
+    CHECK(even_rows == 10);
+    CHECK(n && n->scroll.y == 0);
+    click(360, 290);   /* near the minimap's bottom: far down the document */
+    frame_ed(d, opt);
+    frame_ed(d, opt);
+    n = node_of(d->view.area);
+    CHECK(n && n->scroll.y > 1000);
+    bare_doc_free(d);
+}
+
 TEST(null_text_with_explicit_length) {
     BareDoc *d = doc_of("previous text");
     CHECK(d != NULL);
@@ -406,9 +706,16 @@ int main(void) {
     RUN(paste_gives_each_caret_a_line);
     RUN(find_matches_case_and_whole_words);
     RUN(a_million_lines_load_as_one_block);
+    RUN(the_watcher_sees_every_change);
+    RUN(mark_saved_and_the_byte_order_mark);
+    RUN(a_finder_finds_and_replaces_without_a_frame);
     RUN(the_editor_types_where_it_is_clicked);
     RUN(only_the_lines_on_screen_are_declared);
     RUN(wrapped_lines_take_rows_and_down_walks_them);
+    RUN(spans_get_the_line_number_and_win_over_highlight);
+    RUN(the_find_bar_toggles_a_finder_and_shows_its_error);
+    RUN(bare_editor_open_opens_each_bar);
+    RUN(the_minimap_takes_only_its_width_and_scrolls);
     if (ctx) bare_ctx_destroy(ctx);
     return test_report();
 }

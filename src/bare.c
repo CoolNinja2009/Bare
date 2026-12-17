@@ -32,6 +32,7 @@ static struct {
     BarePlatform  platform;
     BareRenderer  renderer;
     bool          open, in_frame, quit, shown, continuous, dirty;
+    bool          close_guard, close_asked;   /* bare_window_guard_close: the close button only asks */
     float         width, height, scale;
     float         zoom;               /* BareWindowOptions.zoom: logical pixels = the system's / zoom */
     double        start, time, prev_time;
@@ -240,6 +241,12 @@ bool bare_ray_tracing(void) {
     return app.open && app.renderer.ray_tracing && app.renderer.ray_tracing(app.renderer.self);
 }
 void bare_window_close(void) { app.quit = true; if (app.open) app.platform.wake(app.platform.self); }
+void bare_window_guard_close(bool on) { app.close_guard = on; if (!on) app.close_asked = false; }
+bool bare_window_close_asked(void) {
+    bool asked = app.close_asked;
+    app.close_asked = false;
+    return asked;
+}
 
 /* BARE_CONTRAST presets: near copies of the Windows 11 contrast themes, for captures only.
  * window, text, hot, gray, highlight, highlight_text, button, button_text (0xRRGGBB). */
@@ -319,7 +326,10 @@ static void apply(const BareEvent *event) {
      * over the window would make every capture different. */
     if ((app.fixed_dt > 0 || app.script) && is_input(e->kind) && e->time != -1) return;
     switch (e->kind) {
-    case BARE_EVENT_QUIT: app.quit = true; break;
+    case BARE_EVENT_QUIT:
+        if (app.close_guard) app.close_asked = app.dirty = true;   /* the app asks the user first */
+        else app.quit = true;
+        break;
     case BARE_EVENT_FILE_CHOSEN: {
         const char *p = e->as.file.path ? e->as.file.path : "";
         size_t n = strlen(p);

@@ -28,7 +28,6 @@
 #define PAD_Y      6.0f       /* above the first line, likewise */
 #define HL_CAP     256        /* highlight spans per line */
 #define CACHE      128        /* line layouts kept per frame */
-#define MATCH_MAX  100000
 #define HL_BUDGET  200000     /* lines highlighted per frame while catching up */
 #define BRACKET_LINES 3000    /* how far bracket matching looks */
 
@@ -60,7 +59,7 @@ static BareColor alpha(BareColor c, int a) { c.a = (uint8_t)(a < 0 ? 0 : a > 255
 
 /* ---- highlighting and line layout ---------------------------------------------- */
 
-static bool highlighting(const View *w) { return w->in->highlight != NULL; }
+static bool highlighting(const View *w) { return w->in->spans || w->in->highlight; }
 
 /* The highlighter's state at the start of `line`, running it down from the
  * last line known to be right. */
@@ -95,19 +94,29 @@ static BareTextStyle styled(const BareTextStyle *base, const BareHighlight *h) {
     return s;
 }
 
+/* The highlight spans of `line` (its text is s, n) into w->hl; returns how many. */
+static int line_spans(View *w, int line, const char *s, int n) {
+    int k;
+    if (w->in->spans) {   /* the app's own: it reads the document, so no states */
+        k = w->in->spans(w->in->spans_user, w->d, line, w->hl, HL_CAP);
+    } else {
+        int state;
+        bool known = hl_state(w, line, &state);
+        k = w->in->highlight(w->in->highlight_user, s, n, &state, w->hl, HL_CAP);
+        if (known && line == w->d->hl_valid) {
+            w->d->lines[line].hl_end = state;
+            w->d->hl_valid = line + 1;
+        }
+    }
+    return k < 0 ? 0 : k > HL_CAP ? HL_CAP : k;
+}
+
 /* A line as shown: shaped with its highlights and wrapped. */
 static BareText *shape(View *w, int line, const char *s, int n, bool highlight) {
     BareContext *ctx = w->ctx;
     int count = 0;
     if (highlight && highlighting(w)) {
-        int state;
-        bool known = hl_state(w, line, &state);
-        int k = w->in->highlight(w->in->highlight_user, s, n, &state, w->hl, HL_CAP);
-        if (known && line == w->d->hl_valid) {
-            w->d->lines[line].hl_end = state;
-            w->d->hl_valid = line + 1;
-        }
-        if (k > HL_CAP) k = HL_CAP;
+        int k = line_spans(w, line, s, n);
         int at = 0, used = 0;
         w->spans[count++] = (BareSpanIn){ 0, w->st };
         for (int i = 0; i < k; i++) {
@@ -225,52 +234,10 @@ static BareRect caret_rect(View *w, BareTextPos p, bool up) {
 
 /* ---- find ----------------------------------------------------------------------------- */
 
-static void find_update(View *w) {
-    BareDoc *d = w->d;
-    BareDocView *v = w->v;
-    uint64_t h = bare__hash_u64(bare__hash_str(BARE__FNV_OFFSET, v->query), (uint64_t)v->find_flags + 1);
-    if (v->find_version == d->version && v->find_hash == h) return;
-    v->find_version = d->version;
-    v->find_hash = h;
-    v->match_count = 0;
-    v->matches_capped = false;
-    int qn = (int)strlen(v->query);
-    if (!qn) return;
-    for (int l = 0; l < d->count && !v->matches_capped; l++) {
-        int len, at = 0, m;
-        const char *s = bare_doc_line(d, l, &len);
-        while (bare__doc_find_in_line(s, len, at, v->query, qn, v->find_flags, false, &m)) {
-            if (v->match_count >= MATCH_MAX ||
-                !bare__grow(&d->alloc, (void **)&v->matches, &v->match_cap, v->match_count + 1, sizeof *v->matches)) {
-                v->matches_capped = true;
-                break;
-            }
-            v->matches[v->match_count++] = (BareFindMatch){ l, m, qn };
-            at = m + qn;
-        }
-    }
-}
-
-static int match_from(const BareDocView *v, BareTextPos p) {   /* the first match at or after p */
-    int lo = 0, hi = v->match_count;
-    while (lo < hi) {
-        int mid = (lo + hi) / 2;
-        if (bare__pos_cmp(pos(v->matches[mid].line, v->matches[mid].col), p) < 0) lo = mid + 1;
-        else hi = mid;
-    }
-    return lo;
-}
-
-static int match_current(const View *w) {
-    const BareDocView *v = w->v;
-    const BareSel *m = &w->d->sels[w->d->main];
-    BareTextPos a = lo_of(m), b = hi_of(m);
-    int i = match_from(v, a);
-    if (i < v->match_count && v->matches[i].line == a.line && v->matches[i].col == a.col && b.line == a.line &&
-        b.col == a.col + v->matches[i].len)
-        return i;
-    return -1;
-}
+/* The passes are in doc.c, so a test can run them without a frame. */
+static void find_update(View *w) { bare__doc_find_all(w->d, w->in->finder); }
+static int match_from(const BareDocView *v, BareTextPos p) { return bare__doc_match_from(v, p); }
+static int match_current(const View *w) { return bare__doc_match_current(w->d); }
 
 static void select_match(View *w, int i) {
     const BareFindMatch *m = &w->v->matches[i];
@@ -314,34 +281,17 @@ static void open_bar(View *w, int which) {
 }
 
 static void replace_one(View *w) {
-    find_update(w);
-    int i = match_current(w);
-    if (i >= 0) {
-        bare_doc_insert(w->d, w->v->replace);
-        find_update(w);
-    }
+    if (bare__doc_replace_one(w->d, w->in->finder)) find_update(w);
     find_step(w, 1);
 }
 
-static void replace_all(View *w) {
-    find_update(w);
-    BareDocView *v = w->v;
-    BareDoc *d = w->d;
-    if (!v->match_count) return;
-    int rn = (int)strlen(v->replace);
-    bare__doc_begin(d, BARE__UNDO_OTHER);
-    for (int i = v->match_count - 1; i >= 0; i--) {
-        const BareFindMatch *m = &v->matches[i];
-        bare__doc_delete(d, pos(m->line, m->col), pos(m->line, m->col + m->len));
-        if (rn) bare__doc_insert(d, pos(m->line, m->col), v->replace, rn);
-    }
-    bare__doc_end(d);
-}
+static void replace_all(View *w) { bare__doc_replace_all(w->d, w->in->finder); }
 
 static void close_bars(View *w) {
     w->v->find_open = w->v->replace_open = w->v->goto_open = false;
     w->v->match_count = 0;
     w->v->find_hash = 0;
+    w->v->find_error[0] = 0;
 }
 
 /* ---- input ------------------------------------------------------------------------------ */
@@ -836,6 +786,8 @@ static void find_bar(View *w, BareId id) {
                     v->find_flags ^= BARE_FIND_CASE;
                 if (small_button("W", v->find_flags & BARE_FIND_WORD, bare__hash_str(id, "word")))
                     v->find_flags ^= BARE_FIND_WORD;
+                if (w->in->finder && small_button(".*", v->find_flags & BARE_FIND_REGEX, bare__hash_str(id, "regex")))
+                    v->find_flags ^= BARE_FIND_REGEX;
                 find_update(w);
                 if (s.changed) {   /* search as you type, from where the search began */
                     int i = match_from(v, v->find_from);
@@ -844,6 +796,9 @@ static void find_bar(View *w, BareId id) {
                 if (s.submitted) find_step(w, shift ? -1 : 1);
                 int cur = match_current(w);
                 if (!v->query[0]) bare_text("", .size = 13);
+                else if (v->find_error[0])   /* the finder's reason, in the colour of an error */
+                    bare_text(v->find_error, .size = 13, .color = BARE_RGB(232, 96, 86), .nowrap = true,
+                              .ellipsis = true);
                 else if (!v->match_count) bare_text("No results", .size = 13, .color = t->muted, .nowrap = true);
                 else bare_text(fmt(ctx, "%d of %d%s", cur >= 0 ? cur + 1 : 0, v->match_count,
                                    v->matches_capped ? "+" : ""), .size = 13, .color = t->muted, .nowrap = true);
@@ -865,12 +820,186 @@ static void find_bar(View *w, BareId id) {
     if (bare_key_pressed(BARE_KEY_F3)) find_step(w, shift ? -1 : 1);
 }
 
+/* ---- the minimap ------------------------------------------------------------------------------- */
+
+/* A picture of the lines at the right of the text: each line MM_LINE pixels
+ * high, each column one pixel wide, coloured by the highlighter. A document
+ * taller than the minimap scrolls in it in proportion, so the rectangle of
+ * the visible lines and the scroll position move together. */
+#define MM_LINE  2.0f
+#define MM_WIDTH 80.0f
+
+typedef struct MiniGeom {
+    float h;              /* the minimap's height */
+    int   first, cap;     /* the first line it shows; how many lines fit */
+    float top, size;      /* the visible lines' rectangle */
+    float max_scroll;
+} MiniGeom;
+
+static MiniGeom mini_geom(View *w, const BareNode *node, float h) {
+    MiniGeom g;
+    memset(&g, 0, sizeof g);
+    g.h = h;
+    g.cap = h >= MM_LINE ? (int)(h / MM_LINE) : 1;
+    if (!node || node->view.y <= 0) return g;
+    float sy = node->scroll.y, vis_h = node->view.y;
+    g.max_scroll = fmaxf(node->content.y - vis_h, 0);
+    int a = line_at_row(w, (int)floorf(fmaxf(sy - w->pad.top, 0) / w->lh));
+    int b = line_at_row(w, (int)floorf(fmaxf(sy + vis_h - w->pad.top, 0) / w->lh));
+    g.size = fmaxf((float)(b - a + 1) * MM_LINE, 4);
+    if (w->d->count > g.cap) {
+        float frac = g.max_scroll > 0 ? fminf(fmaxf(sy / g.max_scroll, 0), 1) : 0;
+        g.first = (int)lroundf(frac * (float)(w->d->count - g.cap));
+    }
+    g.top = (float)(a - g.first) * MM_LINE;
+    return g;
+}
+
+static void mini_paint(View *w, int first, int pw, int ph, float scale, BareColor text) {
+    uint8_t *px = w->v->mm_px;
+    memset(px, 0, (size_t)pw * (size_t)ph * 4);
+    int tab = w->st.tab_size > 0 ? w->st.tab_size : 4;
+    float lh = MM_LINE * scale;
+    for (int l = first; l < w->d->count; l++) {
+        int y0 = (int)((float)(l - first) * lh), y1 = (int)((float)(l - first + 1) * lh);
+        if (y0 >= ph) break;
+        if (y1 - y0 >= 2) y1--;   /* a gap between the lines */
+        if (y1 > ph) y1 = ph;
+        int n;
+        const char *s = bare_doc_line(w->d, l, &n);
+        int k = highlighting(w) ? line_spans(w, l, s, n) : 0, span = 0, col = 0;
+        for (int i = 0; i < n;) {
+            unsigned char c = (unsigned char)s[i];
+            int next = i + 1;
+            while (next < n && ((unsigned char)s[next] & 0xC0) == 0x80) next++;
+            int x0 = (int)((float)col * scale);
+            if (x0 >= pw) break;
+            if (c != ' ' && c != '\t') {
+                while (span < k && w->hl[span].end <= i) span++;
+                BareColor cc = text;
+                if (span < k && w->hl[span].start <= i && w->hl[span].color.a) cc = w->hl[span].color;
+                int x1 = (int)((float)(col + 1) * scale);
+                if (x1 <= x0) x1 = x0 + 1;
+                if (x1 > pw) x1 = pw;
+                for (int y = y0; y < y1; y++)
+                    for (int x = x0; x < x1; x++) {
+                        uint8_t *p = px + ((size_t)y * (size_t)pw + (size_t)x) * 4;
+                        p[0] = cc.r; p[1] = cc.g; p[2] = cc.b; p[3] = 170;
+                    }
+            }
+            col += c == '\t' ? tab - col % tab : 1;
+            i = next;
+        }
+    }
+}
+
+/* Click or drag on the minimap: the rectangle follows the mouse. Runs before
+ * the input, as a press there took the focus from the text. */
+static void mini_input(View *w, BareNode *node, BareId mm, bool was_focused) {
+    BareContext *ctx = w->ctx;
+    BareDocView *v = w->v;
+    int mn = bare__store_find(ctx, mm);
+    const BareNode *mnode = mn >= 0 ? &ctx->store.nodes[mn] : NULL;
+    if (!node || !mnode || mnode->rect.h <= 0) return;
+    bool began = ctx->press_new && bare__chain_has(&ctx->press_began, mm);
+    bool held = ctx->held[BARE__PRESS_LEFT] && bare__chain_has(&ctx->press[BARE__PRESS_LEFT], mm);
+    if (!began && !held) return;
+    MiniGeom g = mini_geom(w, node, mnode->rect.h);
+    float my = (began ? ctx->press_pos.y : ctx->mouse.y) - mnode->rect.y;
+    if (began) v->mm_grab = my >= g.top && my < g.top + g.size ? my - g.top : g.size * 0.5f;
+    float top = my - v->mm_grab, sy;
+    if (w->d->count <= g.cap) {
+        int l = (int)floorf(top / MM_LINE);
+        l = l < 0 ? 0 : l >= w->d->count ? w->d->count - 1 : l;
+        sy = (float)row_of(w, l) * w->lh;
+    } else {
+        sy = g.h > g.size ? top / (g.h - g.size) * g.max_scroll : 0;
+    }
+    sy = fminf(fmaxf(sy, 0), g.max_scroll);
+    node->scroll.y = node->scroll_to.y = sy;
+    node->scroll_v.y = 0;
+    if (began && was_focused) bare__focus_set(ctx, v->area, 1);
+}
+
+/* The minimap box: the picture (made again only when it changes) and the rectangle of the visible lines. */
+static void mini_draw(View *w, const BareNode *node, BareId mm, float mw, BareColor bg, const char *file, int line) {
+    BareContext *ctx = w->ctx;
+    BareDocView *v = w->v;
+    int mn = bare__store_find(ctx, mm);
+    const BareNode *mnode = mn >= 0 ? &ctx->store.nodes[mn] : NULL;
+    MiniGeom g = mini_geom(w, node, mnode && mnode->rect.h > 0 ? mnode->rect.h : 0);   /* last frame's size */
+    BareBox box;
+    memset(&box, 0, sizeof box);
+    box.id = mm;
+    box.width = mw;
+    box.height = BARE_GROW;
+    box.color = bg;
+    box.clip = true;
+    bare_open_(&box, file, line);
+    int pw = (int)ceilf(mw * ctx->scale), ph = (int)ceilf(g.h * ctx->scale);
+    if (pw > 0 && ph > 0 && ph <= 16384) {
+        BareColor text = w->st.color;
+        uint64_t key = bare__hash_u64(bare__hash_u64(w->d->version, w->in->spans_version), (uint64_t)g.first);
+        key = bare__hash_u64(key, (uint64_t)pw << 32 | (uint64_t)ph);
+        key = bare__hash_u64(key, (uint64_t)text.r << 24 | (uint64_t)text.g << 16 | (uint64_t)text.b << 8 | text.a);
+        key = bare__hash_u64(key, (uint64_t)(uintptr_t)w->in->spans ^ (uint64_t)(uintptr_t)w->in->highlight);
+        if (!w->in->spans && w->in->highlight) key = bare__hash_u64(key, (uint64_t)w->d->hl_valid);
+        bool remake = !v->mm_image || v->mm_ctx != ctx || pw != v->mm_w || ph != v->mm_h;
+        size_t need = (size_t)pw * (size_t)ph * 4;
+        if (remake || key != v->mm_key) {
+            if (need > v->mm_px_cap) {
+                uint8_t *p = bare__realloc(&w->d->alloc, v->mm_px, v->mm_px_cap, need);
+                if (p) { v->mm_px = p; v->mm_px_cap = need; }
+            }
+            if (need <= v->mm_px_cap) {
+                mini_paint(w, g.first, pw, ph, ctx->scale, text);
+                if (remake) {
+                    if (v->mm_image && v->mm_ctx == ctx) bare_image_free(v->mm_image);
+                    /* nearest: a box at half a pixel must not blur the 1-pixel lines and gaps */
+                    v->mm_image = bare_texture(.width = pw, .height = ph, .rgba8 = v->mm_px, .nearest = true);
+                    v->mm_ctx = ctx;
+                    v->mm_w = pw;
+                    v->mm_h = ph;
+                } else {
+                    bare_image_update(v->mm_image, v->mm_px);
+                }
+                v->mm_key = key;
+            }
+        }
+        if (v->mm_image)
+            bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = (float)pw / ctx->scale,
+                     .height = (float)ph / ctx->scale, .image = v->mm_image,
+                     .passthrough = true);
+        bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = g.top, .width = mw, .height = g.size,
+                 .color = alpha(ctx->theme.text, 24), .passthrough = true);
+    }
+    bare_close_();
+}
+
 /* ---- the editor ------------------------------------------------------------------------------- */
 
 void bare__doc_view_free(BareDoc *d) {
     BareDocView *v = &d->view;
     bare__free(&d->alloc, v->comp, (size_t)v->comp_cap);
     bare__free(&d->alloc, v->matches, sizeof *v->matches * (size_t)v->match_cap);
+    bare__free(&d->alloc, v->mm_px, v->mm_px_cap);
+    if (v->mm_image && v->mm_ctx && v->mm_ctx == bare_ctx_current()) bare_image_free(v->mm_image);
+}
+
+void bare_editor_open(BareDoc *doc, int bar) {
+    if (doc && bar >= BARE_EDITOR_BAR_NONE && bar <= BARE_EDITOR_BAR_GOTO) doc->view.open_req = (uint8_t)(bar + 1);
+}
+
+bool bare_editor_focused(const BareDoc *doc) {
+    BareContext *ctx = bare_ctx_current();
+    if (!doc || !ctx || !ctx->focus_id) return false;
+    const BareDocView *v = &doc->view;
+    BareId f = ctx->focus_id;
+    if (f == v->area || f == v->find_field || f == v->replace_field || f == v->goto_field) return true;
+    static const char *const parts[] = { "case", "word", "regex", "prev", "next", "x", "x3", "rep", "all" };
+    for (size_t i = 0; v->self && i < sizeof parts / sizeof parts[0]; i++)   /* the bars' buttons */
+        if (f == bare__hash_str(v->self, parts[i])) return true;
+    return false;
 }
 
 BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int line) {
@@ -902,6 +1031,8 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
     BareId id = ctx->elems[oi].id;
     if (ctx->depth < BARE__MAX_DEPTH) ctx->stack[ctx->depth++] = oi;
     v->area = bare__hash_str(id, "bare.editor.area");
+    v->self = id;
+    BareId mm = in->minimap ? bare__hash_str(id, "bare.editor.minimap") : 0;
     if (ctx->focus_id == id) bare__focus_set(ctx, v->area, ctx->focus_how);   /* bare_focus / bare_edit by the editor's id */
     int an = bare__store_find(ctx, v->area);
     BareNode *node = an >= 0 ? &ctx->store.nodes[an] : NULL;
@@ -960,6 +1091,7 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
         v->max_w = 0;
     }
     rows_ready(w);
+    if (mm) mini_input(w, node, mm, v->focused);
 
     /* input */
     bool focused = ctx->focus_id == v->area;
@@ -1004,7 +1136,19 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
         v->follow = false;
     }
 
-    /* the find bar, then the text area */
+    /* bare_editor_open from the app */
+    if (v->open_req) {
+        int bar = v->open_req - 1;
+        v->open_req = 0;
+        if (bar != BARE_EDITOR_BAR_NONE) {
+            open_bar(w, bar);
+        } else if (v->find_open || v->goto_open) {
+            if (in_bar) bare_focus(v->area);
+            close_bars(w);
+        }
+    }
+
+    /* the find bar, then the text area (and the minimap at its right) */
     if (v->find_open || v->goto_open) find_bar(w, id);
     v->was_in_bar = in_bar || (ctx->focus_id && (ctx->focus_id == v->find_field || ctx->focus_id == v->replace_field ||
                                                  ctx->focus_id == v->goto_field));
@@ -1018,6 +1162,31 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
     area.scroll = w->wrap ? BARE_SCROLL_Y : BARE_SCROLL_BOTH;
     area.cursor = BARE_CURSOR_TEXT;
     area.focusable = true;
+    area.a11y.role = BARE_ROLE_EDIT;
+    area.a11y.label = in->label;
+    area.a11y.read_only = in->read_only;
+    if (ctx->a11y_listening) {   /* the value: the caret's line, at most 1 KB */
+        int n;
+        const char *s = bare_doc_line(doc, doc->sels[doc->main].caret.line, &n);
+        if (n > 1024) {
+            n = 1024;
+            while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;   /* not inside a UTF-8 sequence */
+        }
+        char *value = bare__arena_alloc(&ctx->frame, (size_t)n + 1, 1);
+        if (value) {
+            memcpy(value, s, (size_t)n);
+            value[n] = 0;
+            area.a11y.value = value;
+        }
+    }
+    if (mm) {   /* a row: the text area, then the minimap */
+        BareBox row;
+        memset(&row, 0, sizeof row);
+        row.dir = BARE_ROW;
+        row.width = BARE_GROW;
+        row.height = BARE_GROW;
+        bare_open_(&row, file, line);
+    }
     int ai = bare__tree_push(ctx, &area, file, line);
     if (ai >= 0) {
         ctx->elems[ai].focus = kind;
@@ -1025,6 +1194,11 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
         if (ctx->depth < BARE__MAX_DEPTH) ctx->stack[ctx->depth++] = ai;
         float vis_h = node && node->view.y > 0 ? node->view.y : 1200;
         draw_lines(w, node, focused, vis_h, file, line);
+        bare_close_();
+    }
+    if (mm) {
+        mini_draw(w, node, mm, in->minimap_width > 0 ? in->minimap_width : MM_WIDTH, alpha(ctx->theme.text, 6), file,
+                  line);
         bare_close_();
     }
     if (focused) {

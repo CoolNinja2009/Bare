@@ -550,12 +550,27 @@ endings and byte order mark, and `bare_doc_modified` knows when undo brings it b
 - Options: `.font` (default `BARE_MONO`; `BARE_SANS` for prose), `.size`, `.line_height`, `.wrap`, `.line_numbers`,
   `.highlight_line`, `.whitespace`, `.ruler = 80`, `.tab_size`, `.spaces` (Tab types spaces), `.read_only`,
   `.comment = "// "` (Ctrl+/ toggles it), `.auto_close = "()[]{}\"\""` (pairs typed together), `.style` (its box;
-  the padding insets the text).
+  the padding insets the text), `.minimap` (a picture of the document at the right, `.minimap_width` wide, default
+  80; a click or a drag on it scrolls), `.label` (the text area's name for screen readers).
 - `.highlight` colours lines: a function that reads one line and writes coloured spans (bold, italic, underline,
   backgrounds too). It gets the state the previous line ended in, so block comments and fenced code work, and Bare
   re-runs it only from an edit down. `.indent` decides what Enter puts on the next line (continuing a list, say).
+- `.spans` colours lines from a parse of the whole document: it gets the document and the line number, and it wins
+  over `.highlight`. When its colours change without a change to the text (a parse finished later), change
+  `.spans_version`.
+- `.finder` adds a third toggle (`.*`) to the find bar: a `BareFinder` that prepares the query (or gives the reason
+  why it is not valid, shown in the bar), finds a match in a line, and writes the replacement with its groups. Bare
+  has no regular expressions of its own; the app brings the engine.
 - Edit from code as the user would: `bare_doc_insert`, `bare_doc_wrap(doc, "**", "**")`, `bare_doc_select`,
-  `bare_doc_undo`; read with `bare_doc_text`, `bare_doc_line`, `bare_doc_caret`.
+  `bare_doc_undo`; read with `bare_doc_text`, `bare_doc_line`, `bare_doc_caret`. `bare_editor_open(doc,
+  BARE_EDITOR_BAR_FIND)` opens a bar from a menu (`_REPLACE`, `_GOTO`, `_NONE` closes them), and
+  `bare_editor_focused(doc)` tells whether the editor or its bars have the keys.
+- For an app that reads and writes the file itself: `bare_doc_set_text`, then `bare_doc_set_bom` and
+  `bare_doc_set_crlf` to say how the file was, and `bare_doc_mark_saved` after each write. `bare_doc_watch(doc, fn,
+  user)` calls `fn` after every change (typing, undo, redo, `set_text`) with the changed range before and after, so
+  a parser can follow the text.
+- An app with work that is not saved calls `bare_window_guard_close(true)`: the close button then only makes
+  `bare_window_close_asked()` true once; the app asks the user, then calls `bare_window_close()`.
 
 `examples/code.c` is a C editor with highlighting and a 1M-line log; `examples/write/` is a Markdown and plain text
 editor with a live preview.

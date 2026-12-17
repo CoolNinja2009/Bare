@@ -54,7 +54,17 @@ typedef struct BareDocView {
     uint64_t   find_version, find_hash;   /* what the matches were found for */
     BareFindMatch *matches; int match_count, match_cap;
     bool       matches_capped;
+    char       find_error[160];     /* the finder's reason why the query is not valid ("" = valid) */
     BareId     find_field, replace_field, goto_field;
+    BareId     self;                /* the editor's id (its bars' ids come from it) */
+    uint8_t    open_req;            /* bare_editor_open: the bar + 1, for the next frame (0 = none) */
+    /* The minimap: a picture made again only when what it shows changes. */
+    BareContext *mm_ctx;            /* the image's context */
+    BareImage  mm_image;
+    int        mm_w, mm_h;          /* physical pixels */
+    uint8_t   *mm_px; size_t mm_px_cap;   /* RGBA8, straight alpha */
+    uint64_t   mm_key;
+    float      mm_grab;             /* a drag on the minimap: where in the visible range it was taken */
 } BareDocView;
 
 struct BareDoc {
@@ -86,6 +96,7 @@ struct BareDoc {
     char         *scratch; size_t scratch_cap;   /* bare__doc_scratch */
     char         *seltext; size_t seltext_cap;   /* bare_doc_selected */
     uint64_t      line_clip;                   /* hash of whole lines we copied (they paste as lines) */
+    BareDocWatcher watch_fn; void *watch_user; /* bare_doc_watch */
     BareDocView   view;
 };
 
@@ -103,6 +114,13 @@ void  bare__doc_range_copy(const BareDoc *d, BareTextPos a, BareTextPos b, char 
 char *bare__doc_scratch(BareDoc *d, size_t n);       /* a buffer of the document's, valid until the next call */
 bool  bare__doc_find_in_line(const char *s, int len, int from, const char *q, int qn, int flags, bool back,
                              int *at);
+/* The find bar's passes on d->view (query, find_flags, replace), without a frame. `finder` is used when the view's
+ * flags have BARE_FIND_REGEX (NULL: plain text). */
+void  bare__doc_find_all(BareDoc *d, const BareFinder *finder);   /* matches and find_error, for the current text */
+int   bare__doc_match_from(const BareDocView *v, BareTextPos p);  /* the first match at or after p */
+int   bare__doc_match_current(BareDoc *d);                        /* the match the main selection is (-1: none) */
+bool  bare__doc_replace_one(BareDoc *d, const BareFinder *finder);   /* the selected match; false: none selected */
+int   bare__doc_replace_all(BareDoc *d, const BareFinder *finder);   /* one undo step; returns how many */
 void  bare__doc_sels_normalize(BareDoc *d);           /* sorted, overlapping ones merged */
 bool  bare__doc_rows(BareDoc *d, uint32_t key);       /* prefix sums current for key; false: out of memory */
 void  bare__doc_view_free(BareDoc *d);

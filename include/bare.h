@@ -1118,6 +1118,22 @@ bool        bare_doc_modified(const BareDoc *doc);         /* differs from what 
 uint64_t    bare_doc_version(const BareDoc *doc);          /* goes up with every change */
 bool        bare_doc_crlf(const BareDoc *doc);             /* saves with \r\n (as it was loaded) */
 void        bare_doc_set_crlf(BareDoc *doc, bool crlf);
+bool        bare_doc_bom(const BareDoc *doc);              /* saves with a UTF-8 byte order mark (as it was loaded) */
+void        bare_doc_set_bom(BareDoc *doc, bool bom);      /* a change makes the document modified, as set_crlf does */
+/* The text is what the file holds now: bare_doc_modified is false until the next change, and undo back to here
+ * makes it false again. For an app that writes the file itself (bare_doc_save does this on its own). */
+void        bare_doc_mark_saved(BareDoc *doc);
+
+/* A change watcher: called after every change to the text (typing, commands, undo, redo, bare_doc_set_text), for
+ * an app that keeps its own copy in step, such as a parser. Positions are BareTextPos (lines and byte columns);
+ * a line break counts as one byte. One watcher a document; bare_doc_watch(doc, NULL, NULL) removes it. */
+typedef struct BareDocChange {
+    BareTextPos start, old_end, new_end;   /* the changed range, before and after */
+    size_t old_bytes, new_bytes;           /* removed and inserted bytes */
+    bool reset;                            /* the whole text was replaced (set_text, load) */
+} BareDocChange;
+typedef void (*BareDocWatcher)(void *user, const BareDocChange *change);
+void        bare_doc_watch(BareDoc *doc, BareDocWatcher fn, void *user);
 
 /* Editing as the user would: each call is one undo step over every selection. */
 void        bare_doc_insert(BareDoc *doc, const char *text);    /* replaces each selection */
@@ -1130,7 +1146,7 @@ const char *bare_doc_selected(BareDoc *doc, int *len);      /* the main selectio
 bool        bare_doc_undo(BareDoc *doc);
 bool        bare_doc_redo(BareDoc *doc);
 
-enum { BARE_FIND_CASE = 1, BARE_FIND_WORD = 2 };            /* match case, whole words */
+enum { BARE_FIND_CASE = 1, BARE_FIND_WORD = 2, BARE_FIND_REGEX = 4 };   /* match case, whole words, .finder */
 /* The next match of `query` (one line, no breaks) at or after `from`. */
 bool        bare_doc_find(const BareDoc *doc, const char *query, int flags, BareTextPos from,
                           BareTextPos *start, BareTextPos *end);
@@ -1154,6 +1170,29 @@ typedef int (*BareHighlighter)(void *user, const char *line, int len, int *state
  * line's indentation). Writes at most `cap` bytes, returns how many. */
 typedef int (*BareIndenter)(void *user, const char *line, int len, int col, char *out, int cap);
 
+/* A line highlighter that reads the document itself: it gets the line number,
+ * so it can colour from a parse of the whole text. Writes spans as a
+ * BareHighlighter does and returns how many. Set as .spans, it wins over
+ * .highlight; change .spans_version when its colours change without a change
+ * to the document (a parse that finished later, say). */
+typedef int (*BareLineHighlighter)(void *user, const BareDoc *doc, int line, BareHighlight *out, int cap);
+
+/* A search engine for the find bar (regular expressions, say). With .finder
+ * set the find bar shows a third toggle, ".*" (BARE_FIND_REGEX); while it is
+ * on, finding and replacing go through these functions. A match stays in one
+ * line. Bare calls prepare before each search: keep the compiled query if the
+ * query and flags are the same as last time. */
+typedef struct BareFinder {
+    void *user;
+    /* Prepares `query` for `flags`. Returns NULL, or the reason why the query is not valid (shown in the bar). */
+    const char *(*prepare)(void *user, const char *query, int flags);
+    /* The first match in `line` at or after byte `from`. An empty match is not a match. */
+    bool (*match)(void *user, const char *line, int len, int from, int *start, int *end);
+    /* Writes the text that replaces the match [start, end) of `line`, with the groups of `with` put in, to `out`.
+     * Returns its length; more than `cap` asks again with that much room; -1 keeps the match as it is. */
+    int (*replace)(void *user, const char *line, int len, int start, int end, const char *with, char *out, int cap);
+} BareFinder;
+
 /* The editor: what a code editor or a notes app needs, built in. Only the
  * lines on screen are laid out and drawn, so huge files scroll at full rate.
  *   - every bare_input shortcut, plus: Ctrl+D selects the next match, Ctrl+
@@ -1163,10 +1202,12 @@ typedef int (*BareIndenter)(void *user, const char *line, int len, int col, char
  *     deletes a line, Ctrl+Enter / Ctrl+Shift+Enter open a line below / above,
  *     Ctrl+L selects a line, Tab / Shift+Tab indent and outdent, Ctrl+/
  *     toggles .comment
- *   - Ctrl+F find (match case, whole word), Ctrl+H replace, F3 / Shift+F3,
- *     Enter / Shift+Enter in the find bar, Ctrl+G go to line; matches shown
+ *   - Ctrl+F find (match case, whole word; regular expressions through
+ *     .finder), Ctrl+H replace, F3 / Shift+F3, Enter / Shift+Enter in the
+ *     find bar, Ctrl+G go to line; matches shown (bare_editor_open from code)
  *   - auto-indent, .auto_close pairs, bracket matching, line numbers, soft
- *     wrap, visible whitespace, a ruler, the current line highlighted
+ *     wrap, visible whitespace, a ruler, the current line highlighted, a
+ *     .minimap; .spans colours lines from the app's own parse
  * (macOS: Cmd for Ctrl.)
  *
  *     static BareDoc *doc;
@@ -1187,7 +1228,13 @@ typedef struct BareEditor {
     const char *comment;            /* Ctrl+/ toggles this line prefix, e.g. "// " */
     const char *auto_close;         /* pairs typed together, e.g. "()[]{}\"\"" */
     BareHighlighter highlight;  void *highlight_user;
+    BareLineHighlighter spans;  void *spans_user;   /* wins over .highlight */
+    uint64_t spans_version;         /* change it when .spans colours change without a document change */
+    const BareFinder *finder;       /* the find bar's ".*" toggle (NULL: plain text only) */
     BareIndenter indent;        void *indent_user;
+    bool minimap;                   /* a small picture of the whole document at the right: click or drag scrolls */
+    float minimap_width;            /* default 80 */
+    const char *label;              /* the text area's name for screen readers */
     BareColor color;                /* text (alpha 0 = the theme's) */
     BareColor caret, selection;     /* alpha 0 = the theme's */
     int id_;                        /* internal: keeps the macro's braces non-empty */
@@ -1196,6 +1243,13 @@ typedef struct BareEditor {
 /* (doc, ...) */
 #define bare_editor(...) \
     bare_editor_(BARE__ARG1(__VA_ARGS__), &(BareEditor){ BARE__AFTER1(__VA_ARGS__) .id_ = 0 }, __FILE__, __LINE__)
+
+/* Opens a bar of the document's editor in its next frame (and focuses it), as
+ * Ctrl+F, Ctrl+H and Ctrl+G do; BARE_EDITOR_BAR_NONE closes the bars. For menus
+ * and commands of the app. */
+enum { BARE_EDITOR_BAR_NONE, BARE_EDITOR_BAR_FIND, BARE_EDITOR_BAR_REPLACE, BARE_EDITOR_BAR_GOTO };
+void bare_editor_open(BareDoc *doc, int bar);
+bool bare_editor_focused(const BareDoc *doc);   /* its text area or one of its bars has the keyboard focus */
 
 /* ------------------------------------------------------------------------ */
 /* Styles and themes                                                        */
@@ -1318,6 +1372,12 @@ void  bare_window_minimize(void);
 void  bare_window_maximize(void);       /* toggles between maximised and restored */
 bool  bare_window_maximized(void);
 void  bare_window_close(void);          /* as the close button: bare_frame returns false */
+/* A close guard, for an app with work that is not saved: while it is on, the
+ * close button (and Alt+F4) does not close the window. bare_window_close_asked
+ * is true once for each such ask; the app asks the user, then calls
+ * bare_window_close (which always closes) or does nothing. */
+void  bare_window_guard_close(bool on);
+bool  bare_window_close_asked(void);
 
 /* Every frame the window draws, handed to `fn` on the main thread once the GPU
  * has drawn it: premultiplied alpha, the top row first, `pitch` bytes per row,

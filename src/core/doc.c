@@ -13,6 +13,7 @@
 #include <string.h>
 
 #define UNDO_MAX 4000   /* steps kept; the older half goes when there are more */
+#define MATCH_MAX 100000   /* find bar matches kept */
 
 static BareAllocator doc_alloc(void) {
     BareContext *ctx = bare_ctx_current();
@@ -81,6 +82,18 @@ static void touched(BareDoc *d, int line, bool lines_changed) {
     if (lines_changed) d->rows_dirty = d->longest_dirty = true;   /* a changed line is re-measured when shown */
 }
 
+/* Tells the watcher (bare_doc_watch) about a change that is done. */
+static void notify(BareDoc *d, BareTextPos start, BareTextPos old_end, BareTextPos new_end, size_t old_bytes,
+                   size_t new_bytes, bool reset) {
+    if (!d->watch_fn) return;
+    BareDocChange c = { start, old_end, new_end, old_bytes, new_bytes, reset };
+    d->watch_fn(d->watch_user, &c);
+}
+
+static BareTextPos doc_end(const BareDoc *d) {
+    return d->count > 0 ? (BareTextPos){ d->count - 1, d->lines[d->count - 1].len } : (BareTextPos){ 0, 0 };
+}
+
 /* ---- loading -------------------------------------------------------------------- */
 
 static void clear(BareDoc *d) {
@@ -100,7 +113,20 @@ static void clear(BareDoc *d) {
 }
 
 /* Takes `bytes` (owned) as the whole text: lines point into it. */
+static bool adopt_bytes(BareDoc *d, char *bytes, size_t size);
+
+/* Takes the whole text and tells the watcher that everything changed. */
 static bool adopt(BareDoc *d, char *bytes, size_t size) {
+    if (!d->watch_fn) return adopt_bytes(d, bytes, size);
+    BareTextPos zero = { 0, 0 }, old_end = doc_end(d);
+    size_t old_bytes = d->count > 0 ? bare__doc_range_size(d, zero, old_end) : 0;
+    bool ok = adopt_bytes(d, bytes, size);
+    BareTextPos new_end = doc_end(d);
+    notify(d, zero, old_end, new_end, old_bytes, d->count > 0 ? bare__doc_range_size(d, zero, new_end) : 0, true);
+    return ok;
+}
+
+static bool adopt_bytes(BareDoc *d, char *bytes, size_t size) {
     clear(d);
     const char *s = bytes;
     size_t n = size;
@@ -194,10 +220,7 @@ bool bare_doc_save(BareDoc *d, const char *path) {
             ok = false;
     }
     if (fclose(fp) != 0) ok = false;
-    if (ok) {
-        d->saved_state = d->state;
-        d->merge = false;   /* typing after a save is a new step, so undoing it returns to "saved" */
-    }
+    if (ok) bare_doc_mark_saved(d);
     return ok;
 }
 
@@ -235,6 +258,20 @@ uint64_t bare_doc_version(const BareDoc *d) { return d ? d->version : 0; }
 bool bare_doc_crlf(const BareDoc *d) { return d && d->crlf; }
 void bare_doc_set_crlf(BareDoc *d, bool crlf) {
     if (d && d->crlf != crlf) { d->crlf = crlf; d->saved_state = (uint64_t)-1; }   /* saving would change the file */
+}
+bool bare_doc_bom(const BareDoc *d) { return d && d->bom; }
+void bare_doc_set_bom(BareDoc *d, bool bom) {
+    if (d && d->bom != bom) { d->bom = bom; d->saved_state = (uint64_t)-1; }
+}
+void bare_doc_mark_saved(BareDoc *d) {
+    if (!d) return;
+    d->saved_state = d->state;
+    d->merge = false;   /* typing after a save is a new step, so undoing it returns to "saved" */
+}
+void bare_doc_watch(BareDoc *d, BareDocWatcher fn, void *user) {
+    if (!d) return;
+    d->watch_fn = fn;
+    d->watch_user = fn ? user : NULL;
 }
 
 size_t bare__doc_range_size(const BareDoc *d, BareTextPos a, BareTextPos b) {
@@ -503,7 +540,9 @@ static BareTextPos insert_raw(BareDoc *d, BareTextPos at, const char *s, int n) 
         memcpy(l->s + at.col, s, (size_t)n);
         l->len += n;
         touched(d, at.line, false);
-        return (BareTextPos){ at.line, at.col + n };
+        BareTextPos end = { at.line, at.col + n };
+        notify(d, at, at, end, 0, (size_t)n, false);
+        return end;
     }
     int breaks = 0;
     for (int i = 0; i < n; i++)
@@ -535,16 +574,20 @@ static BareTextPos insert_raw(BareDoc *d, BareTextPos at, const char *s, int n) 
         p = e + 1;
     }
     for (int i = at.line; i <= at.line + breaks; i++) touched(d, i, true);
-    return (BareTextPos){ at.line + breaks, n - last_start };
+    BareTextPos end = { at.line + breaks, n - last_start };
+    notify(d, at, at, end, 0, (size_t)n, false);
+    return end;
 }
 
 static void delete_raw(BareDoc *d, BareTextPos a, BareTextPos b) {
     BareLine *l = &d->lines[a.line];
+    size_t bytes = d->watch_fn ? bare__doc_range_size(d, a, b) : 0;
     if (a.line == b.line) {
         if (!line_reserve(d, l, l->len)) return;
         memmove(l->s + a.col, l->s + b.col, (size_t)(l->len - b.col));
         l->len -= b.col - a.col;
         touched(d, a.line, false);
+        notify(d, a, b, a, bytes, 0, false);
         return;
     }
     BareLine *e = &d->lines[b.line];
@@ -555,6 +598,7 @@ static void delete_raw(BareDoc *d, BareTextPos a, BareTextPos b) {
     l->len = a.col + tail;
     lines_remove(d, a.line + 1, b.line - a.line);
     touched(d, a.line, true);
+    notify(d, a, b, a, bytes, 0, false);
 }
 
 BareTextPos bare__doc_insert(BareDoc *d, BareTextPos at, const char *s, int n) {
@@ -679,6 +723,196 @@ bool bare_doc_find(const BareDoc *d, const char *query, int flags, BareTextPos f
         }
     }
     return false;
+}
+
+/* ---- the find bar's passes (doc_view.c draws the bar; tests call these directly) ------------- */
+
+static bool use_finder(const BareDocView *v, const BareFinder *f) {
+    return f && f->match && (v->find_flags & BARE_FIND_REGEX);
+}
+
+static bool add_match(BareDoc *d, int line, int col, int len) {
+    BareDocView *v = &d->view;
+    if (v->match_count >= MATCH_MAX ||
+        !bare__grow(&d->alloc, (void **)&v->matches, &v->match_cap, v->match_count + 1, sizeof *v->matches)) {
+        v->matches_capped = true;
+        return false;
+    }
+    v->matches[v->match_count++] = (BareFindMatch){ line, col, len };
+    return true;
+}
+
+void bare__doc_find_all(BareDoc *d, const BareFinder *f) {
+    BareDocView *v = &d->view;
+    bool rx = use_finder(v, f);
+    uint64_t h = bare__hash_u64(bare__hash_str(BARE__FNV_OFFSET, v->query), (uint64_t)v->find_flags + 1);
+    v->find_error[0] = 0;
+    if (rx && v->query[0]) {
+        /* Prepared every time: another editor may have used the same finder since. */
+        const char *err = f->prepare ? f->prepare(f->user, v->query, v->find_flags) : NULL;
+        if (err) {
+            snprintf(v->find_error, sizeof v->find_error, "%s", err);
+            v->match_count = 0;
+            v->matches_capped = false;
+            v->find_hash = 0;   /* a valid query later searches again */
+            return;
+        }
+        h = bare__hash_u64(bare__hash_u64(h, (uint64_t)(uintptr_t)f->match), (uint64_t)(uintptr_t)f->user);
+    }
+    if (v->find_version == d->version && v->find_hash == h) return;
+    v->find_version = d->version;
+    v->find_hash = h;
+    v->match_count = 0;
+    v->matches_capped = false;
+    int qn = (int)strlen(v->query);
+    if (!qn) return;
+    for (int l = 0; l < d->count && !v->matches_capped; l++) {
+        int len, at = 0;
+        const char *s = bare_doc_line(d, l, &len);
+        if (rx) {
+            int a, b;
+            while (at <= len && f->match(f->user, s, len, at, &a, &b)) {
+                if (a < at) a = at;
+                if (b > len) b = len;
+                if (b <= a) { at = a + 1; continue; }   /* an empty match is not a match */
+                if (!add_match(d, l, a, b - a)) break;
+                at = b;
+            }
+        } else {
+            int m;
+            while (bare__doc_find_in_line(s, len, at, v->query, qn, v->find_flags, false, &m)) {
+                if (!add_match(d, l, m, qn)) break;
+                at = m + qn;
+            }
+        }
+    }
+}
+
+int bare__doc_match_from(const BareDocView *v, BareTextPos p) {
+    int lo = 0, hi = v->match_count;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (bare__pos_cmp((BareTextPos){ v->matches[mid].line, v->matches[mid].col }, p) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+int bare__doc_match_current(BareDoc *d) {
+    const BareDocView *v = &d->view;
+    const BareSel *m = &d->sels[d->main];
+    BareTextPos a = sel_lo(m), b = sel_hi(m);
+    int i = bare__doc_match_from(v, a);
+    if (i < v->match_count && v->matches[i].line == a.line && v->matches[i].col == a.col && b.line == a.line &&
+        b.col == a.col + v->matches[i].len)
+        return i;
+    return -1;
+}
+
+/* The text that replaces match `m`: the finder's (groups put in) or the replace field as it is. Allocated with
+ * *cap bytes (NUL-terminated); NULL: keep the match. */
+static char *replacement(BareDoc *d, const BareFinder *f, bool rx, const BareFindMatch *m, int *n, size_t *cap) {
+    const char *with = d->view.replace;
+    if (!rx || !f->replace) {
+        size_t k = strlen(with);
+        char *out = bare__alloc(&d->alloc, k + 1);
+        if (!out) return NULL;
+        memcpy(out, with, k + 1);
+        *n = (int)k;
+        *cap = k + 1;
+        return out;
+    }
+    int len;
+    const char *s = bare_doc_line(d, m->line, &len);
+    size_t c = 256;
+    for (int tries = 0; tries < 3; tries++) {
+        char *out = bare__alloc(&d->alloc, c);
+        if (!out) return NULL;
+        int k = f->replace(f->user, s, len, m->col, m->col + m->len, with, out, (int)c - 1);
+        if (k >= 0 && (size_t)k < c) {
+            out[k] = 0;
+            *n = k;
+            *cap = c;
+            return out;
+        }
+        bare__free(&d->alloc, out, c);
+        if (k < 0) return NULL;
+        c = (size_t)k + 1;   /* it asked for more room */
+    }
+    return NULL;
+}
+
+bool bare__doc_replace_one(BareDoc *d, const BareFinder *f) {
+    bare__doc_find_all(d, f);
+    int i = bare__doc_match_current(d);
+    if (i < 0) return false;
+    BareFindMatch m = d->view.matches[i];
+    int n;
+    size_t cap;
+    char *r = replacement(d, f, use_finder(&d->view, f), &m, &n, &cap);
+    if (!r) return false;
+    bare__doc_begin(d, BARE__UNDO_OTHER);
+    bare__doc_delete(d, (BareTextPos){ m.line, m.col }, (BareTextPos){ m.line, m.col + m.len });
+    if (n) bare__doc_insert(d, (BareTextPos){ m.line, m.col }, r, n);
+    bare__doc_end(d);
+    bare__free(&d->alloc, r, cap);
+    return true;
+}
+
+int bare__doc_replace_all(BareDoc *d, const BareFinder *f) {
+    bare__doc_find_all(d, f);
+    BareDocView *v = &d->view;
+    int count = v->match_count;
+    if (!count) return 0;
+    bool rx = use_finder(v, f) && f->replace;
+    /* With a finder every replacement is made first, from the text as it was: a group or a look-around may read
+     * past the match, where a later match was already replaced. */
+    typedef struct Part { size_t at; int n; } Part;
+    Part *parts = NULL;
+    char *buf = NULL;
+    size_t used = 0, buf_cap = 0, parts_size = sizeof *parts * (size_t)count;
+    if (rx) {
+        parts = bare__alloc(&d->alloc, parts_size);
+        if (!parts) return 0;
+        for (int i = 0; i < count; i++) {
+            int n;
+            size_t cap;
+            char *r = replacement(d, f, true, &v->matches[i], &n, &cap);
+            parts[i].n = -1;
+            if (!r) continue;
+            if (used + (size_t)n > buf_cap) {
+                size_t nc = buf_cap ? buf_cap : 1024;
+                while (nc < used + (size_t)n) nc *= 2;
+                char *nb = bare__realloc(&d->alloc, buf, buf_cap, nc);
+                if (!nb) { bare__free(&d->alloc, r, cap); continue; }
+                buf = nb;
+                buf_cap = nc;
+            }
+            if (n) memcpy(buf + used, r, (size_t)n);
+            parts[i] = (Part){ used, n };
+            used += (size_t)n;
+            bare__free(&d->alloc, r, cap);
+        }
+    }
+    int rn = (int)strlen(v->replace), done = 0;
+    bare__doc_begin(d, BARE__UNDO_OTHER);
+    for (int i = count - 1; i >= 0; i--) {   /* from the end, so the earlier positions stay right */
+        BareFindMatch m = v->matches[i];
+        const char *s = v->replace;
+        int n = rn;
+        if (rx) {
+            if (parts[i].n < 0) continue;
+            s = buf + parts[i].at;
+            n = parts[i].n;
+        }
+        bare__doc_delete(d, (BareTextPos){ m.line, m.col }, (BareTextPos){ m.line, m.col + m.len });
+        if (n) bare__doc_insert(d, (BareTextPos){ m.line, m.col }, s, n);
+        done++;
+    }
+    bare__doc_end(d);
+    if (parts) bare__free(&d->alloc, parts, parts_size);
+    if (buf) bare__free(&d->alloc, buf, buf_cap);
+    return done;
 }
 
 /* ---- rows (soft wrap) ----------------------------------------------------------------- */
