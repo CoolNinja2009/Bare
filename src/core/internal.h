@@ -515,6 +515,8 @@ struct BareContext {
     bool          a11y_double;       /*   as a double click */
     BareId        a11y_text_id;      /* this field's text becomes a11y_text */
     BareId        a11y_value_id;     /* this slider's value becomes a11y_value */
+    BareId        a11y_sel_id;       /* this field's selection becomes a11y_sel_anchor .. a11y_sel_caret */
+    int           a11y_sel_anchor, a11y_sel_caret;
     double        a11y_value;
     BareFocusRing focus_ring;        /* width 0: none */
     char         *a11y_text;  size_t a11y_text_size;

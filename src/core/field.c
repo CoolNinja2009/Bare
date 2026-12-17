@@ -352,6 +352,16 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
         e.changed = true;
         ctx->a11y_text_id = 0;
     }
+    /* A screen reader moved the caret (UI Automation's Text pattern): whole UTF-8 characters only. */
+    if (ctx->a11y_sel_id == id && ed) {
+        int a = ctx->a11y_sel_anchor < 0 ? 0 : ctx->a11y_sel_anchor > e.len ? e.len : ctx->a11y_sel_anchor;
+        int c = ctx->a11y_sel_caret < 0 ? 0 : ctx->a11y_sel_caret > e.len ? e.len : ctx->a11y_sel_caret;
+        while (a > 0 && (buf[a] & 0xC0) == 0x80) a--;
+        while (c > 0 && (buf[c] & 0xC0) == 0x80) c--;
+        bare__edit_select(&e, a, c, false);
+        ed->blink = ctx->time;
+        ctx->a11y_sel_id = 0;
+    }
     bool now_focused = ctx->focus_id == id;   /* Escape may have blurred it */
     if (now_focused)
         ctx->ti_kind = in->password ? BARE_TEXT_INPUT_PASSWORD

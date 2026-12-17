@@ -20,6 +20,7 @@
 #include <windows.h>
 #include <ole2.h>
 #include <uiautomation.h>
+#include <wctype.h>
 #include <limits.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -38,7 +39,7 @@
 
 #define MAX_PENDING 16
 
-typedef struct Pending { BareId id; BareA11yAction action; char *text; int item; double value; } Pending;   /* item: show it */
+typedef struct Pending { BareId id; BareA11yAction action; char *text; int item; double value; int anchor, caret; } Pending;   /* item: show it */
 
 typedef struct Prov Prov;
 
@@ -82,6 +83,7 @@ struct Prov {
     IGridItemProvider               cell;
     ITableProvider                  table;
     ITableItemProvider              tcell;
+    ITextProvider                   text;
     volatile LONG                   refs;
     BareId                          id;      /* 0: the window */
     int                             item;    /* not 0: the item at this position (from 1) of list `id` */
@@ -131,6 +133,7 @@ static const BareA11yNode *lookup(const Prov *p, const BareA11yTree *t, int *ind
     ph->parent = ph->container = i;
     ph->first_child = ph->last_child = ph->next = ph->prev = ph->header = -1;
     ph->name = ph->value = ph->help = ph->keys = ph->status = -1;
+    ph->caret = ph->anchor = -1;
     ph->role = item_role(t->nodes[i].role);
     ph->offscreen = ph->focusable = true;
     ph->index = p->item;
@@ -148,6 +151,7 @@ static void queue_any(BareId id, BareA11yAction action, const char *text, int it
         q->text = text ? _strdup(text) : NULL;
         q->item = item;
         q->value = 0;
+        q->anchor = q->caret = 0;
     }
     ReleaseSRWLockExclusive(&g->lock);
     if (g->wake) g->wake(g->wake_user);
@@ -221,6 +225,7 @@ static bool supports(const BareA11yTree *t, const BareA11yNode *n, PATTERNID pat
         return r == BARE_ROLE_LIST || r == BARE_ROLE_TABLE || r == BARE_ROLE_TREE || r == BARE_ROLE_TAB_LIST;
     if (pattern == UIA_ExpandCollapsePatternId) return n->expand != BARE_EXPAND_NONE;
     if (pattern == UIA_RangeValuePatternId) return r == BARE_ROLE_SLIDER || r == BARE_ROLE_PROGRESS;
+    if (pattern == UIA_TextPatternId) return r == BARE_ROLE_EDIT;
     return false;
 }
 
@@ -240,6 +245,7 @@ static size_t pattern_at(PATTERNID pattern) {
     if (pattern == UIA_GridItemPatternId) return offsetof(Prov, cell);
     if (pattern == UIA_TablePatternId) return offsetof(Prov, table);
     if (pattern == UIA_TableItemPatternId) return offsetof(Prov, tcell);
+    if (pattern == UIA_TextPatternId) return offsetof(Prov, text);
     return 0;
 }
 
@@ -258,6 +264,7 @@ static PATTERNID pattern_of(REFIID riid) {
     if (IsEqualIID(riid, &IID_IGridItemProvider)) return UIA_GridItemPatternId;
     if (IsEqualIID(riid, &IID_ITableProvider)) return UIA_TablePatternId;
     if (IsEqualIID(riid, &IID_ITableItemProvider)) return UIA_TableItemPatternId;
+    if (IsEqualIID(riid, &IID_ITextProvider)) return UIA_TextPatternId;
     return 0;
 }
 
@@ -344,6 +351,7 @@ UNKNOWN(grid, IGridProvider)
 UNKNOWN(cell, IGridItemProvider)
 UNKNOWN(table, ITableProvider)
 UNKNOWN(tcell, ITableItemProvider)
+UNKNOWN(text, ITextProvider)
 
 /* Every pattern call starts the same way: the node, or "it's gone". */
 #define NODE(field, This)                                                                                        \
@@ -624,6 +632,373 @@ static HRESULT STDMETHODCALLTYPE value_read_only(IValueProvider *This, BOOL *ret
 }
 static IValueProviderVtbl value_vtbl = { value_qi, value_addref, value_release, value_set, value_get, value_read_only };
 
+/* ---- the Text pattern (text fields) -------------------------------------------------- */
+/* A screen reader reads a field's text through ranges: by character, word and line, and the caret and
+ * selection as a range. A range keeps UTF-16 offsets and reads the field's text again on every call, so it
+ * follows typing; offsets past the end are clamped. */
+
+#define ACT_SELECT_TEXT ((BareA11yAction)100)   /* queue_any: Pending.anchor .. caret, byte offsets */
+
+typedef struct Range {
+    ITextRangeProvider iface;
+    volatile LONG      refs;
+    BareId             id;
+    int                start, end;   /* UTF-16 offsets, start <= end */
+} Range;
+
+static ITextRangeProviderVtbl range_text_vtbl;
+
+/* The field's text as UTF-16 (malloc'd, never NULL on success), and its caret and anchor in UTF-16 (-1:
+ * none). False when the field is gone. A password reads as empty. */
+static bool field_text(BareId id, WCHAR **out, int *len, int *caret, int *anchor, bool *read_only) {
+    const BareA11yTree *t = begin();
+    int i = t ? bare_a11y_find(t, id) : -1;
+    if (i < 0) { done(); return false; }
+    const BareA11yNode *n = &t->nodes[i];
+    const char *s = n->password ? "" : bare_a11y_str(t, n->value);
+    if (!s) s = "";
+    int bytes = (int)strlen(s);
+    int w = bytes ? MultiByteToWideChar(CP_UTF8, 0, s, bytes, NULL, 0) : 0;
+    WCHAR *buf = malloc(sizeof(WCHAR) * (size_t)(w + 1));
+    if (!buf) { done(); return false; }
+    if (w) MultiByteToWideChar(CP_UTF8, 0, s, bytes, buf, w);
+    buf[w] = 0;
+    int c = n->caret, a = n->anchor;
+    if (caret) *caret = c >= 0 && c <= bytes ? (c ? MultiByteToWideChar(CP_UTF8, 0, s, c, NULL, 0) : 0) : -1;
+    if (anchor) *anchor = a >= 0 && a <= bytes ? (a ? MultiByteToWideChar(CP_UTF8, 0, s, a, NULL, 0) : 0) : -1;
+    if (read_only) *read_only = !editable(n);
+    done();
+    *out = buf;
+    *len = w;
+    return true;
+}
+
+static Range *range_new(BareId id, int start, int end) {
+    Range *r = calloc(1, sizeof *r);
+    if (!r) return NULL;
+    r->iface.lpVtbl = &range_text_vtbl;
+    r->refs = 1;
+    r->id = id;
+    r->start = start < end ? start : end;
+    r->end = start < end ? end : start;
+    return r;
+}
+static Range *range_of(ITextRangeProvider *x) {
+    return x && x->lpVtbl == &range_text_vtbl ? (Range *)x : NULL;
+}
+static void clamp_range(Range *r, int len) {
+    if (r->start > len) r->start = len;
+    if (r->end > len) r->end = len;
+    if (r->start < 0) r->start = 0;
+    if (r->end < r->start) r->end = r->start;
+}
+
+/* Whether a unit starts at i. Page and Document: only the ends. Format: one format, so the ends too. */
+static bool boundary(const WCHAR *s, int len, int i, enum TextUnit unit) {
+    if (i <= 0 || i >= len) return true;
+    switch (unit) {
+    case TextUnit_Character: return !(s[i] >= 0xDC00 && s[i] <= 0xDFFF);   /* not inside a surrogate pair */
+    case TextUnit_Word:      return !iswspace(s[i]) && (iswspace(s[i - 1]) || !iswpunct(s[i]) != !iswpunct(s[i - 1]));
+    case TextUnit_Line:
+    case TextUnit_Paragraph: return s[i - 1] == L'\n';
+    default:                 return false;
+    }
+}
+/* Moves pos by count units (to unit starts, and the ends); *moved gets how many it moved. */
+static int move_by(const WCHAR *s, int len, int pos, enum TextUnit unit, int count, int *moved) {
+    int done_ = 0;
+    while (count > 0 && pos < len) { do pos++; while (!boundary(s, len, pos, unit)); count--; done_++; }
+    while (count < 0 && pos > 0)   { do pos--; while (!boundary(s, len, pos, unit)); count++; done_--; }
+    if (moved) *moved = done_;
+    return pos;
+}
+static int unit_start(const WCHAR *s, int len, int pos, enum TextUnit unit) {
+    while (pos > 0 && !boundary(s, len, pos, unit)) pos--;
+    return pos;
+}
+static int unit_end(const WCHAR *s, int len, int pos, enum TextUnit unit) {
+    if (pos >= len) return len;
+    do pos++; while (!boundary(s, len, pos, unit));
+    return pos;
+}
+
+static HRESULT STDMETHODCALLTYPE tr_qi(ITextRangeProvider *This, REFIID riid, void **out) {
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_ITextRangeProvider)) {
+        *out = This;
+        InterlockedIncrement(&((Range *)This)->refs);
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE tr_addref(ITextRangeProvider *This) { return (ULONG)InterlockedIncrement(&((Range *)This)->refs); }
+static ULONG STDMETHODCALLTYPE tr_release(ITextRangeProvider *This) {
+    LONG n = InterlockedDecrement(&((Range *)This)->refs);
+    if (n == 0) free(This);
+    return (ULONG)n;
+}
+
+#define RANGE_TEXT(This)                                                                                        \
+    Range *r = (Range *)(This);                                                                                 \
+    WCHAR *s;                                                                                                   \
+    int len, caret_, anchor_;                                                                                   \
+    bool ro_;                                                                                                   \
+    if (!field_text(r->id, &s, &len, &caret_, &anchor_, &ro_)) return UIA_E_ELEMENTNOTAVAILABLE;               \
+    (void)caret_; (void)anchor_; (void)ro_;                                                                     \
+    clamp_range(r, len);
+
+static HRESULT STDMETHODCALLTYPE tr_clone(ITextRangeProvider *This, ITextRangeProvider **ret) {
+    Range *r = (Range *)This, *c = range_new(r->id, r->start, r->end);
+    *ret = c ? &c->iface : NULL;
+    return c ? S_OK : E_OUTOFMEMORY;
+}
+static HRESULT STDMETHODCALLTYPE tr_compare(ITextRangeProvider *This, ITextRangeProvider *other, BOOL *ret) {
+    Range *r = (Range *)This, *o = range_of(other);
+    *ret = o && o->id == r->id && o->start == r->start && o->end == r->end;
+    return S_OK;
+}
+static int endpoint_of(const Range *r, enum TextPatternRangeEndpoint e) { return e == TextPatternRangeEndpoint_Start ? r->start : r->end; }
+static HRESULT STDMETHODCALLTYPE tr_compare_endpoints(ITextRangeProvider *This, enum TextPatternRangeEndpoint e,
+                                                      ITextRangeProvider *other, enum TextPatternRangeEndpoint oe, int *ret) {
+    Range *r = (Range *)This, *o = range_of(other);
+    if (!o || o->id != r->id) return E_INVALIDARG;
+    *ret = endpoint_of(r, e) - endpoint_of(o, oe);
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE tr_expand(ITextRangeProvider *This, enum TextUnit unit) {
+    RANGE_TEXT(This);
+    int a = unit_start(s, len, r->start, unit);
+    if (a == len && len > 0 && unit == TextUnit_Character) a = unit_start(s, len, len - 1, unit);   /* the last one */
+    r->start = a;
+    r->end = unit_end(s, len, a, unit);
+    free(s);
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE tr_find_attribute(ITextRangeProvider *This, TEXTATTRIBUTEID id, VARIANT v, BOOL back,
+                                                   ITextRangeProvider **ret) {
+    (void)This; (void)id; (void)v; (void)back;
+    *ret = NULL;   /* one format: nothing to find */
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE tr_find_text(ITextRangeProvider *This, BSTR text, BOOL back, BOOL ignore_case,
+                                              ITextRangeProvider **ret) {
+    *ret = NULL;
+    RANGE_TEXT(This);
+    int n = text ? (int)SysStringLen(text) : 0;
+    int found = -1;
+    for (int k = 0; n > 0 && k + n <= r->end - r->start; k++) {
+        int at = back ? r->end - n - k : r->start + k;
+        if (CompareStringOrdinal(s + at, n, text, n, ignore_case) == CSTR_EQUAL) { found = at; break; }
+    }
+    free(s);
+    if (found >= 0) {
+        Range *c = range_new(r->id, found, found + n);
+        if (!c) return E_OUTOFMEMORY;
+        *ret = &c->iface;
+    }
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE tr_get_attribute(ITextRangeProvider *This, TEXTATTRIBUTEID id, VARIANT *ret) {
+    RANGE_TEXT(This);
+    free(s);
+    VariantInit(ret);
+    if (id == UIA_IsReadOnlyAttributeId) {
+        V_VT(ret) = VT_BOOL;
+        V_BOOL(ret) = ro_ ? VARIANT_TRUE : VARIANT_FALSE;
+        return S_OK;
+    }
+    IUnknown *ns = NULL;
+    if (SUCCEEDED(UiaGetReservedNotSupportedValue(&ns)) && ns) {
+        IUnknown_AddRef(ns);
+        V_VT(ret) = VT_UNKNOWN;
+        V_UNKNOWN(ret) = ns;
+    }
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE tr_bounds(ITextRangeProvider *This, SAFEARRAY **ret) {
+    RANGE_TEXT(This);
+    bool empty = r->start == r->end;
+    free(s);
+    *ret = NULL;
+    /* No glyph positions here: a range with text is the field's box, a caret is nothing. */
+    const BareA11yTree *t = begin();
+    int i = t ? bare_a11y_find(t, r->id) : -1;
+    BareRect b = i >= 0 ? t->nodes[i].rect : (BareRect){ 0 };
+    double kx, ky;
+    POINT o;
+    scale(t, &kx, &ky, &o);
+    done();
+    SAFEARRAY *sa = SafeArrayCreateVector(VT_R8, 0, empty || i < 0 ? 0 : 4);
+    if (!sa) return E_OUTOFMEMORY;
+    if (!empty && i >= 0) {
+        double v[4] = { o.x + b.x * kx, o.y + b.y * ky, b.w * kx, b.h * ky };
+        for (LONG k = 0; k < 4; k++) SafeArrayPutElement(sa, &k, &v[k]);
+    }
+    *ret = sa;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE tr_enclosing(ITextRangeProvider *This, IRawElementProviderSimple **ret) {
+    Prov *p = prov_new(((Range *)This)->id);
+    *ret = simple_of(p);
+    return p ? S_OK : E_OUTOFMEMORY;
+}
+static HRESULT STDMETHODCALLTYPE tr_get_text(ITextRangeProvider *This, int max, BSTR *ret) {
+    RANGE_TEXT(This);
+    int n = r->end - r->start;
+    if (max >= 0 && n > max) n = max;
+    *ret = SysAllocStringLen(s + r->start, (UINT)n);
+    free(s);
+    return *ret ? S_OK : E_OUTOFMEMORY;
+}
+static HRESULT STDMETHODCALLTYPE tr_move(ITextRangeProvider *This, enum TextUnit unit, int count, int *ret) {
+    RANGE_TEXT(This);
+    bool degenerate = r->start == r->end;
+    int pos = r->start;
+    if (count < 0 && !boundary(s, len, pos, unit)) { pos = unit_start(s, len, pos, unit); count++; }
+    int moved = 0;
+    pos = move_by(s, len, pos, unit, count, &moved);
+    /* a whole unit can't start at the end: the last step forward is no move */
+    if (!degenerate && pos == len && len > 0 && moved > 0) { moved--; pos = unit_start(s, len, len - 1, unit); }
+    r->start = pos;
+    r->end = degenerate ? pos : unit_end(s, len, pos, unit);
+    free(s);
+    *ret = moved;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE tr_move_endpoint(ITextRangeProvider *This, enum TextPatternRangeEndpoint e,
+                                                  enum TextUnit unit, int count, int *ret) {
+    RANGE_TEXT(This);
+    int pos = move_by(s, len, endpoint_of(r, e), unit, count, ret);
+    free(s);
+    if (e == TextPatternRangeEndpoint_Start) { r->start = pos; if (r->end < pos) r->end = pos; }
+    else { r->end = pos; if (r->start > pos) r->start = pos; }
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE tr_move_endpoint_range(ITextRangeProvider *This, enum TextPatternRangeEndpoint e,
+                                                        ITextRangeProvider *other, enum TextPatternRangeEndpoint oe) {
+    Range *r = (Range *)This, *o = range_of(other);
+    if (!o || o->id != r->id) return E_INVALIDARG;
+    int pos = endpoint_of(o, oe);
+    if (e == TextPatternRangeEndpoint_Start) { r->start = pos; if (r->end < pos) r->end = pos; }
+    else { r->end = pos; if (r->start > pos) r->start = pos; }
+    return S_OK;
+}
+/* UTF-16 offset to a byte offset in the field's UTF-8 text. */
+static int bytes_at(const WCHAR *s, int len, int at) {
+    if (at > len) at = len;
+    return at > 0 ? WideCharToMultiByte(CP_UTF8, 0, s, at, NULL, 0, NULL, NULL) : 0;
+}
+static HRESULT STDMETHODCALLTYPE tr_select(ITextRangeProvider *This) {
+    RANGE_TEXT(This);
+    int a = bytes_at(s, len, r->start), c = bytes_at(s, len, r->end);
+    free(s);
+    if (ro_) return UIA_E_INVALIDOPERATION;
+    if (!g) return UIA_E_ELEMENTNOTAVAILABLE;
+    AcquireSRWLockExclusive(&g->lock);
+    if (g->pending_count < MAX_PENDING) {
+        Pending *q = &g->pending[g->pending_count++];
+        memset(q, 0, sizeof *q);
+        q->id = r->id;
+        q->action = ACT_SELECT_TEXT;
+        q->anchor = a;
+        q->caret = c;
+    }
+    ReleaseSRWLockExclusive(&g->lock);
+    if (g->wake) g->wake(g->wake_user);
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE tr_add_selection(ITextRangeProvider *This) { (void)This; return UIA_E_INVALIDOPERATION; }
+static HRESULT STDMETHODCALLTYPE tr_remove_selection(ITextRangeProvider *This) { (void)This; return UIA_E_INVALIDOPERATION; }
+static HRESULT STDMETHODCALLTYPE tr_scroll(ITextRangeProvider *This, BOOL top) {
+    (void)top;
+    queue(((Range *)This)->id, BARE_A11Y_SHOW, NULL);
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE tr_children(ITextRangeProvider *This, SAFEARRAY **ret) {
+    (void)This;
+    *ret = SafeArrayCreateVector(VT_UNKNOWN, 0, 0);
+    return *ret ? S_OK : E_OUTOFMEMORY;
+}
+static ITextRangeProviderVtbl range_text_vtbl = {
+    tr_qi, tr_addref, tr_release, tr_clone, tr_compare, tr_compare_endpoints, tr_expand, tr_find_attribute,
+    tr_find_text, tr_get_attribute, tr_bounds, tr_enclosing, tr_get_text, tr_move, tr_move_endpoint,
+    tr_move_endpoint_range, tr_select, tr_add_selection, tr_remove_selection, tr_scroll, tr_children
+};
+
+static HRESULT one_range(BareId id, int start, int end, SAFEARRAY **ret) {
+    Range *r = range_new(id, start, end);
+    SAFEARRAY *sa = SafeArrayCreateVector(VT_UNKNOWN, 0, r ? 1 : 0);
+    if (!sa) { if (r) tr_release(&r->iface); return E_OUTOFMEMORY; }
+    if (r) {
+        LONG k = 0;
+        SafeArrayPutElement(sa, &k, (IUnknown *)&r->iface);   /* adds its own reference */
+        tr_release(&r->iface);
+    }
+    *ret = sa;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE text_selection(ITextProvider *This, SAFEARRAY **ret) {
+    BareId id = PROV(text, This)->id;
+    WCHAR *s;
+    int len, caret, anchor;
+    if (!field_text(id, &s, &len, &caret, &anchor, NULL)) return UIA_E_ELEMENTNOTAVAILABLE;
+    free(s);
+    if (caret < 0) { *ret = SafeArrayCreateVector(VT_UNKNOWN, 0, 0); return *ret ? S_OK : E_OUTOFMEMORY; }
+    return one_range(id, anchor < 0 ? caret : anchor, caret, ret);
+}
+static HRESULT STDMETHODCALLTYPE text_visible(ITextProvider *This, SAFEARRAY **ret) {
+    BareId id = PROV(text, This)->id;
+    WCHAR *s;
+    int len;
+    if (!field_text(id, &s, &len, NULL, NULL, NULL)) return UIA_E_ELEMENTNOTAVAILABLE;
+    free(s);
+    return one_range(id, 0, len, ret);
+}
+static HRESULT STDMETHODCALLTYPE text_from_child(ITextProvider *This, IRawElementProviderSimple *child, ITextRangeProvider **ret) {
+    (void)This; (void)child;
+    *ret = NULL;
+    return E_INVALIDARG;   /* a field has no child elements */
+}
+static HRESULT STDMETHODCALLTYPE text_from_point(ITextProvider *This, struct UiaPoint pt, ITextRangeProvider **ret) {
+    BareId id = PROV(text, This)->id;
+    WCHAR *s;
+    int len;
+    if (!field_text(id, &s, &len, NULL, NULL, NULL)) return UIA_E_ELEMENTNOTAVAILABLE;
+    free(s);
+    /* No glyph positions: the left half of the field is its start, the right half its end. */
+    const BareA11yTree *t = begin();
+    int i = t ? bare_a11y_find(t, id) : -1;
+    double kx, ky;
+    POINT o;
+    scale(t, &kx, &ky, &o);
+    double mid = i >= 0 ? o.x + (t->nodes[i].rect.x + t->nodes[i].rect.w / 2) * kx : 0;
+    done();
+    int at = pt.x < mid ? 0 : len;
+    Range *r = range_new(id, at, at);
+    *ret = r ? &r->iface : NULL;
+    return r ? S_OK : E_OUTOFMEMORY;
+}
+static HRESULT STDMETHODCALLTYPE text_document(ITextProvider *This, ITextRangeProvider **ret) {
+    BareId id = PROV(text, This)->id;
+    WCHAR *s;
+    int len;
+    if (!field_text(id, &s, &len, NULL, NULL, NULL)) return UIA_E_ELEMENTNOTAVAILABLE;
+    free(s);
+    Range *r = range_new(id, 0, len);
+    *ret = r ? &r->iface : NULL;
+    return r ? S_OK : E_OUTOFMEMORY;
+}
+static HRESULT STDMETHODCALLTYPE text_supported(ITextProvider *This, enum SupportedTextSelection *ret) {
+    (void)This;
+    *ret = SupportedTextSelection_Single;
+    return S_OK;
+}
+static ITextProviderVtbl text_vtbl = {
+    text_qi, text_addref, text_release, text_selection, text_visible, text_from_child, text_from_point,
+    text_document, text_supported
+};
+
+
 static HRESULT STDMETHODCALLTYPE toggle_toggle(IToggleProvider *This) {
     NODE(toggle, This);
     bool off = n->disabled;
@@ -716,8 +1091,9 @@ static HRESULT STDMETHODCALLTYPE sel_multiple(ISelectionProvider *This, BOOL *re
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE sel_required(ISelectionProvider *This, BOOL *ret) {
-    (void)This;
-    *ret = FALSE;
+    NODE(sel, This);
+    *ret = n->role == BARE_ROLE_TAB_LIST;   /* one tab is always the selected one */
+    done();
     return S_OK;
 }
 static ISelectionProviderVtbl sel_vtbl = { sel_qi, sel_addref, sel_release, sel_get, sel_multiple, sel_required };
@@ -1046,6 +1422,7 @@ static Prov *prov_new(BareId id) {
     p->cell.lpVtbl = &cell_vtbl;
     p->table.lpVtbl = &table_vtbl;
     p->tcell.lpVtbl = &tcell_vtbl;
+    p->text.lpVtbl = &text_vtbl;
     p->refs = 1;
     p->id = id;
     return p;
@@ -1095,6 +1472,8 @@ void bare__uia_frame_begin(BareUia *u) {
     ReleaseSRWLockExclusive(&u->lock);
     if (todo.id && todo.item) {
         bare_ctx_a11y_show_item(u->ctx, todo.id, todo.item);
+    } else if (todo.id && todo.action == ACT_SELECT_TEXT) {
+        bare_ctx_a11y_select_text(u->ctx, todo.id, todo.anchor, todo.caret);
     } else if (todo.id && todo.action == BARE_A11Y_SET_VALUE) {
         bare_ctx_a11y_set_value(u->ctx, todo.id, todo.value);
     } else if (todo.id) {
@@ -1136,7 +1515,9 @@ static void raise_events(BareUia *u, const BareA11yTree *t) {
         case BARE_A11Y_NAME:     set_str(&v, bare_a11y_str(t, n->name)); raise_property(p, UIA_NamePropertyId, v); break;
         case BARE_A11Y_VALUE:
             if (!n->password) { set_str(&v, bare_a11y_str(t, n->value)); raise_property(p, UIA_ValueValuePropertyId, v); }
+            if (n->role == BARE_ROLE_EDIT) UiaRaiseAutomationEvent(&p->simple, UIA_Text_TextChangedEventId);
             break;
+        case BARE_A11Y_CARET:    UiaRaiseAutomationEvent(&p->simple, UIA_Text_TextSelectionChangedEventId); break;
         case BARE_A11Y_TOGGLE:
             set_i4(&v, n->mixed ? ToggleState_Indeterminate : n->checked ? ToggleState_On : ToggleState_Off);
             raise_property(p, UIA_ToggleToggleStatePropertyId, v);

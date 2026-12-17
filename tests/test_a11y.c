@@ -478,6 +478,30 @@ TEST(a_dialog_keeps_tab_inside) {
     CHECK(bare_focused() == bare_id("outside1") || bare_focused() == bare_id("outside2"));
 }
 
+TEST(a_field_reports_its_caret) {
+    reset();
+    const BareA11yTree *t = frame();
+    int i = find(t, "address");
+    CHECK(i >= 0 && t->nodes[i].caret == -1 && t->nodes[i].anchor == -1);   /* no focus: no caret */
+    bare_ctx_a11y_act(ctx, bare_id("address"), BARE_A11Y_SET_FOCUS, NULL);
+    frame();
+    t = frame();
+    i = find(t, "address");
+    int len = (int)strlen(field);
+    CHECK(t->nodes[i].caret == len && t->nodes[i].anchor == len);   /* focused by a screen reader: at the end */
+    bare_ctx_a11y_select_text(ctx, bare_id("address"), 3, 1);
+    frame();
+    t = frame();
+    i = find(t, "address");
+    CHECK(t->nodes[i].anchor == 3 && t->nodes[i].caret == 1);
+    bare_ctx_a11y_select_text(ctx, bare_id("address"), 0, 99);   /* past the end: clamped */
+    t = frame();
+    i = find(t, "address");
+    CHECK(t->nodes[i].caret == len && t->nodes[i].anchor == 0);
+    CHECK(has_event(t, BARE_A11Y_CARET, bare_id("address")));
+    CHECK(!strcmp(field, "C:\\Users"));   /* moving the caret never changes the text */
+}
+
 int main(void) {
     RUN(names_roles_and_structure);
     RUN(offscreen_rows_in_a_scrolled_list);
@@ -494,6 +518,7 @@ int main(void) {
     RUN(a_screen_reader_sets_a_slider);
     RUN(a_focus_ring_for_the_keyboard);
     RUN(a_dialog_keeps_tab_inside);
+    RUN(a_field_reports_its_caret);
     reset();
     return test_report();
 }

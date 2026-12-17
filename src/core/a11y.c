@@ -6,6 +6,7 @@
  * sends back actions, which happen in the next frame as a click, a focus
  * change or a field's new text. Nothing here runs unless the bridge asks. */
 #include "internal.h"
+#include "edit.h"
 #include <string.h>
 
 typedef struct BareA11yBuf {
@@ -192,6 +193,7 @@ static void diff(BareContext *ctx, BareA11yBuf *b, const BareA11yTree *old) {
         if (o->expand != n->expand) event(ctx, b, BARE_A11Y_EXPAND, n->id);
         if (o->now != n->now) event(ctx, b, BARE_A11Y_RANGE, n->id);
         if (!same_str(old, o->status, t, n->status)) event(ctx, b, BARE_A11Y_STATUS, n->id);
+        if (n->caret >= 0 && (o->caret != n->caret || o->anchor != n->anchor)) event(ctx, b, BARE_A11Y_CARET, n->id);
         if (o->selected != n->selected) {
             bool many = n->container >= 0 && t->nodes[n->container].multiple;
             if (n->selected) event(ctx, b, many ? BARE_A11Y_ADDED : BARE_A11Y_SELECTED, n->id);
@@ -278,6 +280,7 @@ const BareA11yTree *bare_ctx_a11y_update(BareContext *ctx) {
         nd->offscreen = e->opacity < 0.01f || clip_rect(r, clip[i]).w <= 0 || clip_rect(r, clip[i]).h <= 0;
         nd->name = nd->value = nd->help = nd->keys = nd->status = -1;
         nd->header = -1;
+        nd->caret = nd->anchor = -1;
         if (up >= 0) {
             BareA11yNode *pn = &b->nodes[up];
             if (pn->last_child >= 0) { b->nodes[pn->last_child].next = k; nd->prev = pn->last_child; }
@@ -318,6 +321,10 @@ const BareA11yTree *bare_ctx_a11y_update(BareContext *ctx) {
         nd->keys = str_add(ctx, b, a->keys, -1);
         nd->status = str_add(ctx, b, a->status, -1);
         nd->virt = e->virt && is_container(role);
+        if (role == BARE_ROLE_EDIT && !e->a11y_password && e->node >= 0) {
+            const BareEditState *ed = ctx->store.nodes[e->node].edit;
+            if (ed && ed->focused) { nd->caret = ed->caret; nd->anchor = ed->anchor; }
+        }
         if (a->label) {
             nd->name = str_add(ctx, b, a->label, -1);
         } else if (takes_text(role)) {
@@ -445,6 +452,14 @@ void bare_ctx_a11y_set_value(BareContext *ctx, BareId id, double value) {
     if (!ctx || !id || value != value) return;   /* NaN */
     ctx->a11y_value_id = id;
     ctx->a11y_value = value;
+    bare__want_frame_at(ctx, ctx->time);
+}
+
+void bare_ctx_a11y_select_text(BareContext *ctx, BareId id, int anchor, int caret) {
+    if (!ctx || !id) return;
+    ctx->a11y_sel_id = id;
+    ctx->a11y_sel_anchor = anchor;
+    ctx->a11y_sel_caret = caret;
     bare__want_frame_at(ctx, ctx->time);
 }
 

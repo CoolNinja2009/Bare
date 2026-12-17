@@ -370,6 +370,8 @@ typedef struct BareA11yNode {
     int       column;                      /* cells and header items: from 0 */
     int       header;                      /* tables: their header node, -1 = none */
     bool      virt;                        /* lists and tables: items not declared can be scrolled to */
+    int       caret, anchor;               /* a text field with focus: byte offsets into its value, the selection
+                                              between them; -1 = none (no focus, or a password) */
 } BareA11yNode;
 
 typedef enum BareA11yEventKind {
@@ -379,7 +381,8 @@ typedef enum BareA11yEventKind {
     BARE_A11Y_REMOVED,             /* it left a multiple selection */
     BARE_A11Y_NAME, BARE_A11Y_VALUE, BARE_A11Y_TOGGLE, BARE_A11Y_EXPAND, BARE_A11Y_RANGE,
     BARE_A11Y_STRUCTURE,           /* elements came or went (id 0) */
-    BARE_A11Y_STATUS               /* its status changed */
+    BARE_A11Y_STATUS,              /* its status changed */
+    BARE_A11Y_CARET                /* a text field's caret or selection moved */
 } BareA11yEventKind;
 typedef struct BareA11yEvent { BareA11yEventKind kind; BareId id; } BareA11yEvent;
 
@@ -412,6 +415,9 @@ void bare_ctx_a11y_act(BareContext *ctx, BareId id, BareA11yAction action, const
 /* A screen reader sets a slider's value: next frame its a11y node has it (clamped to min..max) and
  * bare_a11y_value / bare_slider give it to the app. */
 void bare_ctx_a11y_set_value(BareContext *ctx, BareId id, double value);
+/* A screen reader moves a text field's caret and selection (byte offsets into its text, as in BareA11yNode):
+ * done next frame, when the field has been focused before. */
+void bare_ctx_a11y_select_text(BareContext *ctx, BareId id, int anchor, int caret);
 /* The ring around the focused element (bare_set_focus_ring for this context). */
 void bare_ctx_set_focus_ring(BareContext *ctx, BareFocusRing ring);
 /* Scrolls a list or table (virt) so its item `index` (from 1) is declared next frame. */
