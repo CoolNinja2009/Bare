@@ -277,7 +277,8 @@ typedef enum BareExpand { BARE_EXPAND_NONE = 0, BARE_COLLAPSED, BARE_EXPANDED } 
 typedef struct BareA11y {
     BareRole role;
     const char *label;          /* its name; NULL = the text inside it */
-    const char *value;          /* a field's text, a row's details ("Folder, 3 items"), a progress bar's text */
+    const char *value;          /* a field's text, a row's details ("Folder, 3 items"; on Windows a row gives
+                                   them as its item status), a progress bar's text */
     const char *help;           /* a longer description, as a tooltip gives */
     const char *keys;           /* its shortcut, "Ctrl+C" */
     const char *status;         /* a passing state read after the name: "Sorted ascending", "Copying" */

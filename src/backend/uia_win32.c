@@ -219,7 +219,9 @@ static bool supports(const BareA11yTree *t, const BareA11yNode *n, PATTERNID pat
         return r == BARE_ROLE_BUTTON || r == BARE_ROLE_SPLIT_BUTTON || r == BARE_ROLE_LINK || is_item(r) ||
                r == BARE_ROLE_HEADER_ITEM || (r == BARE_ROLE_MENU_ITEM && n->expand == BARE_EXPAND_NONE);
     if (pattern == UIA_TogglePatternId) return r == BARE_ROLE_CHECKBOX;
-    if (pattern == UIA_ValuePatternId) return r == BARE_ROLE_EDIT || r == BARE_ROLE_COMBO_BOX || n->value >= 0;
+    /* An item's value is its details: given as its item status, because a value that can't be set makes
+     * Narrator say "read-only" on every row. */
+    if (pattern == UIA_ValuePatternId) return r == BARE_ROLE_EDIT || r == BARE_ROLE_COMBO_BOX || (n->value >= 0 && !is_item(r));
     if (pattern == UIA_SelectionItemPatternId) return is_item(r) || r == BARE_ROLE_TAB || r == BARE_ROLE_RADIO;
     if (pattern == UIA_SelectionPatternId)
         return r == BARE_ROLE_LIST || r == BARE_ROLE_TABLE || r == BARE_ROLE_TREE || r == BARE_ROLE_TAB_LIST;
@@ -396,6 +398,21 @@ static void set_str(VARIANT *v, const char *s) {
     BSTR b = bstr_utf8(s);
     if (b) { V_VT(v) = VT_BSTR; V_BSTR(v) = b; }
 }
+/* An item's status: its details (value) and its status, joined. */
+static void set_item_status(VARIANT *v, const BareA11yTree *t, const BareA11yNode *n) {
+    const char *a = is_item(n->role) && !n->password ? bare_a11y_str(t, n->value) : NULL, *b = bare_a11y_str(t, n->status);
+    if (a && !a[0]) a = NULL;
+    if (b && !b[0]) b = NULL;
+    if (!a || !b) { set_str(v, a ? a : b ? b : ""); return; }
+    size_t la = strlen(a), lb = strlen(b);
+    char *s = malloc(la + lb + 3);
+    if (!s) { set_str(v, a); return; }
+    memcpy(s, a, la);
+    memcpy(s + la, ", ", 2);
+    memcpy(s + la + 2, b, lb + 1);
+    set_str(v, s);
+    free(s);
+}
 static void set_wstr(VARIANT *v, const wchar_t *s) {
     BSTR b = SysAllocString(s);
     if (b) { V_VT(v) = VT_BSTR; V_BSTR(v) = b; }
@@ -416,7 +433,7 @@ static HRESULT STDMETHODCALLTYPE simple_property(IRawElementProviderSimple *This
     else if (id == UIA_NamePropertyId) set_str(ret, bare_a11y_str(t, n->name));
     else if (id == UIA_HelpTextPropertyId) set_str(ret, bare_a11y_str(t, n->help));
     else if (id == UIA_AcceleratorKeyPropertyId) set_str(ret, bare_a11y_str(t, n->keys));
-    else if (id == UIA_ItemStatusPropertyId) set_str(ret, bare_a11y_str(t, n->status));
+    else if (id == UIA_ItemStatusPropertyId) set_item_status(ret, t, n);
     else if (id == UIA_IsKeyboardFocusablePropertyId) set_bool(ret, n->focusable);
     else if (id == UIA_HasKeyboardFocusPropertyId) set_bool(ret, t->focus == index);
     else if (id == UIA_IsEnabledPropertyId) set_bool(ret, !n->disabled);
@@ -1514,7 +1531,8 @@ static void raise_events(BareUia *u, const BareA11yTree *t) {
         case BARE_A11Y_REMOVED:  UiaRaiseAutomationEvent(&p->simple, UIA_SelectionItem_ElementRemovedFromSelectionEventId); break;
         case BARE_A11Y_NAME:     set_str(&v, bare_a11y_str(t, n->name)); raise_property(p, UIA_NamePropertyId, v); break;
         case BARE_A11Y_VALUE:
-            if (!n->password) { set_str(&v, bare_a11y_str(t, n->value)); raise_property(p, UIA_ValueValuePropertyId, v); }
+            if (is_item(n->role)) { set_item_status(&v, t, n); raise_property(p, UIA_ItemStatusPropertyId, v); }
+            else if (!n->password) { set_str(&v, bare_a11y_str(t, n->value)); raise_property(p, UIA_ValueValuePropertyId, v); }
             if (n->role == BARE_ROLE_EDIT) UiaRaiseAutomationEvent(&p->simple, UIA_Text_TextChangedEventId);
             break;
         case BARE_A11Y_CARET:    UiaRaiseAutomationEvent(&p->simple, UIA_Text_TextSelectionChangedEventId); break;
@@ -1527,7 +1545,7 @@ static void raise_events(BareUia *u, const BareA11yTree *t) {
             raise_property(p, UIA_ExpandCollapseExpandCollapseStatePropertyId, v);
             break;
         case BARE_A11Y_STATUS:
-            set_str(&v, bare_a11y_str(t, n->status) ? bare_a11y_str(t, n->status) : "");
+            set_item_status(&v, t, n);
             raise_property(p, UIA_ItemStatusPropertyId, v);
             break;
         case BARE_A11Y_RANGE:
