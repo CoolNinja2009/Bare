@@ -93,6 +93,8 @@ void bare__focus_event(BareContext *ctx, const BareEvent *e) {
     int key = e->as.key.key;
     if (key == BARE_KEY_SHIFT || key == BARE_KEY_CTRL || key == BARE_KEY_ALT || key == BARE_KEY_SUPER) return;
     int mods = (e->as.key.mods | bare__mods(ctx)) & 15;
+    bool kept = key == BARE_KEY_TAB && field && (ctx->focus_kind & BARE__FOCUS_KEEP_TAB) && !(mods & BARE_MOD_SHIFT);
+    if (kept) return;   /* the app sees it with bare_key_pressed */
     bool navigates = (key == BARE_KEY_TAB && !(mods & (BARE_MOD_CTRL | BARE_MOD_ALT | BARE_MOD_SUPER)) &&
                       (ctx->focus_id || any_focusable(ctx))) ||
                      (key == BARE_KEY_ESCAPE && ctx->focus_id);

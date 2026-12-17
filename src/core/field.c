@@ -271,7 +271,8 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
     BareId id = fe->id;
     bool focused = ctx->focus_id == id;
     uint8_t kind = BARE__FOCUS_ABLE | BARE__FOCUS_FIELD | (in->multiline ? 0 : BARE__FOCUS_LINE) |
-                   (in->multiline && in->tabs ? BARE__FOCUS_TABS : 0);
+                   (in->multiline && in->tabs ? BARE__FOCUS_TABS : 0) |
+                   (!in->multiline && in->keep_tab ? BARE__FOCUS_KEEP_TAB : 0);
     fe->focus = kind;
     fe->a11y_password = in->password;
     if (focused) ctx->focus_kind = kind;

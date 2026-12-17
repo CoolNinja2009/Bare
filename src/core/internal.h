@@ -373,7 +373,8 @@ typedef struct BareHit {
 } BareHit;
 
 enum { BARE__FOCUS_ABLE = 1, BARE__FOCUS_FIELD = 2, BARE__FOCUS_TABS = 4, BARE__FOCUS_LINE = 8,
-       BARE__FOCUS_EDITOR = 16 };   /* EDITOR: takes Tab and Shift+Tab; its own key bindings apply */
+       BARE__FOCUS_EDITOR = 16,     /* EDITOR: takes Tab and Shift+Tab; its own key bindings apply */
+       BARE__FOCUS_KEEP_TAB = 32 }; /* a single-line field with .keep_tab: Tab reaches the app (Shift+Tab moves focus) */
 
 /* Keyboard input in arrival order, so typing, editing keys and IME text
  * interleave right (focus.c). Kept until the focused field consumes it. */

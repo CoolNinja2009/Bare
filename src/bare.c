@@ -426,7 +426,7 @@ static int script_key(const char *s, size_t n, int *mods) {
  * deltaY), so tests and captures can hover, click and scroll ("rdown"/"rup": the right button).
  * "6:drop:C:/clips/a.mp4" drops a file on the window (the path runs to the ';').
  * "7:key:ctrl+l" presses a key (released the next frame); "8:text:hello" types
- * text (it runs to the ';'). */
+ * text (it runs to the ';'; a backslash before a ';' types the ';'). */
 static void play_script(void) {
     while (app.script_ups > 0) {   /* the key first, then its modifiers, as fingers lift */
         BareEvent up;
@@ -453,17 +453,26 @@ static void play_script(void) {
             continue;
         }
         if (used && (!strcmp(kind, "key") || !strcmp(kind, "text"))) {
-            const char *arg = p + used, *end = strchr(arg, ';');
-            size_t n = end ? (size_t)(end - arg) : strlen(arg);
-            p = arg + n;
+            /* text runs to the first ';' with no backslash before it: a backslash and ';' type a ';' */
+            const char *arg = p + used, *end = arg;
+            while (*end && !(*end == ';' && (end == arg || end[-1] != '\\'))) end++;
+            size_t n = (size_t)(end - arg);
+            p = end;
             if (frame != app.frames + 1 || !n) continue;
             BareEvent e;
             memset(&e, 0, sizeof e);
             e.time = -1;
             if (kind[0] == 't') {
+                static char typed[1024];
+                size_t k = 0;
+                for (size_t i = 0; i < n && k < sizeof typed - 1; i++) {
+                    if (arg[i] == '\\' && i + 1 < n && arg[i + 1] == ';') continue;
+                    typed[k++] = arg[i];
+                }
+                typed[k] = 0;
                 e.kind = BARE_EVENT_TEXT;
-                e.as.text.utf8 = arg;
-                e.as.text.len = (int)n;
+                e.as.text.utf8 = typed;
+                e.as.text.len = (int)k;
             } else {
                 int mods, key = script_key(arg, n, &mods);
                 if (!key || app.script_ups) continue;

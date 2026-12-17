@@ -1034,6 +1034,8 @@ typedef struct BareInput {
     bool multiline;                 /* Enter adds a line (Shift+Enter always does); wraps and scrolls */
     bool password;                  /* shows dots; can't be cut or copied */
     bool tabs;                      /* multiline: Tab types a tab instead of moving focus */
+    bool keep_tab;                  /* single-line: Tab doesn't move focus; bare_key_pressed(BARE_KEY_TAB) sees it
+                                       (completion). Shift+Tab still moves focus back */
     bool read_only;                 /* can be selected and copied, not changed */
     float size;                     /* text size (0 = the text style's) */
     BareFont font;

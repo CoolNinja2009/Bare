@@ -525,6 +525,35 @@ TEST(text_after_a_tab_goes_to_the_next_field) {
     CHECK(ctx->in_count == 0);
 }
 
+/* A completion field (.keep_tab): Tab stays in it and reaches the app; Shift+Tab still moves focus. */
+static bool app_saw_tab;
+static void completion_form(void) {
+    begin();
+    bare_column(.gap = 10) {
+        s1 = bare_input(b1, sizeof b1, .id = BARE_ID("one"), .style = &plain, .size = 10, .font = font, .keep_tab = true);
+        s2 = bare_input(b2, sizeof b2, .id = BARE_ID("two"), .style = &plain, .size = 10, .font = font);
+    }
+    app_saw_tab = bare_key_pressed(BARE_KEY_TAB);
+    end();
+}
+
+TEST(keep_tab_gives_tab_to_the_app) {
+    fresh();
+    b1[0] = b2[0] = 0;
+    completion_form();
+    bare_focus(BARE_ID("one"));
+    completion_form();
+    type("ab");
+    key(BARE_KEY_TAB, 0);
+    completion_form();
+    CHECK(s1.focused && !s2.focused);
+    CHECK(app_saw_tab);
+    CHECK(strcmp(b1, "ab") == 0);   /* no tab character typed */
+    key(BARE_KEY_TAB, BARE_MOD_SHIFT);
+    completion_form();
+    CHECK(!s1.focused);
+}
+
 TEST(tab_into_a_field_selects_its_text) {
     fresh();
     snprintf(b1, sizeof b1, "keep");
@@ -727,6 +756,7 @@ int main(void) {
     RUN(clicking_elsewhere_or_escape_blurs);
     RUN(keys_go_to_the_focused_field_not_the_app);
     RUN(text_after_a_tab_goes_to_the_next_field);
+    RUN(keep_tab_gives_tab_to_the_app);
     RUN(tab_into_a_field_selects_its_text);
     RUN(tabs_can_be_typed_in_a_multiline_field);
     RUN(ime_composition_is_replaced_by_the_committed_text);
