@@ -55,6 +55,8 @@ typedef struct BareDocView {
     BareFindMatch *matches; int match_count, match_cap;
     bool       matches_capped;
     char       find_error[160];     /* the finder's reason why the query is not valid ("" = valid) */
+    uint64_t   replace_key;         /* find_error is the reason why a replace did nothing, while the query, the
+                                     * replacement, the flags and the text stay the same as this key (0: none) */
     BareId     find_field, replace_field, goto_field;
     BareId     self;                /* the editor's id (its bars' ids come from it) */
     uint8_t    open_req;            /* bare_editor_open: the bar + 1, for the next frame (0 = none) */

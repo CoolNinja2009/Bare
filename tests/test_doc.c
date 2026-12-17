@@ -374,6 +374,81 @@ TEST(a_finder_finds_and_replaces_without_a_frame) {
     bare_doc_free(d);
 }
 
+/* A finder that records the flags of each prepare, refuses "$" with a digit other than 0 (a group that the
+ * pattern does not have), and reports a search that "stopped" when slow is set. */
+static int seen_flags;
+static bool slow, bad_group;
+static const char *rec_prepare(void *user, const char *query, int flags) {
+    seen_flags = flags;
+    if (flags & BARE_FIND_REPLACING) bad_group = false;
+    return stub_prepare(user, query, flags);
+}
+static int rec_replace(void *user, const char *s, int len, int start, int end, const char *with, char *out, int cap) {
+    for (const char *p = with; *p; p++)
+        if (p[0] == '$' && p[1] >= '1' && p[1] <= '9') { bad_group = true; return -1; }
+    return stub_replace(user, s, len, start, end, with, out, cap);
+}
+static const char *rec_failed(void *user) {
+    (void)user;
+    if (slow) return "The pattern is too slow. Nothing was replaced.";
+    if (bad_group) return "The replacement is not valid: unknown substring. Nothing was replaced.";
+    return NULL;
+}
+static const BareFinder rec = { NULL, rec_prepare, stub_match, rec_replace, rec_failed };
+
+TEST(replace_all_is_all_or_nothing) {
+    BareDoc *d = doc_of("a1 b22 c333");
+    BareDocView *v = &d->view;
+    strcpy(v->query, "[0-9]+");
+    v->find_flags = BARE_FIND_REGEX;
+    bare__doc_find_all(d, &rec);
+    CHECK(v->match_count == 3 && !(seen_flags & BARE_FIND_REPLACING));
+    /* a group that the pattern does not have: nothing changes, no undo step, the reason stays */
+    strcpy(v->replace, "<$5>");
+    CHECK(bare__doc_replace_all(d, &rec) == 0);
+    CHECK(seen_flags & BARE_FIND_REPLACING);
+    CHECK(text_is(d, "a1 b22 c333") && !bare_doc_modified(d) && !bare_doc_undo(d));
+    CHECK(!strcmp(v->find_error, "The replacement is not valid: unknown substring. Nothing was replaced."));
+    bare__doc_find_all(d, &rec);                                 /* the next frames keep the reason */
+    CHECK(v->find_error[0] && v->match_count == 3);
+    bare_doc_select(d, P(0, 1), P(0, 2));                        /* one match, the same rule */
+    CHECK(!bare__doc_replace_one(d, &rec) && text_is(d, "a1 b22 c333") && v->find_error[0]);
+    strcpy(v->replace, "<$0>");                                  /* a change of the replacement clears it */
+    bare__doc_find_all(d, &rec);
+    CHECK(!v->find_error[0]);
+    /* the finder's search stopped at its time limit: nothing changes */
+    slow = true;
+    CHECK(bare__doc_replace_all(d, &rec) == 0 && text_is(d, "a1 b22 c333"));
+    CHECK(!strcmp(v->find_error, "The pattern is too slow. Nothing was replaced."));
+    slow = false;
+    CHECK(bare__doc_replace_all(d, &rec) == 3 && text_is(d, "a<1> b<22> c<333>") && !v->find_error[0]);
+    CHECK(bare_doc_undo(d) && text_is(d, "a1 b22 c333"));
+    /* without .failed, Bare's own reason */
+    strcpy(v->replace, "<$7>");
+    const BareFinder plain = { NULL, rec_prepare, stub_match, rec_replace };
+    CHECK(bare__doc_replace_all(d, &plain) == 0 && text_is(d, "a1 b22 c333"));
+    CHECK(!strcmp(v->find_error, "The replacement is not valid. Nothing was replaced."));
+    bare_doc_free(d);
+
+    /* more matches than the find bar keeps: nothing changes */
+    int n = 100001;
+    char *big = malloc((size_t)n + 1);
+    memset(big, 'a', (size_t)n);
+    big[n] = 0;
+    d = doc_of(big);
+    free(big);
+    v = &d->view;
+    strcpy(v->query, "a");
+    strcpy(v->replace, "b");
+    v->find_flags = BARE_FIND_CASE;
+    CHECK(bare__doc_replace_all(d, NULL) == 0 && v->matches_capped && !bare_doc_modified(d) && !bare_doc_undo(d));
+    CHECK(!strcmp(v->find_error, "There are more than 100,000 matches. Nothing was replaced."));
+    int len;
+    const char *t = bare_doc_text(d, &len);
+    CHECK(len == n && t[0] == 'a' && t[n - 1] == 'a');
+    bare_doc_free(d);
+}
+
 /* ---- the editor ------------------------------------------------------------------------ */
 
 static void *fake_load(const BareAllocator *a, const void *data, int size) {
@@ -709,6 +784,7 @@ int main(void) {
     RUN(the_watcher_sees_every_change);
     RUN(mark_saved_and_the_byte_order_mark);
     RUN(a_finder_finds_and_replaces_without_a_frame);
+    RUN(replace_all_is_all_or_nothing);
     RUN(the_editor_types_where_it_is_clicked);
     RUN(only_the_lines_on_screen_are_declared);
     RUN(wrapped_lines_take_rows_and_down_walks_them);

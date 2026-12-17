@@ -1146,7 +1146,8 @@ const char *bare_doc_selected(BareDoc *doc, int *len);      /* the main selectio
 bool        bare_doc_undo(BareDoc *doc);
 bool        bare_doc_redo(BareDoc *doc);
 
-enum { BARE_FIND_CASE = 1, BARE_FIND_WORD = 2, BARE_FIND_REGEX = 4 };   /* match case, whole words, .finder */
+enum { BARE_FIND_CASE = 1, BARE_FIND_WORD = 2, BARE_FIND_REGEX = 4,   /* match case, whole words, .finder */
+       BARE_FIND_REPLACING = 8 };   /* only in BareFinder.prepare: this search is for Replace or Replace all */
 /* The next match of `query` (one line, no breaks) at or after `from`. */
 bool        bare_doc_find(const BareDoc *doc, const char *query, int flags, BareTextPos from,
                           BareTextPos *start, BareTextPos *end);
@@ -1181,7 +1182,18 @@ typedef int (*BareLineHighlighter)(void *user, const BareDoc *doc, int line, Bar
  * set the find bar shows a third toggle, ".*" (BARE_FIND_REGEX); while it is
  * on, finding and replacing go through these functions. A match stays in one
  * line. Bare calls prepare before each search: keep the compiled query if the
- * query and flags are the same as last time. */
+ * query and flags are the same as last time (BARE_FIND_REPLACING is not a part
+ * of the query: it says that this search is for a replace).
+ *
+ * Replace and Replace all always search again, with BARE_FIND_REPLACING (a
+ * finder can allow a longer time for that search), and never use the matches
+ * that the bar shows. Replace all is all or nothing: when .failed gives a
+ * text, when a .replace returns -1, or when the matches reach the limit of
+ * the find bar (100,000), it replaces nothing. The bar then shows the reason
+ * in the colour of an error, and a screen reader hears it. Without .failed
+ * the reasons are "The replacement is not valid. Nothing was replaced." and
+ * "There are more than 100,000 matches. Nothing was replaced." Replace (one
+ * match) does the same for its match. */
 typedef struct BareFinder {
     void *user;
     /* Prepares `query` for `flags`. Returns NULL, or the reason why the query is not valid (shown in the bar). */
@@ -1189,8 +1201,12 @@ typedef struct BareFinder {
     /* The first match in `line` at or after byte `from`. An empty match is not a match. */
     bool (*match)(void *user, const char *line, int len, int from, int *start, int *end);
     /* Writes the text that replaces the match [start, end) of `line`, with the groups of `with` put in, to `out`.
-     * Returns its length; more than `cap` asks again with that much room; -1 keeps the match as it is. */
+     * Returns its length; more than `cap` asks again with that much room; -1: the replacement is not valid. */
     int (*replace)(void *user, const char *line, int len, int start, int end, const char *with, char *out, int cap);
+    /* Can be NULL. Bare calls it after the search of a replace and after it made all replacement texts. NULL: go
+     * on; a text: replace nothing, and show and announce this reason (a search that stopped at a time limit, the
+     * reason of a -1 from .replace). */
+    const char *(*failed)(void *user);
 } BareFinder;
 
 /* The editor: what a code editor or a notes app needs, built in. Only the

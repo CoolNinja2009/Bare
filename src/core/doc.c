@@ -742,30 +742,40 @@ static bool add_match(BareDoc *d, int line, int col, int len) {
     return true;
 }
 
-void bare__doc_find_all(BareDoc *d, const BareFinder *f) {
+/* What a replace that did nothing was for: while it is the same, find_error keeps its reason. Never 0. */
+static uint64_t replace_key(const BareDoc *d) {
+    const BareDocView *v = &d->view;
+    uint64_t h = bare__hash_str(bare__hash_str(BARE__FNV_OFFSET, v->query), v->replace);
+    return bare__hash_u64(bare__hash_u64(h, (uint64_t)v->find_flags + 1), d->version) | 1;
+}
+
+/* The matches for the current text. extra: BARE_FIND_REPLACING for the search of a replace (then the cached
+ * matches are not used). False: the query is not valid (find_error has the reason). */
+static bool find_all(BareDoc *d, const BareFinder *f, int extra) {
     BareDocView *v = &d->view;
     bool rx = use_finder(v, f);
     uint64_t h = bare__hash_u64(bare__hash_str(BARE__FNV_OFFSET, v->query), (uint64_t)v->find_flags + 1);
     v->find_error[0] = 0;
     if (rx && v->query[0]) {
         /* Prepared every time: another editor may have used the same finder since. */
-        const char *err = f->prepare ? f->prepare(f->user, v->query, v->find_flags) : NULL;
+        const char *err = f->prepare ? f->prepare(f->user, v->query, v->find_flags | extra) : NULL;
         if (err) {
             snprintf(v->find_error, sizeof v->find_error, "%s", err);
             v->match_count = 0;
             v->matches_capped = false;
             v->find_hash = 0;   /* a valid query later searches again */
-            return;
+            return false;
         }
         h = bare__hash_u64(bare__hash_u64(h, (uint64_t)(uintptr_t)f->match), (uint64_t)(uintptr_t)f->user);
     }
-    if (v->find_version == d->version && v->find_hash == h) return;
+    if (extra & BARE_FIND_REPLACING) v->find_hash = 0;   /* a replace always searches again */
+    if (v->find_version == d->version && v->find_hash == h) return true;
     v->find_version = d->version;
     v->find_hash = h;
     v->match_count = 0;
     v->matches_capped = false;
     int qn = (int)strlen(v->query);
-    if (!qn) return;
+    if (!qn) return true;
     for (int l = 0; l < d->count && !v->matches_capped; l++) {
         int len, at = 0;
         const char *s = bare_doc_line(d, l, &len);
@@ -786,7 +796,29 @@ void bare__doc_find_all(BareDoc *d, const BareFinder *f) {
             }
         }
     }
+    return true;
 }
+
+void bare__doc_find_all(BareDoc *d, const BareFinder *f) {
+    BareDocView *v = &d->view;
+    char note[sizeof v->find_error];
+    bool keep = v->replace_key && v->replace_key == replace_key(d);
+    if (keep) memcpy(note, v->find_error, sizeof note);
+    else v->replace_key = 0;
+    find_all(d, f, 0);
+    if (keep) memcpy(v->find_error, note, sizeof note);   /* the reason of the replace stays until a change */
+}
+
+/* A replace did nothing: the bar shows why, and a screen reader hears it. */
+static void replace_refused(BareDoc *d, const char *why) {
+    BareDocView *v = &d->view;
+    snprintf(v->find_error, sizeof v->find_error, "%s", why);
+    v->replace_key = replace_key(d);
+    bare_announce(v->find_error, true);
+}
+
+#define NOT_VALID "The replacement is not valid. Nothing was replaced."
+#define TOO_MANY  "There are more than 100,000 matches. Nothing was replaced."
 
 int bare__doc_match_from(const BareDocView *v, BareTextPos p) {
     int lo = 0, hi = v->match_count;
@@ -843,14 +875,21 @@ static char *replacement(BareDoc *d, const BareFinder *f, bool rx, const BareFin
 }
 
 bool bare__doc_replace_one(BareDoc *d, const BareFinder *f) {
-    bare__doc_find_all(d, f);
+    d->view.replace_key = 0;
+    if (!find_all(d, f, BARE_FIND_REPLACING)) return false;
     int i = bare__doc_match_current(d);
     if (i < 0) return false;
     BareFindMatch m = d->view.matches[i];
+    bool rx = use_finder(&d->view, f);
     int n;
     size_t cap;
-    char *r = replacement(d, f, use_finder(&d->view, f), &m, &n, &cap);
-    if (!r) return false;
+    char *r = replacement(d, f, rx, &m, &n, &cap);
+    const char *why = rx && f->failed ? f->failed(f->user) : NULL;
+    if (!r || why) {
+        if (r) bare__free(&d->alloc, r, cap);
+        replace_refused(d, why ? why : NOT_VALID);
+        return false;
+    }
     bare__doc_begin(d, BARE__UNDO_OTHER);
     bare__doc_delete(d, (BareTextPos){ m.line, m.col }, (BareTextPos){ m.line, m.col + m.len });
     if (n) bare__doc_insert(d, (BareTextPos){ m.line, m.col }, r, n);
@@ -860,31 +899,36 @@ bool bare__doc_replace_one(BareDoc *d, const BareFinder *f) {
 }
 
 int bare__doc_replace_all(BareDoc *d, const BareFinder *f) {
-    bare__doc_find_all(d, f);
     BareDocView *v = &d->view;
+    v->replace_key = 0;
+    if (!find_all(d, f, BARE_FIND_REPLACING)) return 0;
+    bool finder = use_finder(v, f), rx = finder && f->replace;
     int count = v->match_count;
-    if (!count) return 0;
-    bool rx = use_finder(v, f) && f->replace;
+    if (!count) {
+        const char *why = finder && f->failed ? f->failed(f->user) : NULL;   /* a search that stopped, say */
+        if (why) replace_refused(d, why);
+        return 0;
+    }
     /* With a finder every replacement is made first, from the text as it was: a group or a look-around may read
      * past the match, where a later match was already replaced. */
     typedef struct Part { size_t at; int n; } Part;
     Part *parts = NULL;
     char *buf = NULL;
     size_t used = 0, buf_cap = 0, parts_size = sizeof *parts * (size_t)count;
+    bool bad = false;   /* a replacement is not valid, or there was no memory for it */
     if (rx) {
         parts = bare__alloc(&d->alloc, parts_size);
         if (!parts) return 0;
-        for (int i = 0; i < count; i++) {
+        for (int i = 0; i < count && !bad; i++) {
             int n;
             size_t cap;
             char *r = replacement(d, f, true, &v->matches[i], &n, &cap);
-            parts[i].n = -1;
-            if (!r) continue;
+            if (!r) { bad = true; break; }
             if (used + (size_t)n > buf_cap) {
                 size_t nc = buf_cap ? buf_cap : 1024;
                 while (nc < used + (size_t)n) nc *= 2;
                 char *nb = bare__realloc(&d->alloc, buf, buf_cap, nc);
-                if (!nb) { bare__free(&d->alloc, r, cap); continue; }
+                if (!nb) { bare__free(&d->alloc, r, cap); bad = true; break; }
                 buf = nb;
                 buf_cap = nc;
             }
@@ -894,6 +938,16 @@ int bare__doc_replace_all(BareDoc *d, const BareFinder *f) {
             bare__free(&d->alloc, r, cap);
         }
     }
+    /* All or nothing: a part of the matches is never replaced. */
+    const char *why = finder && f->failed ? f->failed(f->user) : NULL;
+    if (!why && bad) why = NOT_VALID;
+    if (!why && v->matches_capped) why = TOO_MANY;
+    if (why) {
+        if (parts) bare__free(&d->alloc, parts, parts_size);
+        if (buf) bare__free(&d->alloc, buf, buf_cap);
+        replace_refused(d, why);
+        return 0;
+    }
     int rn = (int)strlen(v->replace), done = 0;
     bare__doc_begin(d, BARE__UNDO_OTHER);
     for (int i = count - 1; i >= 0; i--) {   /* from the end, so the earlier positions stay right */
@@ -901,7 +955,6 @@ int bare__doc_replace_all(BareDoc *d, const BareFinder *f) {
         const char *s = v->replace;
         int n = rn;
         if (rx) {
-            if (parts[i].n < 0) continue;
             s = buf + parts[i].at;
             n = parts[i].n;
         }
