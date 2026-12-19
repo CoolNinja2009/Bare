@@ -1486,6 +1486,8 @@ BareVec2 bare_mouse(void);              /* logical pixels, window coordinates */
  * down (toward the end of a page). Scroll boxes still scroll; this is for apps
  * that use the wheel themselves (zoom, a 3D camera). */
 BareVec2 bare_wheel(void);
+/* The width of str on one line in this style (logical pixels), for a column that fits its content. */
+float bare_text_width(const char *str, const BareTextStyle *style);
 /* The mouse's side buttons (Back and Forward, X1 and X2 on Windows) went down this frame. */
 bool bare_mouse_back(void);
 bool bare_mouse_forward(void);

@@ -238,6 +238,19 @@ BareText *bare__text_new(BareContext *ctx, const char *str, int len, const BareT
     return bare__text_runs(ctx, str, len, style, NULL, 0);
 }
 
+/* The width of the text on one line, as bare_text would draw it with this style (logical pixels). */
+float bare_text_width(const char *str, const BareTextStyle *style) {
+    BareContext *ctx = bare_ctx_current();
+    if (!ctx || !str || !str[0]) return 0;
+    BareTextStyle s = style ? *style : (BareTextStyle){ 0 };
+    s.nowrap = true;
+    s.ellipsis = false;
+    BareText *t = bare__text_new(ctx, str, (int)strlen(str), &s);
+    float w = 0;
+    for (int g = 0; t && g < t->glyph_count; g++) w += t->glyphs[g].advance;
+    return w;
+}
+
 /* Width of glyphs [first, end), not counting trailing spaces. */
 static float run_width(const BareText *t, int first, int end) {
     while (end > first && char_class(t, end - 1) != CH_OTHER && char_class(t, end - 1) != CH_HYPHEN) end--;

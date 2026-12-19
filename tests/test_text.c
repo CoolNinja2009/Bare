@@ -209,6 +209,18 @@ TEST(wrap_nowrap_keeps_one_line) {
     bare_ctx_end(ctx, NULL);
 }
 
+/* bare_text_width: one line, as drawn, at any scale; no wrap and no ellipsis (5 px per character at size 10). */
+TEST(text_width_is_one_line) {
+    fresh(false);
+    begin(2);
+    BareTextStyle st = { .font = fake, .size = 10, .ellipsis = true };
+    CHECK_NEAR(bare_text_width("abcd", &st), 20, 0.01f);
+    CHECK_NEAR(bare_text_width("aaa bbb ccc", &st), 55, 0.01f);
+    CHECK_NEAR(bare_text_width("", &st), 0, 0);
+    CHECK_NEAR(bare_text_width(NULL, &st), 0, 0);
+    bare_ctx_end(ctx, NULL);
+}
+
 TEST(wrap_empty_text_is_one_line) {
     fresh(false);
     begin(1);
@@ -748,6 +760,7 @@ int main(void) {
     RUN(wrap_newlines_and_empty_lines);
     RUN(wrap_nowrap_keeps_one_line);
     RUN(wrap_empty_text_is_one_line);
+    RUN(text_width_is_one_line);
     RUN(layout_text_size_from_content);
     RUN(layout_text_wraps_in_a_narrow_column);
     RUN(layout_text_shrinks_in_a_row_to_its_longest_word);
