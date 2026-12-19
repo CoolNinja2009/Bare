@@ -386,7 +386,7 @@ typedef struct BareKeyEv {
     int     text, len, cursor;  /* text: into ctx->in_text */
 } BareKeyEv;
 
-enum { BARE__IN_KEY, BARE__IN_TEXT, BARE__IN_COMPOSE, BARE__IN_ACTION };
+enum { BARE__IN_KEY, BARE__IN_TEXT, BARE__IN_COMPOSE, BARE__IN_ACTION, BARE__IN_SELECT };   /* SELECT: text..len, bytes */
 
 typedef struct BareKeyBinding { int key; uint8_t mods, action, editor; } BareKeyBinding;   /* editor: bare_editor only */
 
@@ -401,7 +401,7 @@ typedef struct BareFieldFrame {
 /* An element and its ancestors (innermost first), by ID. */
 typedef struct BareChain { BareId ids[BARE__MAX_DEPTH + 1]; int count; } BareChain;
 
-enum { BARE__PRESS_LEFT, BARE__PRESS_RIGHT, BARE__PRESS_COUNT };
+enum { BARE__PRESS_LEFT, BARE__PRESS_RIGHT, BARE__PRESS_MIDDLE, BARE__PRESS_COUNT };
 
 struct BareContext {
     BareAllocator alloc;
@@ -426,6 +426,7 @@ struct BareContext {
     BareCursor    cursor;
     bool          mouse_moved;       /* since the last frame ended */
     BareVec2      wheel;             /* bare_wheel: DOM deltas since the last frame ended */
+    uint8_t       side_pressed;      /* bit 0 Back, bit 1 Forward: pressed since the last frame ended */
     BareVec2      press_pos;         /* where the left button last went down */
     double        press_time;
     int           click_count;       /* 1, 2 (double click), 3 (triple) for the last press */

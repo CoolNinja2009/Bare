@@ -119,6 +119,19 @@ void bare_edit(BareId field, BareEditAction action) {
     if (k) k->key = action;
 }
 
+/* bare_edit_select(id, start, end) from the app: queued the same way, for a single-line or multiline field. */
+void bare_edit_select(BareId field, int start, int end) {
+    BareContext *ctx = bare_ctx_current();
+    if (!ctx || start < 0 || end < 0) return;
+    if (field && field != ctx->focus_id) bare__focus_set(ctx, field, 3);
+    if (!ctx->focus_id) return;
+    BareKeyEv *k = push(ctx, BARE__IN_SELECT);
+    if (k) {
+        k->text = start;
+        k->len = end;
+    }
+}
+
 /* ---- each frame ----------------------------------------------------------- */
 
 static void drop_front(BareContext *ctx, int n) {
@@ -196,7 +209,8 @@ void bare__focus_end(BareContext *ctx) {
     if (!ctx->focus_id || !(ctx->focus_kind & BARE__FOCUS_FIELD)) {   /* nothing to replay text into */
         int keep = 0;
         for (int i = 0; i < ctx->in_count; i++)
-            if (ctx->in[i].kind == BARE__IN_KEY || ctx->in[i].kind == BARE__IN_ACTION) ctx->in[keep++] = ctx->in[i];
+            if (ctx->in[i].kind == BARE__IN_KEY || ctx->in[i].kind == BARE__IN_ACTION || ctx->in[i].kind == BARE__IN_SELECT)
+                ctx->in[keep++] = ctx->in[i];
         ctx->in_count = keep;
         if (!keep) ctx->in_text_len = 0;
     }

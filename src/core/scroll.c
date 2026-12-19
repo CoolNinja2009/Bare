@@ -137,6 +137,7 @@ static void poke(BareContext *ctx, BareNode *n) {
  * after it; a touchpad's pixels move both, so the content follows the fingers. */
 void bare__scroll_wheel(BareContext *ctx, float dx, float dy, bool precise) {
     if (!ctx->mouse_in) return;
+    if (ctx->key_down[BARE_KEY_CTRL]) return;   /* Ctrl + wheel zooms (the app reads bare_wheel), as in browsers */
     if (ctx->key_down[BARE_KEY_SHIFT] && dx == 0) {   /* Shift + wheel scrolls sideways */
         dx = -dy;
         dy = 0;

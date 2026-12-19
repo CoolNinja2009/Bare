@@ -101,6 +101,18 @@ TEST(touchpad_pixels_scroll_at_once_and_clamp_to_the_content) {
     reset();
 }
 
+TEST(ctrl_and_the_wheel_leave_the_scroll_to_the_app) {
+    list_ui(10);
+    move(50, 50);
+    key(BARE_KEY_CTRL, true);
+    wheel(0, -50, true);
+    CHECK_NEAR(list_ui(10).box.scroll.y, 0, 0.01);
+    key(BARE_KEY_CTRL, false);
+    wheel(0, -50, true);
+    CHECK_NEAR(list_ui(10).box.scroll.y, 50, 0.01);
+    reset();
+}
+
 TEST(a_notch_glides_to_its_target_then_rests) {
     list_ui(10);
     move(50, 50);
@@ -529,5 +541,6 @@ int main(void) {
     RUN(the_scrollbar_shows_while_scrolling_then_fades);
     RUN(dragging_the_thumb_scrolls_and_blocks_whats_under_it);
     RUN(scrollbars_stay_out_of_the_layout);
+    RUN(ctrl_and_the_wheel_leave_the_scroll_to_the_app);
     return test_report();
 }

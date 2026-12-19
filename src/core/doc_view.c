@@ -347,6 +347,8 @@ static void keys(View *w, BareDocCmd *c) {
             set_comp(w, ctx->in_text + k->text, k->len, k->cursor);
         } else if (k->kind == BARE__IN_ACTION) {
             act(w, c, (BareEditAction)k->key, false);
+        } else if (k->kind == BARE__IN_SELECT) {
+            continue;   /* plain fields only */
         } else {
             bool extend;
             BareEditAction a = bare__edit_lookup(ctx, k->key, k->mods, &extend);

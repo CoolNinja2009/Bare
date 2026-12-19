@@ -11,7 +11,8 @@
 #include <string.h>
 
 static int press_slot(int button) {
-    return button == BARE_MOUSE_LEFT ? BARE__PRESS_LEFT : button == BARE_MOUSE_RIGHT ? BARE__PRESS_RIGHT : -1;
+    return button == BARE_MOUSE_LEFT ? BARE__PRESS_LEFT : button == BARE_MOUSE_RIGHT ? BARE__PRESS_RIGHT
+         : button == BARE_MOUSE_MIDDLE ? BARE__PRESS_MIDDLE : -1;
 }
 
 static void chain_at(const BareContext *ctx, BareVec2 p, BareChain *out) {
@@ -46,6 +47,7 @@ static void count_click(BareContext *ctx, BareVec2 p, double t) {
 static void button(BareContext *ctx, int b, bool down, BareVec2 p, double t) {
     ctx->mouse = p;
     ctx->mouse_in = true;
+    if (down && (b == BARE_MOUSE_BACK || b == BARE_MOUSE_FORWARD)) ctx->side_pressed |= b == BARE_MOUSE_BACK ? 1 : 2;
     int s = press_slot(b);
     if (s < 0) return;
     if (down) {
@@ -141,6 +143,8 @@ bool bare__input_end(BareContext *ctx) {
     if (top != ctx->hover_top) again = true;
     ctx->mouse_moved = false;
     ctx->wheel = (BareVec2){ 0, 0 };
+    if (ctx->side_pressed) again = true;
+    ctx->side_pressed = 0;
     ctx->press_new = false;
     ctx->press_began.count = 0;
     for (int s = 0; s < BARE__PRESS_COUNT; s++) {
@@ -164,6 +168,16 @@ BareCursor bare_ctx_cursor(const BareContext *ctx) {
 BareVec2 bare_mouse(void) {
     BareContext *ctx = bare_ctx_current();
     return ctx ? ctx->mouse : (BareVec2){ 0, 0 };
+}
+
+bool bare_mouse_back(void) {
+    BareContext *ctx = bare_ctx_current();
+    return ctx && (ctx->side_pressed & 1);
+}
+
+bool bare_mouse_forward(void) {
+    BareContext *ctx = bare_ctx_current();
+    return ctx && (ctx->side_pressed & 2);
 }
 
 BareVec2 bare_wheel(void) {

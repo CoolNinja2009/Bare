@@ -160,6 +160,35 @@ TEST(right_click) {
     reset();
 }
 
+TEST(middle_click) {
+    ui();
+    button(BARE_MOUSE_MIDDLE, true, 50, 120);
+    button(BARE_MOUSE_MIDDLE, false, 50, 120);
+    Ui u = ui();
+    CHECK(u.over.middle_clicked && !u.over.clicked && !u.over.right_clicked && !u.over.pressed);
+    u = ui();
+    CHECK(!u.over.middle_clicked);   /* once */
+    reset();
+}
+
+TEST(side_buttons_for_one_frame) {
+    ui();
+    button(BARE_MOUSE_BACK, true, 50, 120);
+    button(BARE_MOUSE_BACK, false, 50, 120);
+    begin();
+    CHECK(bare_mouse_back() && !bare_mouse_forward());
+    end();
+    CHECK(again);
+    begin();
+    CHECK(!bare_mouse_back());
+    end();
+    button(BARE_MOUSE_FORWARD, true, 50, 120);
+    begin();
+    CHECK(bare_mouse_forward() && !bare_mouse_back());
+    end();
+    reset();
+}
+
 TEST(rounded_corners_miss) {
     for (int f = 0; f < 2; f++) {
         begin();
@@ -371,6 +400,8 @@ int main(void) {
     RUN(click_goes_to_the_common_ancestor);
     RUN(press_outside_then_release_inside_does_not_click);
     RUN(right_click);
+    RUN(middle_click);
+    RUN(side_buttons_for_one_frame);
     RUN(rounded_corners_miss);
     RUN(passthrough_lets_the_mouse_through_but_not_its_children);
     RUN(clipped_children_cant_be_hit_outside_the_clip);

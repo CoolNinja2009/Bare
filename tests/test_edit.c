@@ -161,6 +161,16 @@ TEST(backspace_and_delete_remove_whole_code_points) {
     CHECK(strcmp(buf, "xy") == 0 && caret() == 1);
 }
 
+TEST(the_app_selects_a_range) {
+    field("report.final.txt");
+    bare_edit_select(BARE_ID("f"), 0, 12);   /* the name without its extension */
+    frame();
+    CHECK(anchor() == 0 && caret() == 12);
+    bare_edit_select(BARE_ID("f"), 3, 99);   /* past the end: up to the end */
+    frame();
+    CHECK(anchor() == 3 && caret() == 16);
+}
+
 TEST(arrows_move_by_code_point_and_collapse_selections) {
     field("a\xC3\xA9z");
     set_caret(0);
@@ -738,6 +748,7 @@ TEST(a_click_mid_frame_drops_the_old_fields_keys) {
 int main(void) {
     RUN(typed_text_lands_at_the_caret);
     RUN(backspace_and_delete_remove_whole_code_points);
+    RUN(the_app_selects_a_range);
     RUN(arrows_move_by_code_point_and_collapse_selections);
     RUN(word_jumps_follow_the_platform);
     RUN(home_is_smart_and_end_goes_to_the_end);

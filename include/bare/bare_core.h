@@ -254,7 +254,7 @@ typedef enum BareEventKind {
     BARE_EVENT_FILE_DROPPED    /* a file dropped on the window: as.file.path (request 0) */
 } BareEventKind;
 
-enum { BARE_MOUSE_LEFT = 1, BARE_MOUSE_MIDDLE = 2, BARE_MOUSE_RIGHT = 3 };
+enum { BARE_MOUSE_LEFT = 1, BARE_MOUSE_MIDDLE = 2, BARE_MOUSE_RIGHT = 3, BARE_MOUSE_BACK = 4, BARE_MOUSE_FORWARD = 5 };
 
 /* Logical pixels one wheel notch scrolls (Chrome on Windows: 100). */
 #define BARE_WHEEL_NOTCH 100.0f

@@ -924,6 +924,7 @@ typedef struct BareState {
     bool clicked;               /* pressed and released over it (this frame); widgets: or Space / Enter while focused */
     bool double_clicked;        /* the click was the second of a double click (clicked is true too) */
     bool right_clicked;
+    bool middle_clicked;        /* pressed and released over it with the middle button (this frame) */
     bool focused;               /* it has keyboard focus */
     bool changed;               /* bare_input: the text was edited this frame */
     bool submitted;             /* bare_input: Enter in a single-line field (this frame) */
@@ -1082,6 +1083,8 @@ typedef enum BareEditAction {
 enum { BARE_MOD_SHIFT = 1, BARE_MOD_CTRL = 2, BARE_MOD_ALT = 4, BARE_MOD_SUPER = 8, BARE_MOD_SHORTCUT = 16 };
 
 void   bare_edit(BareId field, BareEditAction action);   /* field 0 = the focused one; runs when it's next declared */
+/* Selects bytes start..end of a field's text (the caret at end), as bare_edit runs: when the field is next declared. */
+void   bare_edit_select(BareId field, int start, int end);
 /* Binds key + mods (exactly) to an action in every field, replacing what it
  * did; BARE_EDIT_NONE unbinds it. Movements bound this way also select with Shift. */
 void   bare_edit_bind(int key, int mods, BareEditAction action);
@@ -1483,6 +1486,9 @@ BareVec2 bare_mouse(void);              /* logical pixels, window coordinates */
  * down (toward the end of a page). Scroll boxes still scroll; this is for apps
  * that use the wheel themselves (zoom, a 3D camera). */
 BareVec2 bare_wheel(void);
+/* The mouse's side buttons (Back and Forward, X1 and X2 on Windows) went down this frame. */
+bool bare_mouse_back(void);
+bool bare_mouse_forward(void);
 
 /* Keys by what they type on the user's keyboard layout (Ctrl+Z is Z on
  * AZERTY too); left and right modifiers count as one. */

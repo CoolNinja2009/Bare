@@ -130,6 +130,9 @@ static void keys(BareContext *ctx, BareEditCtx *e) {
             bare__edit_set_comp(e, ctx->in_text + k->text, k->len, k->cursor);
         } else if (k->kind == BARE__IN_ACTION) {
             bare__edit_run(e, (BareEditAction)k->key, false);
+        } else if (k->kind == BARE__IN_SELECT) {
+            int a = k->text < e->len ? k->text : e->len, c = k->len < e->len ? k->len : e->len;
+            bare__edit_select(e, a, c, false);
         } else {
             bool extend;
             BareEditAction a = bare__edit_lookup(ctx, k->key, k->mods, &extend);
