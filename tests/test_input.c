@@ -171,6 +171,19 @@ TEST(middle_click) {
     reset();
 }
 
+TEST(right_press_until_release) {
+    ui();
+    button(BARE_MOUSE_RIGHT, true, 50, 120);
+    Ui u = ui();
+    CHECK(u.over.right_pressed && !u.over.pressed && !u.over.right_clicked);
+    u = ui();
+    CHECK(u.over.right_pressed);   /* while the button stays down */
+    button(BARE_MOUSE_RIGHT, false, 50, 120);
+    u = ui();
+    CHECK(!u.over.right_pressed && u.over.right_clicked);
+    reset();
+}
+
 TEST(side_buttons_for_one_frame) {
     ui();
     button(BARE_MOUSE_BACK, true, 50, 120);
@@ -401,6 +414,7 @@ int main(void) {
     RUN(press_outside_then_release_inside_does_not_click);
     RUN(right_click);
     RUN(middle_click);
+    RUN(right_press_until_release);
     RUN(side_buttons_for_one_frame);
     RUN(rounded_corners_miss);
     RUN(passthrough_lets_the_mouse_through_but_not_its_children);

@@ -165,6 +165,7 @@ BareState bare__state_of(BareContext *ctx, int index) {
     s.clicked = bare__chain_has(&ctx->clicked[BARE__PRESS_LEFT], e->id);
     s.double_clicked = s.clicked && ctx->click_count == 2;
     s.right_clicked = bare__chain_has(&ctx->clicked[BARE__PRESS_RIGHT], e->id);
+    s.right_pressed = bare__chain_has(&ctx->press[BARE__PRESS_RIGHT], e->id);
     s.middle_clicked = bare__chain_has(&ctx->clicked[BARE__PRESS_MIDDLE], e->id);
     s.focused = e->id == ctx->focus_id;
     if (ctx->a11y_click && e->id == ctx->a11y_click) {   /* a screen reader pressed it */

@@ -924,6 +924,7 @@ typedef struct BareState {
     bool clicked;               /* pressed and released over it (this frame); widgets: or Space / Enter while focused */
     bool double_clicked;        /* the click was the second of a double click (clicked is true too) */
     bool right_clicked;
+    bool right_pressed;         /* a right button press started on it and the button is still down (a right drag) */
     bool middle_clicked;        /* pressed and released over it with the middle button (this frame) */
     bool focused;               /* it has keyboard focus */
     bool changed;               /* bare_input: the text was edited this frame */
