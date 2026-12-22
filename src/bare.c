@@ -3,8 +3,8 @@
 #include "bare/bare_backend.h"
 #include "backend/record.h"
 #include "beater.h"
-#ifdef _WIN32
 #include "backend/uia.h"
+#ifdef _WIN32
 #include "backend/contrast.h"
 #endif
 #include <math.h>
@@ -62,19 +62,19 @@ static struct {
     int           backdrop_w, backdrop_h;
     bool          no_snapshot;        /* BareWindowOptions.no_snapshot */
     char          beater_path[1024];  /* the Beater's snapshot; empty = off */
-#ifdef _WIN32
-    BareUia      *uia;                /* screen readers (UI Automation) */
+#ifdef BARE_SCREEN_READER
+    BareUia      *uia;                /* screen readers (UI Automation, AT-SPI) */
 #endif
 } app;
 
 /* Screen readers: what they asked for goes in before the frame, the new tree out after it. */
 static void a11y_begin(void) {
-#ifdef _WIN32
+#ifdef BARE_SCREEN_READER
     bare__uia_frame_begin(app.uia);
 #endif
 }
 static void a11y_end(void) {
-#ifdef _WIN32
+#ifdef BARE_SCREEN_READER
     bare__uia_frame_end(app.uia);
 #endif
 }
@@ -178,9 +178,9 @@ static bool window_open(int width, int height, const char *title, unsigned flags
     }
     bare_ctx_make_current(app.ctx);
     bare_ctx_set_clipboard(app.ctx, clip_get, clip_set, NULL);
-#ifdef _WIN32
+#ifdef BARE_SCREEN_READER
     if (app.platform.native)
-        app.uia = bare__uia_start(app.platform.native(app.platform.self, BARE_NATIVE_HWND), app.ctx,
+        app.uia = bare__uia_start(app.platform.native(app.platform.self, BARE_SCREEN_READER), app.ctx,
                                   app.platform.wake, app.platform.self);
 #endif
     app.platform.window_size(app.platform.self, &app.width, &app.height, &app.scale);
@@ -635,7 +635,7 @@ void bare_run(void (*frame)(void *user), void *user) {
 void bare_quit(void) {
     if (!app.open) return;
     if (app.in_frame) bare_ctx_end(app.ctx, NULL);
-#ifdef _WIN32
+#ifdef BARE_SCREEN_READER
     bare__uia_stop(app.uia);
 #endif
     bare__pictures_stop();
