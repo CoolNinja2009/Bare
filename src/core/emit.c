@@ -151,6 +151,11 @@ static void emit_glass(BareContext *ctx, int index, BareRect r, int *last_glass_
     gc->merge = g->merge * s;
     gc->zoom = g->zoom > 0 ? g->zoom : 1.0f;
     gc->light = g->light * 0.017453293f;
+    gc->fade = g->fade * s;
+    gc->level = g->level;
+    gc->slosh = g->slosh * s;
+    gc->ripple = g->ripple * s;
+    gc->liquid = color_f(g->liquid, 1.0f);
     gc->amount = e->glass_amount;
     gc->tint = color_f(g->tint, 1.0f);
     gc->opacity = e->opacity;

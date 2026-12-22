@@ -216,7 +216,13 @@ typedef struct BareGlass {
     float merge;          /* melt into neighbouring glass siblings within this many pixels (default 0) */
     float zoom;           /* magnifies what's behind, like a loupe (default 1) */
     float light;          /* turns the light catching the rim, degrees clockwise from the top left (default 0) */
+    float fade;           /* the glass dissolves over this many pixels at its bottom edge, for a bar over a list (default 0) */
     BareColor tint;       /* alpha = strength */
+    /* The glass can hold a liquid. level is how full it is, from 0 (none) to 1. The surface moves by slosh pixels at the
+     * walls, up on the left and down on the right, and by ripple pixels at both walls against the middle: change them
+     * each frame for a wave. None of the four is animated by .animate. */
+    float level, slosh, ripple;
+    BareColor liquid;     /* alpha = strength */
 } BareGlass;
 
 #define BARE_GLASS          ((BareGlass){ .refraction = 1.0f })

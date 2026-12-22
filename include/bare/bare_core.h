@@ -83,6 +83,9 @@ typedef struct BareGlassCmd {
     float      refraction, depth, blur, dispersion, shine, merge;   /* pixels where relevant */
     float      zoom;               /* magnification of the backdrop about each shape's centre */
     float      light;              /* rim light direction, radians clockwise from the top left */
+    float      fade;               /* the lowest pixels dissolve over this height */
+    float      level, slosh, ripple;   /* the liquid in the glass: how full (0..1), and its waves in pixels */
+    BareColorF liquid;
     float      amount;             /* 0..1: how much glass there is (fading in or out); shadow excluded */
     BareColorF tint;
     float      shadow[4];          /* offset x, offset y, blur, spread */

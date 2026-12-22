@@ -783,6 +783,16 @@ Presets: `BARE_GLASS` (clear, Apple style) and `BARE_GLASS_FROSTED` (blurry, lik
            .tint = BARE_RGBA(255, 255, 255, 20) }
 ```
 
+Glass can also hold a liquid. `.level` is the fullness (0 to 1), and `.liquid` is its colour with the strength in
+the alpha. `.slosh` and `.ripple` are the heights in pixels of two standing waves on its surface: change them each
+frame, for example with a damped spring, and set them to 0 when the liquid is still. `.fade` lets the lower edge of a
+piece of glass go out over that number of pixels, for a header that lies over scrolled content.
+
+```c
+bare_box(.width = 220, .height = 600, .radius = 20,
+         .glass = { .level = 0.6f, .slosh = wave, .liquid = BARE_RGBA(90, 200, 120, 50) });
+```
+
 **Glass in motion:** with `.animate`, every glass setting animates like the rest of the look, and so does turning glass
 on and off: it condenses out of what's behind it and dissolves back into it. A control can turn to glass only while it's
 held, the way a switch's knob lifts off its track:

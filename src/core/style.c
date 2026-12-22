@@ -127,7 +127,7 @@ static float def(float v, float fallback) {
 /* Glass is on when any field is set; the rest then take their defaults. */
 bool bare__resolve_glass(BareGlass *g) {
     bool on = g->refraction != 0 || g->depth != 0 || g->blur != 0 || g->dispersion != 0 ||
-              g->shine != 0 || g->merge != 0 || g->zoom != 0 || g->light != 0 || g->tint.a != 0;
+              g->shine != 0 || g->merge != 0 || g->zoom != 0 || g->light != 0 || g->fade != 0 || g->level != 0 || g->tint.a != 0;
     if (!on) return false;
     g->refraction = def(g->refraction, 1.0f);
     g->depth = def(g->depth, 20.0f);
