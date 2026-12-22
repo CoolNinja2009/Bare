@@ -49,6 +49,7 @@ static struct {
     BareTextInputKind text_input;     /* what the platform was last told */
     BareRect      text_rect;
     BareEvent     events[MAX_EVENTS];
+    int           event_at, event_n;  /* events[event_at] is the next one: a chord can leave some for the next frame */
     BareId        chosen_id;          /* a file dialog's answer, shown for one frame */
     char          chosen[4096];
     int           chosen_frames;
@@ -556,8 +557,21 @@ bool bare_frame(void) {
         double now = app.platform.time(app.platform.self) - app.start;
         wait = wake > now ? wake - now : 0.0;
     }
-    int n = app.platform.poll_events(app.platform.self, app.events, MAX_EVENTS, wait);
-    for (int i = 0; i < n; i++) apply(&app.events[i]);
+    if (app.event_at >= app.event_n) {
+        app.event_n = app.platform.poll_events(app.platform.self, app.events, MAX_EVENTS, wait);
+        app.event_at = 0;
+    }
+    /* A slow frame can get all of Ctrl+C at once: Ctrl down, C, Ctrl up. The code of the frame asks for Ctrl later, so the
+     * end of a chord and the events after it wait for the next frame. */
+    for (bool pressed = false; app.event_at < app.event_n; app.event_at++) {
+        const BareEvent *e = &app.events[app.event_at];
+        bool key = e->kind == BARE_EVENT_KEY, down = key && e->as.key.down;
+        bool modifier = key && (e->as.key.key == BARE_KEY_CTRL || e->as.key.key == BARE_KEY_SHIFT || e->as.key.key == BARE_KEY_ALT ||
+                                e->as.key.key == BARE_KEY_SUPER);
+        if (modifier && pressed) { app.dirty = true; break; }
+        if ((down && !modifier) || e->kind == BARE_EVENT_MOUSE_BUTTON) pressed = true;
+        apply(e);
+    }
     if (app.quit) return false;
     if (app.script) play_script();
 
