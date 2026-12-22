@@ -13,6 +13,9 @@ option(BARE_DEFAULT_FONT "Embed the default fonts (Inter in five faces and JetBr
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_compile_definitions(_GNU_SOURCE)   # the C11 mode without extensions hides readlink, localtime_r and others
+endif()
 
 # Put every executable in build/bin (only when Bare is the top-level project:
 # an app including Bare decides where its own files go).

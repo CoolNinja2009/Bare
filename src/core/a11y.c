@@ -441,6 +441,7 @@ void bare_ctx_a11y_act(BareContext *ctx, BareId id, BareA11yAction action, const
     case BARE_A11Y_SET_TEXT:
         if (copy_text(ctx, &ctx->a11y_text, &ctx->a11y_text_size, text)) ctx->a11y_text_id = id;
         break;
+    case BARE_A11Y_SET_VALUE: break;   /* it has a number: bare_ctx_a11y_set_value */
     case BARE_A11Y_SHOW:   /* the hits are still last frame's */
         for (int i = 0; i < ctx->hit_count; i++)
             if (ctx->hits[i].id == id) { bare__scroll_into_view(ctx, i); bare__want_frame_at(ctx, ctx->time); break; }
