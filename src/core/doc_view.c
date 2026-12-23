@@ -30,6 +30,8 @@
 #define CACHE      128        /* line layouts kept per frame */
 #define HL_BUDGET  200000     /* lines highlighted per frame while catching up */
 #define BRACKET_LINES 3000    /* how far bracket matching looks */
+#define MARK_W     3.0f       /* the bar of a line mark */
+#define MARK_LANE  8.0f       /* the room for it without line numbers */
 
 typedef struct Cached { int line; uint64_t version; BareText *t; } Cached;
 
@@ -628,6 +630,8 @@ static BareTextDeco *deco_for(View *w, int l, int len, bool focused, bool caret_
     return dc;
 }
 
+static void draw_marks(View *w, float sx, int first, int last);
+
 static void draw_lines(View *w, BareNode *node, bool focused, float vis_h, const char *file, int fline) {
     BareContext *ctx = w->ctx;
     BareDoc *d = w->d;
@@ -739,7 +743,31 @@ static void draw_lines(View *w, BareNode *node, bool focused, float vis_h, const
         }
         bare_close_();
     }
+    if (in->marks && w->gutter > 0) draw_marks(w, sx, first, last);
     bare_close_();
+}
+
+/* The bars of the line marks in lines first..last, in the content's coordinates. With line numbers they stand
+ * between the numbers and the text. */
+static void draw_marks(View *w, float sx, int first, int last) {
+    const BareEditor *in = w->in;
+    if (last >= w->d->count) last = w->d->count - 1;
+    float x = sx + (in->line_numbers ? w->gutter - w->charw * 0.5f - MARK_W * 0.5f : 1);
+    for (int i = 0; i < in->mark_count; i++) {
+        const BareLineMark *m = &in->marks[i];
+        if (m->line > last + 1) break;
+        if (m->count <= 0) {   /* lines are gone here: a short flat bar on the boundary */
+            if (m->line < first || m->line < 0 || m->line > w->d->count) continue;
+            bare_box(.position = BARE_ABSOLUTE, .x = x, .y = line_y(w, m->line) - 1.5f, .width = MARK_W * 2.5f, .height = 3,
+                     .radius = 1.5f, .color = m->color, .passthrough = true);
+            continue;
+        }
+        int a = m->line < first ? first : m->line, b = m->line + m->count - 1 > last ? last : m->line + m->count - 1;
+        if (b < a) continue;
+        float y = line_y(w, a);
+        bare_box(.position = BARE_ABSOLUTE, .x = x, .y = y, .width = MARK_W, .height = line_y(w, b + 1) - y,
+                 .color = m->color, .passthrough = true);
+    }
 }
 
 /* ---- the find bar ------------------------------------------------------------------------------ */
@@ -862,6 +890,19 @@ static void mini_paint(View *w, int first, int pw, int ph, float scale, BareColo
     memset(px, 0, (size_t)pw * (size_t)ph * 4);
     int tab = w->st.tab_size > 0 ? w->st.tab_size : 4;
     float lh = MM_LINE * scale;
+    int edge = (int)ceilf(2 * scale);
+    for (int i = 0; i < w->in->mark_count && w->in->marks; i++) {   /* under the text: a tint, and a solid edge at the left */
+        const BareLineMark *m = &w->in->marks[i];
+        int y0 = (int)((float)(m->line - first) * lh);
+        int y1 = m->count > 0 ? (int)((float)(m->line - first + m->count) * lh) : y0 + (int)ceilf(scale);
+        if (y0 >= ph) break;
+        for (int y = y0 < 0 ? 0 : y0; y < y1 && y < ph; y++)
+            for (int x = 0; x < pw; x++) {
+                uint8_t *p = px + ((size_t)y * (size_t)pw + (size_t)x) * 4;
+                p[0] = m->color.r; p[1] = m->color.g; p[2] = m->color.b;
+                p[3] = m->count <= 0 ? 150 : x < edge ? 230 : 64;
+            }
+    }
     for (int l = first; l < w->d->count; l++) {
         int y0 = (int)((float)(l - first) * lh), y1 = (int)((float)(l - first + 1) * lh);
         if (y0 >= ph) break;
@@ -886,7 +927,13 @@ static void mini_paint(View *w, int first, int pw, int ph, float scale, BareColo
                 for (int y = y0; y < y1; y++)
                     for (int x = x0; x < x1; x++) {
                         uint8_t *p = px + ((size_t)y * (size_t)pw + (size_t)x) * 4;
-                        p[0] = cc.r; p[1] = cc.g; p[2] = cc.b; p[3] = 170;
+                        if (!p[3]) { p[0] = cc.r; p[1] = cc.g; p[2] = cc.b; p[3] = 170; continue; }
+                        /* over the tint of a mark: straight alpha "over" */
+                        int under = p[3] * (255 - 170) / 255, a = 170 + under;
+                        p[0] = (uint8_t)((cc.r * 170 + p[0] * under) / a);
+                        p[1] = (uint8_t)((cc.g * 170 + p[1] * under) / a);
+                        p[2] = (uint8_t)((cc.b * 170 + p[2] * under) / a);
+                        p[3] = (uint8_t)a;
                     }
             }
             col += c == '\t' ? tab - col % tab : 1;
@@ -946,6 +993,11 @@ static void mini_draw(View *w, const BareNode *node, BareId mm, float mw, BareCo
         key = bare__hash_u64(key, (uint64_t)text.r << 24 | (uint64_t)text.g << 16 | (uint64_t)text.b << 8 | text.a);
         key = bare__hash_u64(key, (uint64_t)(uintptr_t)w->in->spans ^ (uint64_t)(uintptr_t)w->in->highlight);
         if (!w->in->spans && w->in->highlight) key = bare__hash_u64(key, (uint64_t)w->d->hl_valid);
+        for (int i = 0; i < w->in->mark_count && w->in->marks; i++) {
+            const BareLineMark *m = &w->in->marks[i];
+            key = bare__hash_u64(key, (uint64_t)(uint32_t)m->line << 32 | (uint32_t)m->count);
+            key = bare__hash_u64(key, (uint64_t)m->color.r << 16 | (uint64_t)m->color.g << 8 | m->color.b);
+        }
         bool remake = !v->mm_image || v->mm_ctx != ctx || pw != v->mm_w || ph != v->mm_h;
         size_t need = (size_t)pw * (size_t)ph * 4;
         if (remake || key != v->mm_key) {
@@ -974,6 +1026,83 @@ static void mini_draw(View *w, const BareNode *node, BareId mm, float mw, BareCo
                      .passthrough = true);
         bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = g.top, .width = mw, .height = g.size,
                  .color = alpha(ctx->theme.text, 24), .passthrough = true);
+    }
+    bare_close_();
+}
+
+/* ---- the overview strip ------------------------------------------------------------------------- */
+
+/* The whole document, squeezed to the strip's height (a short one keeps its real height, so its marks stand next to
+ * their lines): the marks, and the visible part as a rectangle. A press or a drag scrolls there. */
+#define OV_WIDTH 10.0f
+
+static float over_height(const View *w, const BareNode *node, float h) {
+    float doc = (float)total_rows(w) * w->lh;
+    return node && doc < h ? fmaxf(doc, 1) : h;
+}
+
+static void over_input(View *w, BareNode *node, BareId ov, bool was_focused) {
+    BareContext *ctx = w->ctx;
+    BareDocView *v = w->v;
+    int on = bare__store_find(ctx, ov);
+    const BareNode *onode = on >= 0 ? &ctx->store.nodes[on] : NULL;
+    if (!node || !onode || onode->rect.h <= 0) return;
+    bool began = ctx->press_new && bare__chain_has(&ctx->press_began, ov);
+    bool held = ctx->held[BARE__PRESS_LEFT] && bare__chain_has(&ctx->press[BARE__PRESS_LEFT], ov);
+    if (!began && !held) return;
+    float h = over_height(w, node, onode->rect.h), doc = (float)total_rows(w) * w->lh;
+    if (doc <= 0) return;
+    float k = doc / h, size = node->view.y / k, top = node->scroll.y / k;
+    float my = (began ? ctx->press_pos.y : ctx->mouse.y) - onode->rect.y;
+    if (began) v->mm_grab = my >= top && my < top + size ? my - top : size * 0.5f;
+    float sy = fminf(fmaxf((my - v->mm_grab) * k, 0), fmaxf(node->content.y - node->view.y, 0));
+    node->scroll.y = node->scroll_to.y = sy;
+    node->scroll_v.y = 0;
+    if (began && was_focused) bare__focus_set(ctx, v->area, 1);
+}
+
+static void over_draw(View *w, const BareNode *node, BareId ov, BareColor bg, const char *file, int line) {
+    BareContext *ctx = w->ctx;
+    int on = bare__store_find(ctx, ov);
+    float box_h = on >= 0 ? ctx->store.nodes[on].rect.h : 0;   /* last frame's size */
+    BareBox box;
+    memset(&box, 0, sizeof box);
+    box.id = ov;
+    box.width = OV_WIDTH;
+    box.height = BARE_GROW;
+    box.color = bg;
+    box.clip = true;
+    bare_open_(&box, file, line);
+    float h = over_height(w, node, box_h), doc = (float)total_rows(w) * w->lh;
+    int n = (int)ceilf(h);
+    if (n > 0 && n <= 16384 && doc > 0) {
+        /* One colour for each pixel row, then a box for each run: thousands of marks stay a few boxes. */
+        BareColor *row = w->in->marks && w->in->mark_count > 0 ? bare__arena_alloc(&ctx->frame, sizeof *row * (size_t)n, 4) : NULL;
+        if (row) {
+            memset(row, 0, sizeof *row * (size_t)n);
+            for (int i = 0; i < w->in->mark_count; i++) {
+                const BareLineMark *m = &w->in->marks[i];
+                if (m->line < 0 || m->line > w->d->count) continue;
+                int end = m->line + (m->count > 0 ? m->count : 0);
+                if (end > w->d->count) end = w->d->count;
+                int a = (int)((float)row_of(w, m->line) * w->lh / doc * h), b = (int)ceilf((float)row_of(w, end) * w->lh / doc * h);
+                if (a > n - 3) a = n - 3;
+                if (a < 0) a = 0;
+                if (b < a + 3) b = a + 3;   /* one line must be seen */
+                for (int y = a; y < b && y < n; y++) row[y] = m->color;
+            }
+            for (int y = 0; y < n;) {
+                int e = y + 1;
+                while (e < n && !memcmp(&row[e], &row[y], sizeof *row)) e++;
+                if (row[y].a)
+                    bare_box(.position = BARE_ABSOLUTE, .x = 2, .y = (float)y, .width = OV_WIDTH - 4, .height = (float)(e - y),
+                             .color = row[y], .passthrough = true);
+                y = e;
+            }
+        }
+        if (node && node->view.y > 0 && node->view.y < doc)
+            bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = node->scroll.y / doc * h, .width = OV_WIDTH,
+                     .height = fmaxf(node->view.y / doc * h, 8), .color = alpha(ctx->theme.text, 36), .passthrough = true);
     }
     bare_close_();
 }
@@ -1035,6 +1164,7 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
     v->area = bare__hash_str(id, "bare.editor.area");
     v->self = id;
     BareId mm = in->minimap ? bare__hash_str(id, "bare.editor.minimap") : 0;
+    BareId ov = in->overview ? bare__hash_str(id, "bare.editor.overview") : 0;
     if (ctx->focus_id == id) bare__focus_set(ctx, v->area, ctx->focus_how);   /* bare_focus / bare_edit by the editor's id */
     int an = bare__store_find(ctx, v->area);
     BareNode *node = an >= 0 ? &ctx->store.nodes[an] : NULL;
@@ -1066,7 +1196,7 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
     int digits = 1;
     for (int n = doc->count; n >= 10; n /= 10) digits++;
     if (digits < 3) digits = 3;
-    w->gutter = in->line_numbers ? (float)(digits + 2) * w->charw : 0;
+    w->gutter = in->line_numbers ? (float)(digits + 2) * w->charw : in->mark_lane ? MARK_LANE : 0;
     {
         BareBox q = box, rs;   /* the style's padding: the outer box's own is zero */
         q.padding = 0;
@@ -1094,6 +1224,7 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
     }
     rows_ready(w);
     if (mm) mini_input(w, node, mm, v->focused);
+    if (ov) over_input(w, node, ov, v->focused);
 
     /* input */
     bool focused = ctx->focus_id == v->area;
@@ -1181,7 +1312,7 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
             area.a11y.value = value;
         }
     }
-    if (mm) {   /* a row: the text area, then the minimap */
+    if (mm || ov) {   /* a row: the text area, then the minimap and the overview */
         BareBox row;
         memset(&row, 0, sizeof row);
         row.dir = BARE_ROW;
@@ -1198,11 +1329,11 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
         draw_lines(w, node, focused, vis_h, file, line);
         bare_close_();
     }
-    if (mm) {
+    if (mm)
         mini_draw(w, node, mm, in->minimap_width > 0 ? in->minimap_width : MM_WIDTH, alpha(ctx->theme.text, 6), file,
                   line);
-        bare_close_();
-    }
+    if (ov) over_draw(w, node, ov, alpha(ctx->theme.text, 10), file, line);
+    if (mm || ov) bare_close_();
     if (focused) {
         ctx->focus_declared = true;
         ctx->ti_kind = BARE_TEXT_INPUT_MULTILINE;

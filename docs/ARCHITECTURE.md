@@ -426,7 +426,8 @@ line number, so no states are kept) or else with `.highlight` and its per-line e
 "replace all" makes every replacement from the text as it was before it changes the text, in one undo step. The
 minimap is a box at the right of the text area: an RGBA picture (nearest sampling, so a box at half a pixel stays
 sharp) made again only when the document version, `.spans_version`, the first line shown, the size or the colours
-change. The text area has `BARE_ROLE_EDIT` with `.label` and the caret line (1 KB at most) as its value.
+change. `.marks` tint its rows, and their hash is part of that key; the overview strip beside it is plain boxes, one
+for each mark, at least 3 px high. The text area has `BARE_ROLE_EDIT` with `.label` and the caret line (1 KB at most) as its value.
 
 ## 9. Draw commands (`emit.c`)
 

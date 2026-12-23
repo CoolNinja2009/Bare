@@ -761,6 +761,56 @@ TEST(the_minimap_takes_only_its_width_and_scrolls) {
     bare_doc_free(d);
 }
 
+TEST(marks_tint_the_minimap_and_the_overview_scrolls) {
+    fresh();
+    char *s = malloc(1000 * 20);
+    CHECK(s);
+    int k = 0;
+    for (int i = 0; i < 1000; i++) k += sprintf(s + k, "%d word\n", i);
+    BareDoc *d = bare_doc_create();
+    bare_doc_set_text(d, s, k);
+    free(s);
+    BareLineMark marks[3] = { { 10, 5, { 0, 200, 0, 255 } }, { 40, 0, { 200, 0, 0, 255 } }, { 998, 2, { 0, 0, 200, 255 } } };
+    BareEditor opt;
+    memset(&opt, 0, sizeof opt);
+    opt.minimap = true;
+    opt.mark_lane = true;
+    for (int i = 0; i < 3; i++) frame_ed(d, opt);
+    const BareNode *n = node_of(d->view.area);
+    CHECK(n);
+    float text_w = n ? n->view.x : 0;
+    const uint8_t *px = d->view.mm_px + (size_t)22 * 80 * 4;   /* line 11, 2 pixels a line */
+    CHECK(px[79 * 4 + 3] == 0);
+    opt.marks = marks;
+    opt.mark_count = 3;
+    for (int i = 0; i < 3; i++) frame_ed(d, opt);
+    px = d->view.mm_px + (size_t)22 * 80 * 4;
+    CHECK(px[79 * 4 + 3] == 64 && px[79 * 4 + 1] == 200);   /* the tint goes across the whole line */
+    CHECK(px[0 * 4 + 3] > 200);                             /* a solid edge at the left */
+    px = d->view.mm_px + (size_t)80 * 80 * 4;
+    CHECK(px[79 * 4 + 3] == 150 && px[79 * 4] == 200);      /* gone lines: a thin line on the boundary */
+    px = d->view.mm_px + (size_t)30 * 80 * 4;
+    CHECK(px[79 * 4 + 3] == 0);                             /* line 15 has no mark */
+    n = node_of(d->view.area);
+    CHECK(n && n->view.x == text_w);                        /* marks never move the text */
+    opt.overview = true;
+    for (int i = 0; i < 3; i++) frame_ed(d, opt);
+    n = node_of(d->view.area);
+    CHECK(n && text_w - n->view.x == 10);
+    CHECK(n && n->scroll.y == 0);
+    click(396, 280);                                        /* near the foot of the strip */
+    frame_ed(d, opt);
+    frame_ed(d, opt);
+    n = node_of(d->view.area);
+    CHECK(n && n->scroll.y > 5000);
+    marks[2].line = 5000;                                   /* a stale mark past the end is left out, not a crash */
+    marks[1].line = 1000;
+    for (int i = 0; i < 2; i++) frame_ed(d, opt);
+    bare_doc_set_text(d, "", 0);
+    for (int i = 0; i < 2; i++) frame_ed(d, opt);
+    bare_doc_free(d);
+}
+
 TEST(null_text_with_explicit_length) {
     BareDoc *d = doc_of("previous text");
     CHECK(d != NULL);
@@ -792,6 +842,7 @@ int main(void) {
     RUN(the_find_bar_toggles_a_finder_and_shows_its_error);
     RUN(bare_editor_open_opens_each_bar);
     RUN(the_minimap_takes_only_its_width_and_scrolls);
+    RUN(marks_tint_the_minimap_and_the_overview_scrolls);
     if (ctx) bare_ctx_destroy(ctx);
     return test_report();
 }

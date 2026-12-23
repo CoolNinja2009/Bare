@@ -1221,6 +1221,14 @@ typedef struct BareFinder {
     const char *(*failed)(void *user);
 } BareFinder;
 
+/* A mark on lines, such as "these lines are new since the last commit". It
+ * shows in three places: a bar at the left of the lines, a tint in the
+ * .minimap, and the .overview strip. */
+typedef struct BareLineMark {
+    int line, count;            /* `count` lines from `line`; 0: lines are gone between line - 1 and `line` */
+    BareColor color;
+} BareLineMark;
+
 /* The editor: what a code editor or a notes app needs, built in. Only the
  * lines on screen are laid out and drawn, so huge files scroll at full rate.
  *   - every bare_input shortcut, plus: Ctrl+D selects the next match, Ctrl+
@@ -1235,7 +1243,8 @@ typedef struct BareFinder {
  *     find bar, Ctrl+G go to line; matches shown (bare_editor_open from code)
  *   - auto-indent, .auto_close pairs, bracket matching, line numbers, soft
  *     wrap, visible whitespace, a ruler, the current line highlighted, a
- *     .minimap; .spans colours lines from the app's own parse
+ *     .minimap, .marks on changed lines with an .overview of all of them;
+ *     .spans colours lines from the app's own parse
  * (macOS: Cmd for Ctrl.)
  *
  *     static BareDoc *doc;
@@ -1262,6 +1271,9 @@ typedef struct BareEditor {
     BareIndenter indent;        void *indent_user;
     bool minimap;                   /* a small picture of the whole document at the right: click or drag scrolls */
     float minimap_width;            /* default 80 */
+    const BareLineMark *marks; int mark_count;   /* sorted by line, not overlapping; read during the call only */
+    bool mark_lane;                 /* keep room for the bars of .marks without .line_numbers (so text never jumps) */
+    bool overview;                  /* a thin strip at the far right: the whole document's marks and the visible part */
     const char *label;              /* the text area's name for screen readers */
     BareColor color;                /* text (alpha 0 = the theme's) */
     BareColor caret, selection;     /* alpha 0 = the theme's */

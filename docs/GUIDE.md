@@ -552,6 +552,10 @@ endings and byte order mark, and `bare_doc_modified` knows when undo brings it b
   `.comment = "// "` (Ctrl+/ toggles it), `.auto_close = "()[]{}\"\""` (pairs typed together), `.style` (its box;
   the padding insets the text), `.minimap` (a picture of the document at the right, `.minimap_width` wide, default
   80; a click or a drag on it scrolls), `.label` (the text area's name for screen readers).
+- `.marks` shows which lines changed: an array of `BareLineMark` (first line, count, colour; count 0 is a place where
+  lines are gone). Each mark is a bar beside the lines, a tint in the minimap and, with `.overview = true`, a block in
+  a thin strip at the far right that shows the whole document and scrolls on a click or a drag. Without line numbers,
+  `.mark_lane` keeps room for the bars.
 - `.highlight` colours lines: a function that reads one line and writes coloured spans (bold, italic, underline,
   backgrounds too). It gets the state the previous line ended in, so block comments and fenced code work, and Bare
   re-runs it only from an edit down. `.indent` decides what Enter puts on the next line (continuing a list, say).
