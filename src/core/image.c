@@ -3,6 +3,7 @@
  * The decoded pixels go through bare_image_from_pixels, which copies them into
  * the GPU queue, so they are freed right away. */
 #include "internal.h"
+#include "../orient.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -67,6 +68,15 @@ BareImage bare_image_from_memory(const void *data, int size) {
     if (!pixels) {
         bare__log(ctx, "bare_image_from_memory: can't decode %d bytes (%s)", size, data ? stbi_failure_reason() : "no data");
         return 0;
+    }
+    int turn = bare__jpeg_orientation(data, (size_t)size);
+    unsigned char *up = turn > 1 ? bare__heap_alloc(&ctx->alloc, (size_t)w * (size_t)h * 4) : NULL;
+    if (up) {   /* a photo stored on its side or upside down (without the memory for it, it shows as stored) */
+        bare__turn(pixels, w, h, turn, up);
+        BareImage image = turn >= 5 ? bare_image_from_pixels(h, w, up) : bare_image_from_pixels(w, h, up);
+        bare__heap_free(&ctx->alloc, up);
+        stbi_image_free(pixels);
+        return image;
     }
     BareImage image = bare_image_from_pixels(w, h, pixels);
     stbi_image_free(pixels);

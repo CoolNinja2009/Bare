@@ -399,8 +399,8 @@ BareImage bare_image_from_pixels(int width, int height, const void *rgba8);  /* 
  * *height bytes, malloc'd (free() it); NULL when nothing is visible. *x, *y:
  * the mask's top-left corner from the pen on the baseline (y down); *advance:
  * how far the pen moves. Pointers may be NULL. Needs the window open. */
-BareImage bare_image_from_memory(const void *data, int size);     /* a file's bytes (PNG, JPEG, ...); 0 on failure */
-/* A file's bytes to RGBA8 pixels in memory, malloc'd (free() them); NULL on failure. */
+BareImage bare_image_from_memory(const void *data, int size);     /* a file's bytes, a photo upright; 0 on failure */
+/* A file's bytes to RGBA8 pixels in memory, as stored (no EXIF orientation), malloc'd (free() them); NULL on failure. */
 unsigned char *bare_image_decode(const void *data, int size, int *width, int *height);
 unsigned char *bare_text_pixels(const char *text, BareFont font, float size, int *width, int *height, int *x, int *y,
                                 float *advance);
