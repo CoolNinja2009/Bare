@@ -2,8 +2,9 @@
  *
  * A few worker threads decode, newest request first (what is on screen now),
  * and shrink every frame to the size asked for as it goes, so a 4K video
- * costs no more than its thumbnail. Work goes in two passes so everything
- * shows something soon: the first reads small files whole and gives big
+ * costs no more than its thumbnail. A photo is turned upright by its EXIF
+ * orientation there too (the system's thumbnails come upright). Work goes
+ * in two passes so everything shows something soon: the first reads small files whole and gives big
  * ones and videos the system's cached thumbnail; the second reads those in
  * full (a moving picture's first frame showing as soon as it's decoded). stb_image reads PNG / JPEG / BMP / TGA and GIFs (one
  * frame at a time, so a long one costs only the frames kept); the system's
@@ -16,6 +17,7 @@
 #endif
 #include "bare.h"
 #include "backend/media.h"
+#include "orient.h"
 #include "thread.h"
 #include <math.h>
 #include <stddef.h>
@@ -134,6 +136,7 @@ typedef struct Out {
     unsigned char *rgba;
     int *delays;
     bool early_sent;          /* a first picture went to the app already */
+    int turn;                 /* the pixels come as stored: the EXIF orientation that turns them upright (0, 1: none) */
 } Out;
 
 static void deliver(Result *r);
@@ -204,8 +207,9 @@ static void cover(const unsigned char *src, int sw, int sh, int pitch, bool bgra
 static bool add_frame(void *user, const unsigned char *px, int w, int h, int pitch, bool bgra, int delay_ms) {
     Out *o = user;
     if (w <= 0 || h <= 0) return false;
+    bool side = o->turn >= 5;   /* stored on its side */
     if (!o->rgba) {
-        out_size(o, w, h);
+        out_size(o, side ? h : w, side ? w : h);
         size_t frame = (size_t)o->w * o->h * 4;
         int cap = o->max_frames;
         while (cap > 1 && frame * (size_t)cap > GIF_BUDGET) cap--;
@@ -215,7 +219,17 @@ static bool add_frame(void *user, const unsigned char *px, int w, int h, int pit
         o->cap = cap;
     }
     if (o->count >= o->cap) return false;
-    cover(px, w, h, pitch, bgra, o->rgba + (size_t)o->w * o->h * 4 * (size_t)o->count, o->w, o->h);
+    unsigned char *dst = o->rgba + (size_t)o->w * o->h * 4 * (size_t)o->count;
+    if (o->turn > 1) {   /* shrunk as stored, then turned: only the pixels that are kept move */
+        int cw = side ? o->h : o->w, ch = side ? o->w : o->h;
+        unsigned char *stored = malloc((size_t)cw * ch * 4);
+        if (!stored) return false;
+        cover(px, w, h, pitch, bgra, stored, cw, ch);
+        bare__turn(stored, cw, ch, o->turn, dst);
+        free(stored);
+    } else {
+        cover(px, w, h, pitch, bgra, dst, o->w, o->h);
+    }
     o->delays[o->count++] = delay_ms;
     if (o->count == 1 && o->cap > 1 && o->job && !o->early_sent) send_early(o, o->rgba, o->w, o->h);   /* first frame */
     return o->count < o->cap;
@@ -386,6 +400,7 @@ static void decode(const Job *j, Out *o) {
         bare__media_video(j->path, o->max_frames, VIDEO_FPS, j->width, j->height, add_frame, o);
         return;
     }
+    if (data) o->turn = bare__jpeg_orientation(data, n);   /* for the system's decoder too, which leaves it as stored */
     if (data && n <= 0x7fffffff) {
         int gw = 0, gh = 0, frames = j->still ? 0 : gif_frames(data, n, &gw, &gh);
         if (frames > 1) gif_stream(data, n, frames, o);

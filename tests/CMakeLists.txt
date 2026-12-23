@@ -22,6 +22,12 @@ if(MSVC)
 endif()
 add_test(NAME beater COMMAND test_beater)
 
+# The EXIF orientation of photos (bare_picture), plain C.
+add_executable(test_orient test_orient.c)
+target_include_directories(test_orient PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_compile_options(test_orient PRIVATE ${BARE_WARNINGS})
+add_test(NAME orient COMMAND test_orient)
+
 # BARE_RECORD's video encoder (Media Foundation on Windows), without a window or GPU.
 add_executable(test_record test_record.c ${PROJECT_SOURCE_DIR}/src/backend/record_win32.c)
 target_include_directories(test_record PRIVATE ${PROJECT_SOURCE_DIR}/src)

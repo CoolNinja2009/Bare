@@ -301,7 +301,7 @@ ask (cropped from the middle), keeps it while you draw it and frees it 10 s afte
 quickly: small files first, then big ones and videos (on Windows, Explorer's cached thumbnail shows meanwhile, and a
 moving picture's first frame before the rest). GIFs play every frame; on Windows it also reads WebP, HEIC and the rest
 WIC knows, and shows a few looping seconds of a video (Media Foundation, decoded and shrunk on the GPU).
-`.still = true` keeps only the first frame.
+`.still = true` keeps only the first frame. A JPEG photo comes upright, by its EXIF orientation.
 
 ```c
 bare_box(.width = 240, .height = 135, .radius = 12, .image = bare_picture(path, .width = 480, .height = 270));
