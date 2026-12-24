@@ -234,7 +234,6 @@ void bare__focus_press(BareContext *ctx, int hit) {
 void bare__focus_free(BareContext *ctx) {
     bare__free(&ctx->alloc, ctx->in, sizeof *ctx->in * (size_t)ctx->in_cap);
     bare__free(&ctx->alloc, ctx->in_text, (size_t)ctx->in_text_cap);
-    bare__free(&ctx->alloc, ctx->binds, sizeof *ctx->binds * (size_t)ctx->bind_cap);
     bare__free(&ctx->alloc, ctx->fields, sizeof *ctx->fields * (size_t)ctx->field_cap);
     bare__free(&ctx->alloc, ctx->clip_own, ctx->clip_own_size);
 }
@@ -271,8 +270,8 @@ void bare__clipboard_set(BareContext *ctx, const char *text) {
 /* ---- public ---------------------------------------------------------------- */
 
 void bare_ctx_set_mac_keys(BareContext *ctx, bool mac) {
-    ctx->mac_keys = mac;
-    ctx->bind_count = 0;   /* the platform's defaults reload (bare_edit_bind changes are dropped) */
+    ctx->shared->mac_keys = mac;
+    ctx->shared->bind_count = 0;   /* the platform's defaults reload (bare_edit_bind changes are dropped) */
 }
 
 BareTextInputKind bare_ctx_text_input(const BareContext *ctx, BareRect *caret) {

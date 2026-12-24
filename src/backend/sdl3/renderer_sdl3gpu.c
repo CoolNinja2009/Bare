@@ -88,9 +88,25 @@ typedef struct PendingRead {
 
 #define MAX_CLIP_DEPTH 64
 
+/* One window's part. */
+typedef struct GpuTarget {
+    SDL_Window              *window;
+    BareLayered             *layered;            /* see-through on Windows: no swap chain, frames are read back */
+    SDL_GPUTexture          *scene, *backdrop;
+    Uint32                   scene_w, scene_h;
+    SDL_GPUTransferBuffer   *read_xfer;          /* layered */
+    Uint32                   read_cap;
+    BareFrameSink            sink;               /* read_frames: every frame goes here too */
+    void                    *sink_user;
+    /* .desktop_glass: the scene over the desktop, only ever seen through glass */
+    SDL_GPUTexture          *desktop, *under;
+    Uint32                   desktop_w, desktop_h;
+    struct GpuTarget        *next;
+} GpuTarget;
+
 typedef struct GpuRenderer {
     SDL_GPUDevice           *device;
-    SDL_Window              *window;
+    GpuTarget               *targets, *t;        /* t: the one being drawn */
     SDL_GPUGraphicsPipeline *pipeline, *glass_pipeline;
     SDL_GPUTextureFormat     format;
     SDL_GPUSampler          *sampler, *mip_sampler;
@@ -98,8 +114,6 @@ typedef struct GpuRenderer {
     SDL_GPUSampler          *mip_samplers[2];    /* [repeat]: trilinear, anisotropic, for .mipmaps canvases */
     SDL_GPUShader           *pass_vs[2][2];      /* shaders/pass.glsl, [without v_uv][as DXBC] */
     SDL_GPUTexture          *white;
-    SDL_GPUTexture          *scene, *backdrop;
-    Uint32                   scene_w, scene_h;
 
     SDL_GPUBuffer           *instance_buf;
     SDL_GPUTransferBuffer   *instance_xfer;
@@ -124,10 +138,9 @@ typedef struct GpuRenderer {
     PendingRead *reads;   Uint32 read_count, read_alloc;
 
     const char              *capture_path;
+    GpuTarget               *capture_target;     /* the window BARE_CAPTURE saves */
     SDL_GPUTransferBuffer   *capture_xfer;
     Uint32                   capture_cap;
-    BareFrameSink            sink;               /* read_frames: every frame goes here too */
-    void                    *sink_user;
 } GpuRenderer;
 
 static GpuRenderer gpu;
@@ -276,10 +289,47 @@ static bool ensure_xfer(SDL_GPUTransferBuffer **buf, Uint32 *cap, Uint32 need, S
     return *buf != NULL;
 }
 
-static bool init(void *self, const BarePlatform *platform) {
-    (void)self;
-    gpu.window = platform->native(platform->self, BARE_NATIVE_SDL_WINDOW);
-    if (!gpu.window) return false;
+static void release_target(GpuTarget *t) {
+    SDL_WaitForGPUIdle(gpu.device);
+    SDL_GPUTexture *textures[] = { t->scene, t->backdrop, t->desktop, t->under };
+    for (int i = 0; i < 4; i++) if (textures[i]) SDL_ReleaseGPUTexture(gpu.device, textures[i]);
+    if (t->read_xfer) SDL_ReleaseGPUTransferBuffer(gpu.device, t->read_xfer);
+    if (t->layered) bare__layered_close(t->layered);
+    else SDL_ReleaseWindowFromGPUDevice(gpu.device, t->window);
+}
+
+static void remove_window(void *self) {
+    GpuTarget *t = self;
+    release_target(t);
+    for (GpuTarget **at = &gpu.targets; *at; at = &(*at)->next)
+        if (*at == t) { *at = t->next; break; }
+    if (gpu.t == t) gpu.t = NULL;
+    if (gpu.capture_target == t) gpu.capture_target = NULL;
+    SDL_free(t);
+}
+
+static void *add_window(const BarePlatform *platform) {
+    SDL_Window *window = platform->native(platform->self, BARE_NATIVE_SDL_WINDOW);
+    GpuTarget *t = window ? SDL_calloc(1, sizeof *t) : NULL;
+    if (!t) return NULL;
+    t->window = window;
+    bool transparent = SDL_GetBooleanProperty(SDL_GetWindowProperties(window), BARE__SDL3_TRANSPARENT, false);
+    if (transparent) t->layered = bare__layered_open(window);
+    if (!t->layered) {
+        if (!SDL_ClaimWindowForGPUDevice(gpu.device, window)) {
+            SDL_Log("bare: SDL_ClaimWindowForGPUDevice failed: %s", SDL_GetError());
+            SDL_free(t);
+            return NULL;
+        }
+        if (transparent && !bare__sdl3_see_through(window))
+            SDL_Log("bare: transparent windows aren't supported here; the window is opaque");
+    }
+    t->next = gpu.targets;
+    gpu.targets = t;
+    return t;
+}
+
+static void *init(const BarePlatform *platform) {
     bool debug = SDL_getenv("BARE_GPU_DEBUG") != NULL;
     bare__d3d12_warm_wait();   /* the device SDL is about to create is alive already (d3d12_warm.c) */
     gpu.device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL | SDL_GPU_SHADERFORMAT_DXBC |
@@ -287,21 +337,18 @@ static bool init(void *self, const BarePlatform *platform) {
     bare__d3d12_warm_release();
     if (!gpu.device) {
         SDL_Log("bare: SDL_CreateGPUDevice failed: %s", SDL_GetError());
-        return false;
+        return NULL;
     }
-    if (!SDL_ClaimWindowForGPUDevice(gpu.device, gpu.window)) {
-        SDL_Log("bare: SDL_ClaimWindowForGPUDevice failed: %s", SDL_GetError());
-        return false;
-    }
-    if (SDL_GetBooleanProperty(SDL_GetWindowProperties(gpu.window), BARE__SDL3_TRANSPARENT, false) &&
-        !bare__sdl3_see_through(gpu.window))
-        SDL_Log("bare: transparent windows aren't supported here; the window is opaque");
-    gpu.format =SDL_GetGPUSwapchainTextureFormat(gpu.device, gpu.window);
+    GpuTarget *first = add_window(platform);
+    if (!first) return NULL;
+    /* Every window's scene is in this format; the copy to a swap chain converts if one differs. */
+    gpu.format = first->layered ? SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM
+                                : SDL_GetGPUSwapchainTextureFormat(gpu.device, first->window);
     ShaderCode bare_v = CODE(bare_vert, 1, 0), bare_f = CODE(bare_frag, 0, 1);
     ShaderCode glass_v = CODE(glass_vert, 1, 0), glass_f = CODE(glass_frag, 1, 1);
     gpu.pipeline = make_pipeline(bare_v, bare_f, true);
     gpu.glass_pipeline = make_pipeline(glass_v, glass_f, false);
-    if (!gpu.pipeline || !gpu.glass_pipeline) return false;
+    if (!gpu.pipeline || !gpu.glass_pipeline) return NULL;
 
     SDL_GPUSamplerCreateInfo si;
     SDL_zero(si);
@@ -321,7 +368,7 @@ static bool init(void *self, const BarePlatform *platform) {
         si.address_mode_u = si.address_mode_v = si.address_mode_w =
             repeat ? SDL_GPU_SAMPLERADDRESSMODE_REPEAT : SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
         gpu.samplers[k] = k == 0 ? gpu.sampler : SDL_CreateGPUSampler(gpu.device, &si);
-        if (!gpu.samplers[k]) return false;
+        if (!gpu.samplers[k]) return NULL;
     }
     si.min_filter = si.mag_filter = SDL_GPU_FILTER_LINEAR;
     si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
@@ -332,7 +379,7 @@ static bool init(void *self, const BarePlatform *platform) {
         si.address_mode_u = si.address_mode_v = si.address_mode_w =
             k ? SDL_GPU_SAMPLERADDRESSMODE_REPEAT : SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
         gpu.mip_samplers[k] = SDL_CreateGPUSampler(gpu.device, &si);
-        if (!gpu.mip_samplers[k]) return false;
+        if (!gpu.mip_samplers[k]) return NULL;
     }
     /* The pass vertex shader with and without v_uv, each also as DXBC (on
      * D3D12) for fragment shaders made from DXBC: a pipeline can't mix them. */
@@ -342,13 +389,13 @@ static bool init(void *self, const BarePlatform *platform) {
         plain.dxbc = NULL;
         gpu.pass_vs[k][0] = make_shader(SDL_GPU_SHADERSTAGE_VERTEX, plain);
         gpu.pass_vs[k][1] = make_shader(SDL_GPU_SHADERSTAGE_VERTEX, pass_v[k]);
-        if (!gpu.pass_vs[k][0] || !gpu.pass_vs[k][1]) return false;
+        if (!gpu.pass_vs[k][0] || !gpu.pass_vs[k][1]) return NULL;
     }
 
     /* A 1x1 white texture so the sampler binding is always valid. */
     gpu.white = make_texture(1, 1, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER, 1);
-    if (!gpu.sampler || !gpu.mip_sampler || !gpu.white) return false;
-    if (!ensure_xfer(&gpu.upload_xfer, &gpu.upload_cap, 4, SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD)) return false;
+    if (!gpu.sampler || !gpu.mip_sampler || !gpu.white) return NULL;
+    if (!ensure_xfer(&gpu.upload_xfer, &gpu.upload_cap, 4, SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD)) return NULL;
     Uint8 *p = SDL_MapGPUTransferBuffer(gpu.device, gpu.upload_xfer, false);
     p[0] = p[1] = p[2] = p[3] = 255;
     SDL_UnmapGPUTransferBuffer(gpu.device, gpu.upload_xfer);
@@ -362,7 +409,7 @@ static bool init(void *self, const BarePlatform *platform) {
 
     const char *capture = SDL_getenv("BARE_CAPTURE");
     gpu.capture_path = capture && *capture ? capture : NULL;
-    return true;
+    return first;
 }
 
 static void destroy_shader(Uint32 id);
@@ -387,8 +434,7 @@ static void shutdown_renderer(void *self) {
     SDL_free(gpu.instances);
     SDL_free(gpu.batches);
     SDL_free(gpu.glass);
-    if (gpu.scene) SDL_ReleaseGPUTexture(gpu.device, gpu.scene);
-    if (gpu.backdrop) SDL_ReleaseGPUTexture(gpu.device, gpu.backdrop);
+    while (gpu.targets) remove_window(gpu.targets);
     if (gpu.capture_xfer) SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.capture_xfer);
     if (gpu.instance_buf) SDL_ReleaseGPUBuffer(gpu.device, gpu.instance_buf);
     if (gpu.instance_xfer) SDL_ReleaseGPUTransferBuffer(gpu.device, gpu.instance_xfer);
@@ -403,7 +449,6 @@ static void shutdown_renderer(void *self) {
     SDL_ReleaseGPUSampler(gpu.device, gpu.mip_sampler);
     SDL_ReleaseGPUGraphicsPipeline(gpu.device, gpu.pipeline);
     SDL_ReleaseGPUGraphicsPipeline(gpu.device, gpu.glass_pipeline);
-    SDL_ReleaseWindowFromGPUDevice(gpu.device, gpu.window);
     SDL_DestroyGPUDevice(gpu.device);
     memset(&gpu, 0, sizeof gpu);
 }
@@ -645,22 +690,30 @@ static bool upload_instances(SDL_GPUCopyPass *copy) {
 
 /* The backdrop is only needed by glass, and is retained until resize. */
 static bool ensure_targets(Uint32 w, Uint32 h) {
-    if (!gpu.scene || gpu.scene_w != w || gpu.scene_h != h) {
-        if (gpu.scene) SDL_ReleaseGPUTexture(gpu.device, gpu.scene);
-        if (gpu.backdrop) SDL_ReleaseGPUTexture(gpu.device, gpu.backdrop);
-        gpu.backdrop = NULL;
-        gpu.scene = make_texture((int)w, (int)h, gpu.format,
-            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, 1);
-        gpu.scene_w = w;
-        gpu.scene_h = h;
+    GpuTarget *t = gpu.t;
+    if (t->under && (t->scene_w != w || t->scene_h != h || !t->desktop)) {
+        SDL_ReleaseGPUTexture(gpu.device, t->under);
+        t->under = NULL;
     }
-    if (gpu.glass_count && !gpu.backdrop) {
+    if (t->desktop && gpu.glass_count && !t->under)
+        t->under = make_texture((int)w, (int)h, gpu.format,
+                                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, 1);
+    if (!gpu.t->scene || gpu.t->scene_w != w || gpu.t->scene_h != h) {
+        if (gpu.t->scene) SDL_ReleaseGPUTexture(gpu.device, gpu.t->scene);
+        if (gpu.t->backdrop) SDL_ReleaseGPUTexture(gpu.device, gpu.t->backdrop);
+        gpu.t->backdrop = NULL;
+        gpu.t->scene = make_texture((int)w, (int)h, gpu.format,
+            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, 1);
+        gpu.t->scene_w = w;
+        gpu.t->scene_h = h;
+    }
+    if (gpu.glass_count && !gpu.t->backdrop) {
         Uint32 levels = 1;
         while ((SDL_max(w, h) >> levels) > 0) levels++;
-        gpu.backdrop = make_texture((int)w, (int)h, gpu.format,
+        gpu.t->backdrop = make_texture((int)w, (int)h, gpu.format,
             SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, levels);
     }
-    bool ok = gpu.scene && (!gpu.glass_count || gpu.backdrop);
+    bool ok = gpu.t->scene && (!gpu.glass_count || gpu.t->backdrop);
     if (!ok) SDL_Log("bare: offscreen targets failed: %s", SDL_GetError());
     return ok;
 }
@@ -682,7 +735,7 @@ static void blit(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *from, SDL_GPUTexture
 /* Copies only the part of the scene a glass draw can sample: its quad, grown by
  * how far refraction, zoom and frost reach. The rest of the backdrop keeps the
  * previous snapshot, which this glass never reads. */
-static void blit_region(SDL_GPUCommandBuffer *cmd, const GlassDraw *g, Uint32 w, Uint32 h) {
+static void blit_region(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *from, const GlassDraw *g, Uint32 w, Uint32 h) {
     const float *b = g->vert.bounds;
     float reach = g->frag.p0[2] * 2.0f * SDL_max(g->frag.p0[3], 1.0f) + g->frag.p1[0] * 8.0f + 48.0f;
     float zoom = g->frag.p2[1] > 1.0f ? g->frag.p2[1] : 1.0f;
@@ -692,21 +745,21 @@ static void blit_region(SDL_GPUCommandBuffer *cmd, const GlassDraw *g, Uint32 w,
     if (x1 <= x0 || y1 <= y0) return;
     SDL_GPUBlitInfo info;
     SDL_zero(info);
-    info.source.texture = gpu.scene;
+    info.source.texture = from;
     info.source.x = info.destination.x = (Uint32)x0;
     info.source.y = info.destination.y = (Uint32)y0;
     info.source.w = info.destination.w = (Uint32)(x1 - x0);
     info.source.h = info.destination.h = (Uint32)(y1 - y0);
-    info.destination.texture = gpu.backdrop;
+    info.destination.texture = gpu.t->backdrop;
     info.load_op = SDL_GPU_LOADOP_LOAD;
     info.filter = SDL_GPU_FILTER_NEAREST;
     SDL_BlitGPUTexture(cmd, &info);
 }
 
-static SDL_GPURenderPass *begin_scene_pass(SDL_GPUCommandBuffer *cmd, bool clear, BareColorF c) {
+static SDL_GPURenderPass *begin_scene_pass(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *into, bool clear, BareColorF c) {
     SDL_GPUColorTargetInfo ct;
     SDL_zero(ct);
-    ct.texture = gpu.scene;
+    ct.texture = into;
     ct.clear_color = (SDL_FColor){ c.r, c.g, c.b, c.a };
     ct.load_op = clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
     ct.store_op = SDL_GPU_STOREOP_STORE;
@@ -717,7 +770,7 @@ static void save_capture(Uint32 w, Uint32 h) {
     void *pixels = SDL_MapGPUTransferBuffer(gpu.device, gpu.capture_xfer, false);
     if (!pixels) return;
     bool bgra = gpu.format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
-    if (gpu.capture_path) {
+    if (gpu.capture_path && gpu.t == gpu.capture_target) {
         SDL_Surface *s = SDL_CreateSurfaceFrom((int)w, (int)h, bgra ? SDL_PIXELFORMAT_BGRA32 : SDL_PIXELFORMAT_RGBA32,
                                                pixels, (int)w * 4);
         if (s) {
@@ -725,27 +778,27 @@ static void save_capture(Uint32 w, Uint32 h) {
             SDL_DestroySurface(s);
         }
     }
-    if (gpu.sink) gpu.sink(gpu.sink_user, pixels, (int)w, (int)h, (int)w * 4, bgra);
+    if (gpu.t->sink) gpu.t->sink(gpu.t->sink_user, pixels, (int)w, (int)h, (int)w * 4, bgra);
     SDL_UnmapGPUTransferBuffer(gpu.device, gpu.capture_xfer);
 }
 
 static void read_frames(void *self, BareFrameSink sink, void *user) {
-    (void)self;
-    gpu.sink = sink;
-    gpu.sink_user = user;
+    GpuTarget *t = self;
+    t->sink = sink;
+    t->sink_user = user;
 }
 
 /* The scene texture still holds the last frame (it's blitted to the swap chain, not drawn into it). */
 static void last_frame(void *self, BareFrameSink sink, void *user) {
-    (void)self;
-    Uint32 w = gpu.scene_w, h = gpu.scene_h;
-    if (!sink || !gpu.scene || !w || !h ||
+    gpu.t = self;
+    Uint32 w = gpu.t->scene_w, h = gpu.t->scene_h;
+    if (!sink || !gpu.t->scene || !w || !h ||
         !ensure_xfer(&gpu.capture_xfer, &gpu.capture_cap, w * h * 4, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD))
         return;
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
     if (!cmd) return;
     SDL_GPUCopyPass *dl = SDL_BeginGPUCopyPass(cmd);
-    SDL_GPUTextureRegion src = { .texture = gpu.scene, .w = w, .h = h, .d = 1 };
+    SDL_GPUTextureRegion src = { .texture = gpu.t->scene, .w = w, .h = h, .d = 1 };
     SDL_GPUTextureTransferInfo dst = { .transfer_buffer = gpu.capture_xfer };
     SDL_DownloadFromGPUTexture(dl, &src, &dst);
     SDL_EndGPUCopyPass(dl);
@@ -1428,8 +1481,11 @@ static void run_ops(SDL_GPUCommandBuffer *cmd, const BareDrawList *list) {
 }
 
 /* Submits the frame; with a capture or canvas reads in it, waits for the GPU and hands them over. */
+static void show_layered(Uint32 w, Uint32 h);
+
 static void finish(SDL_GPUCommandBuffer *cmd, bool capture, Uint32 sw, Uint32 sh) {
-    if (!capture && !gpu.read_count) {
+    bool layered = sw && gpu.t->layered;
+    if (!capture && !layered && !gpu.read_count) {
         SDL_SubmitGPUCommandBuffer(cmd);
         return;
     }
@@ -1437,65 +1493,39 @@ static void finish(SDL_GPUCommandBuffer *cmd, bool capture, Uint32 sw, Uint32 sh
     if (fence) {
         SDL_WaitForGPUFences(gpu.device, true, &fence, 1);
         SDL_ReleaseGPUFence(gpu.device, fence);
+        if (layered) show_layered(sw, sh);
         if (capture) save_capture(sw, sh);
     }
     deliver_reads(fence != NULL);
 }
 
-static void render(void *self, const BareDrawList *list) {
-    (void)self;
-    build(list);
-    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
-    if (!cmd) {   /* reads still get their answer */
-        for (int i = 0; i < list->op_count; i++)
-            if (list->ops[i].kind == BARE_GPU_READ) list->ops[i].as.read.done(list->ops[i].as.read.user, &(BarePixels){ 0 });
-        return;
-    }
-    run_ops(cmd, list);   /* images, shaders and canvas passes, in the app's call order */
+static void draw_glass(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, const Batch *b) {
+    const GlassDraw *g = &gpu.glass[b->glass];
+    SDL_BindGPUGraphicsPipeline(pass, gpu.glass_pipeline);
+    SDL_PushGPUVertexUniformData(cmd, 0, &g->vert, sizeof g->vert);
+    SDL_PushGPUFragmentUniformData(cmd, 0, &g->frag, sizeof g->frag);
+    SDL_GPUTextureSamplerBinding tsb = { .texture = gpu.t->backdrop, .sampler = gpu.mip_sampler };
+    SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
+    SDL_SetGPUScissor(pass, &b->scissor);
+    SDL_DrawGPUPrimitives(pass, 4, 1, 0, 0);
+}
 
-    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
-    apply_uploads(copy, list);
-    bool have_instances = upload_instances(copy);
-    SDL_EndGPUCopyPass(copy);
+static bool empty_batch(const Batch *b) { return b->scissor.w <= 0 || b->scissor.h <= 0; }
 
-    SDL_GPUTexture *swap = NULL;
-    Uint32 sw = 0, sh = 0;
-    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, gpu.window, &swap, &sw, &sh) || !swap ||
-        !ensure_targets(sw, sh)) {
-        finish(cmd, false, 0, 0);   /* minimised: nothing to draw into */
-        return;
-    }
-
-    float viewport[4] = { (float)sw, (float)sh, 0, 0 };
-    SDL_GPURenderPass *pass = begin_scene_pass(cmd, true, list->clear);
+/* Draws a glass batch if batches[from] is one, then everything up to the next glass. Returns where that is. */
+static Uint32 draw_run(SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, Uint32 from, bool have_instances,
+                       const float viewport[4]) {
     bool bound = false;   /* main pipeline bound in this pass */
-    for (Uint32 i = 0; i < gpu.batch_count; i++) {
+    Uint32 i = from;
+    if (i < gpu.batch_count && gpu.batches[i].glass >= 0 && !empty_batch(&gpu.batches[i])) draw_glass(cmd, pass, &gpu.batches[i++]);
+    for (; i < gpu.batch_count; i++) {
         const Batch *b = &gpu.batches[i];
-        if (b->scissor.w <= 0 || b->scissor.h <= 0) continue;
-
-        if (b->glass >= 0) {
-            /* Snapshot what's behind the glass, with blurred levels for frost. */
-            SDL_EndGPURenderPass(pass);
-            const GlassDraw *g = &gpu.glass[b->glass];
-            blit_region(cmd, g, sw, sh);
-            SDL_GenerateMipmapsForGPUTexture(cmd, gpu.backdrop);
-            pass = begin_scene_pass(cmd, false, list->clear);
-            bound = false;
-
-            SDL_BindGPUGraphicsPipeline(pass, gpu.glass_pipeline);
-            SDL_PushGPUVertexUniformData(cmd, 0, &g->vert, sizeof g->vert);
-            SDL_PushGPUFragmentUniformData(cmd, 0, &g->frag, sizeof g->frag);
-            SDL_GPUTextureSamplerBinding tsb = { .texture = gpu.backdrop, .sampler = gpu.mip_sampler };
-            SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
-            SDL_SetGPUScissor(pass, &b->scissor);
-            SDL_DrawGPUPrimitives(pass, 4, 1, 0, 0);
-            continue;
-        }
-
+        if (empty_batch(b)) continue;
+        if (b->glass >= 0) break;
         if (!have_instances) continue;
         if (!bound) {
             SDL_BindGPUGraphicsPipeline(pass, gpu.pipeline);
-            SDL_PushGPUVertexUniformData(cmd, 0, viewport, sizeof viewport);
+            SDL_PushGPUVertexUniformData(cmd, 0, viewport, 4 * sizeof(float));
             bound = true;
         }
         SDL_GPUTexture *tex = gpu.white;
@@ -1512,25 +1542,137 @@ static void render(void *self, const BareDrawList *list) {
         SDL_SetGPUScissor(pass, &b->scissor);
         SDL_DrawGPUPrimitives(pass, 4, b->count, 0, 0);
     }
-    SDL_EndGPURenderPass(pass);
-    blit(cmd, gpu.scene, swap, sw, sh);
+    return i;
+}
 
-    bool capture = (gpu.capture_path || gpu.sink) &&
-                   ensure_xfer(&gpu.capture_xfer, &gpu.capture_cap, sw * sh * 4, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD);
-    if (capture) {
-        SDL_GPUCopyPass *dl = SDL_BeginGPUCopyPass(cmd);
-        SDL_GPUTextureRegion src = { .texture = gpu.scene, .w = sw, .h = sh, .d = 1 };
-        SDL_GPUTextureTransferInfo dst = { .transfer_buffer = gpu.capture_xfer };
-        SDL_DownloadFromGPUTexture(dl, &src, &dst);
-        SDL_EndGPUCopyPass(dl);
+static void download_scene(SDL_GPUCommandBuffer *cmd, SDL_GPUTransferBuffer *into, Uint32 w, Uint32 h) {
+    SDL_GPUCopyPass *dl = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureRegion src = { .texture = gpu.t->scene, .w = w, .h = h, .d = 1 };
+    SDL_GPUTextureTransferInfo dst = { .transfer_buffer = into };
+    SDL_DownloadFromGPUTexture(dl, &src, &dst);
+    SDL_EndGPUCopyPass(dl);
+}
+
+static void show_layered(Uint32 w, Uint32 h) {
+    void *pixels = SDL_MapGPUTransferBuffer(gpu.device, gpu.t->read_xfer, false);
+    if (!pixels) return;
+    if (!bare__layered_show(gpu.t->layered, pixels, (int)w, (int)h, (int)w * 4, gpu.format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM))
+        SDL_Log("bare: a see-through window's frame wasn't shown");
+    SDL_UnmapGPUTransferBuffer(gpu.device, gpu.t->read_xfer);
+}
+
+static bool render(void *self, const BareDrawList *list, unsigned flags) {
+    GpuTarget *t = gpu.t = self;
+    bool draws = !(flags & BARE_RENDER_RESOURCES);
+    if (draws) build(list);
+    else gpu.instance_count = gpu.batch_count = gpu.glass_count = 0;
+    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
+    if (!cmd) {   /* reads still get their answer */
+        for (int i = 0; i < list->op_count; i++)
+            if (list->ops[i].kind == BARE_GPU_READ) list->ops[i].as.read.done(list->ops[i].as.read.user, &(BarePixels){ 0 });
+        return true;
     }
+    run_ops(cmd, list);   /* images, shaders and canvas passes, in the app's call order */
+
+    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+    apply_uploads(copy, list);
+    bool have_instances = upload_instances(copy);
+    SDL_EndGPUCopyPass(copy);
+    if (!draws) {
+        finish(cmd, false, 0, 0);
+        return true;
+    }
+
+    SDL_GPUTexture *swap = NULL;
+    Uint32 sw = 0, sh = 0;
+    bool ready;
+    if (t->layered) {
+        sw = (Uint32)SDL_max(list->width, 0), sh = (Uint32)SDL_max(list->height, 0);
+        ready = sw && sh && ensure_xfer(&t->read_xfer, &t->read_cap, sw * sh * 4, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD);
+    } else if (flags & BARE_RENDER_NO_WAIT) {
+        ready = SDL_AcquireGPUSwapchainTexture(cmd, t->window, &swap, &sw, &sh) && swap;
+    } else {
+        ready = SDL_WaitAndAcquireGPUSwapchainTexture(cmd, t->window, &swap, &sw, &sh) && swap;
+    }
+    if (!ready || !ensure_targets(sw, sh)) {
+        finish(cmd, false, 0, 0);   /* minimised: nothing to draw into; or busy */
+        return !(flags & BARE_RENDER_NO_WAIT) || (SDL_GetWindowFlags(t->window) & SDL_WINDOW_MINIMIZED);
+    }
+
+    float viewport[4] = { (float)sw, (float)sh, 0, 0 };
+    if (t->under) {   /* the desktop, stretched if the window has just been resized */
+        SDL_GPUBlitInfo info;
+        SDL_zero(info);
+        info.source.texture = t->desktop;
+        info.source.w = t->desktop_w, info.source.h = t->desktop_h;
+        info.destination.texture = t->under;
+        info.destination.w = sw, info.destination.h = sh;
+        info.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        info.filter = SDL_GPU_FILTER_LINEAR;
+        SDL_BlitGPUTexture(cmd, &info);
+    }
+    for (Uint32 i = 0, first = 1; first || i < gpu.batch_count; first = 0) {
+        Uint32 next = i;
+        if (i < gpu.batch_count && gpu.batches[i].glass >= 0 && !empty_batch(&gpu.batches[i])) {
+            /* Snapshot what's behind the glass, with blurred levels for frost. */
+            if (first) SDL_EndGPURenderPass(begin_scene_pass(cmd, t->scene, true, list->clear));
+            blit_region(cmd, t->under ? t->under : t->scene, &gpu.glass[gpu.batches[i].glass], sw, sh);
+            SDL_GenerateMipmapsForGPUTexture(cmd, t->backdrop);
+            first = 0;
+        }
+        SDL_GPURenderPass *pass = begin_scene_pass(cmd, t->scene, first != 0, list->clear);
+        next = draw_run(cmd, pass, i, have_instances, viewport);
+        SDL_EndGPURenderPass(pass);
+        if (t->under) {
+            pass = begin_scene_pass(cmd, t->under, false, list->clear);
+            draw_run(cmd, pass, i, have_instances, viewport);
+            SDL_EndGPURenderPass(pass);
+        }
+        i = next;
+    }
+    if (swap) blit(cmd, t->scene, swap, sw, sh);
+    else download_scene(cmd, t->read_xfer, sw, sh);
+
+    bool capture = ((gpu.capture_path && t == gpu.capture_target) || t->sink) &&
+                   ensure_xfer(&gpu.capture_xfer, &gpu.capture_cap, sw * sh * 4, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD);
+    if (capture) download_scene(cmd, gpu.capture_xfer, sw, sh);
     finish(cmd, capture, sw, sh);
+    return true;
+}
+
+static void capture_window(void *self) { gpu.capture_target = self; }
+
+static void set_desktop(void *self, const void *pixels, int width, int height) {
+    GpuTarget *t = self;
+    Uint32 w = (Uint32)SDL_max(width, 0), h = (Uint32)SDL_max(height, 0);
+    if (t->desktop && (!pixels || t->desktop_w != w || t->desktop_h != h)) {
+        SDL_ReleaseGPUTexture(gpu.device, t->desktop);
+        t->desktop = NULL;
+    }
+    if (!pixels || !w || !h) return;
+    if (!t->desktop) t->desktop = make_texture(width, height, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER, 1);
+    t->desktop_w = w, t->desktop_h = h;
+    if (!t->desktop || !ensure_xfer(&gpu.upload_xfer, &gpu.upload_cap, w * h * 4, SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD)) return;
+    void *to = SDL_MapGPUTransferBuffer(gpu.device, gpu.upload_xfer, true);
+    SDL_GPUCommandBuffer *cmd = to ? SDL_AcquireGPUCommandBuffer(gpu.device) : NULL;
+    if (to) {
+        memcpy(to, pixels, (size_t)w * h * 4);
+        SDL_UnmapGPUTransferBuffer(gpu.device, gpu.upload_xfer);
+    }
+    if (!cmd) return;
+    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureTransferInfo src = { .transfer_buffer = gpu.upload_xfer };
+    SDL_GPUTextureRegion dst = { .texture = t->desktop, .w = w, .h = h, .d = 1 };
+    SDL_UploadToGPUTexture(copy, &src, &dst, true);
+    SDL_EndGPUCopyPass(copy);
+    SDL_SubmitGPUCommandBuffer(cmd);
 }
 
 /* Called before the platform opens the window, so the D3D12 device is being made while SDL starts. */
 BareRenderer bare__sdl3gpu_renderer(void) {
     bare__d3d12_warm_start();
-    BareRenderer r = { .self = &gpu, .init = init, .render = render, .shutdown = shutdown_renderer,
-                       .read_frames = read_frames, .last_frame = last_frame };
+    BareRenderer r = { .init = init, .render = render, .shutdown = shutdown_renderer, .read_frames = read_frames,
+                       .last_frame = last_frame, .add_window = add_window, .remove_window = remove_window,
+                       .capture = capture_window, .set_desktop = set_desktop };
     return r;
 }

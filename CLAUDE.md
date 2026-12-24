@@ -23,7 +23,7 @@ int main(void) {
 }
 ```
 
-- One window is current implicitly; no handles in the common case. Multi-window (`bare_window_new`, `bare_use`) later.
+- One window is current implicitly; no handles in the common case. More windows: `bare_window_new`, `bare_use`.
 - Elements take named, optional parameters (macro + C11 designated initializers). **0 always means "default"**;
   `BARE_ZERO` (-0.0f) is a real zero for fields whose default isn't 0. Never pre-fill defaults inside a macro
   (GCC/Clang warn on overridden initializers, and `_Pragma` can't silence it inside an expression).
@@ -160,6 +160,17 @@ then update `bench/README.md` and the **Optimizations** list below. Keep `docs/G
 - GCC and MSVC Debug builds and headless suites passed before the final document regression; see current audit validation for the final run. MSVC reports existing CRT deprecation and Singularity C4701 warnings.
 
 ## Current status
+
+**2026-12-24: several windows (branch `multi-window`, ARCHITECTURE §15).** `bare_window_new` / `bare_use`, one window's
+frame open at a time; `BareShared` (`src/core/internal.h`) holds images, shaders, buffers, fonts, atlas, GPU queue, theme
+and key bindings for all contexts (`bare_ctx_create_shared`). `BarePlatform` and `BareRenderer` are per window (`self` =
+the window; `add_window`, `BARE_RENDER_NO_WAIT` / `_RESOURCES`). Overlay options, lasting anchors (`src/place.c`),
+`bare_monitors`, `bare_files_over`. `.transparent` works on Windows (`see_through_win32.c`: read back,
+`UpdateLayeredWindow`), with `.desktop_glass` for glass over the real desktop. UI Automation has a bridge per window.
+Tests: `test_shared.c`, `test_place.c`; example: `examples/windows.c`. Limits: `bare_rt` (Diligent) has one window;
+`atspi_linux.c` serves one window (a second one overwrites its state: fix before several windows on Linux);
+see-through is opaque on Linux and not run on a Mac. The main window has no `BareWindow` handle. Not recorded here yet:
+the frame cost of see-through windows, idle CPU with 8 windows, handles and memory after `--churn 200`.
 
 **2026-12-01: learned denoiser v1 trained (DENOISER.md §9).** Dataset of 64 shots (J:are_data, 40 GB). On 8 held-out
 shots the small model (32k multiply-adds a pixel) scores 37.7 dB vs bare_denoise's 35.2 (frames 0-3: 37.2 vs 34.3),

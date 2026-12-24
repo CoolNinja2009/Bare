@@ -1,4 +1,4 @@
-foreach(name arena id emit layout input gpu scene anim text scroll style edit doc widgets a11y noise denoise)
+foreach(name arena id emit layout input gpu shared scene anim text scroll style edit doc widgets a11y noise denoise)
     add_executable(test_${name} test_${name}.c)
     target_link_libraries(test_${name} PRIVATE bare_core)
     target_include_directories(test_${name} PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
@@ -73,3 +73,12 @@ endif()
 bare_add_shaders(test_spirv OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/generated/probe_shaders.h
                  SOURCES shaders/rt_probe.glsl shaders/compute_probe.glsl)
 add_test(NAME spirv COMMAND test_spirv)
+
+# Where anchored windows go (src/place.c), plain C.
+add_executable(test_place test_place.c ${PROJECT_SOURCE_DIR}/src/place.c)
+target_include_directories(test_place PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_compile_options(test_place PRIVATE ${BARE_WARNINGS})
+if(UNIX)
+    target_link_libraries(test_place PRIVATE m)
+endif()
+add_test(NAME place COMMAND test_place)

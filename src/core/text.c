@@ -435,7 +435,7 @@ static void put_glyph(Pen *p, const BareShapedGlyph *sg, int run, bool blank, Ba
     }
     float px = p->t->runs[run].size * ctx->scale;   /* rasterized at physical size */
     const BareGlyphSlot *s = bare__glyph_get(ctx, p->handles[run], p->faces[run], sg->glyph, px, sub);
-    if (!s) { ctx->text_redraw = ctx->text_redraw || ctx->atlas_full; return; }
+    if (!s) { ctx->text_redraw = ctx->text_redraw || ctx->shared->atlas_full; return; }
     if (s->w <= 0 || s->h <= 0) return;
     if (p->seg_count == 0 || !same_color(p->seg_color[p->seg_count - 1], color)) {
         p->seg_at[p->seg_count] = p->count;
@@ -452,7 +452,7 @@ static void push_text(BareContext *ctx, const BareGlyph *g, int count, BareColor
     if (!bare__grow(&ctx->alloc, (void **)&ctx->cmds, &ctx->cmd_cap, ctx->cmd_count + 1, sizeof *ctx->cmds)) return;
     BareDrawCmd *cmd = &ctx->cmds[ctx->cmd_count++];
     cmd->kind = BARE_CMD_TEXT;
-    cmd->as.text = (BareTextCmd){ ctx->atlas_id, color, g, count, blur };
+    cmd->as.text = (BareTextCmd){ ctx->shared->atlas_id, color, g, count, blur };
 }
 
 /* A filled, rounded rect (run backgrounds), snapped when the text is. */

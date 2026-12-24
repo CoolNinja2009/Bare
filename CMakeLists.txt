@@ -132,10 +132,12 @@ if(BARE_BACKEND STREQUAL "SDL3")
     function(bare_add_library name)
         add_library(${name} STATIC
             src/bare.c
+            src/place.c
             src/beater.c
             src/backend/sdl3/platform_sdl3.c
             src/backend/sdl3/sound_sdl3.c
             src/backend/sdl3/see_through_mac.c
+            src/backend/sdl3/see_through_win32.c
             src/backend/dxbc.c
             src/backend/media_win32.c
             src/backend/record_win32.c
@@ -153,6 +155,8 @@ if(BARE_BACKEND STREQUAL "SDL3")
         if(WIN32)
             # bare_window_backdrop (desktop duplication) and frameless windows (DWM corners)
             target_sources(${name} PRIVATE src/backend/backdrop_win32.c)
+            # bare_window_blur (Windows.UI.Composition, loaded at run time)
+            target_sources(${name} PRIVATE src/backend/sdl3/blur_win32.c)
             # Screen readers: Windows UI Automation over the accessibility tree
             target_sources(${name} PRIVATE src/backend/uia_win32.c)
             # bare_system_contrast: high contrast and the colours of the contrast theme

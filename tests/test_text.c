@@ -385,10 +385,10 @@ static bool overlaps(const BareGlyphSlot *a, const BareGlyphSlot *b) {
 static bool atlas_is_tidy(void) {
     int n = 0;
     const BareGlyphSlot *s[4096];
-    for (int i = 0; i < ctx->glyph_cap && n < 4096; i++)
-        if (ctx->glyphs[i].key && ctx->glyphs[i].w > 0) s[n++] = &ctx->glyphs[i];
+    for (int i = 0; i < ctx->shared->glyph_cap && n < 4096; i++)
+        if (ctx->shared->glyphs[i].key && ctx->shared->glyphs[i].w > 0) s[n++] = &ctx->shared->glyphs[i];
     for (int i = 0; i < n; i++) {
-        if (s[i]->x < 0 || s[i]->y < 0 || s[i]->x + s[i]->w > ctx->atlas_w || s[i]->y + s[i]->h > ctx->atlas_h)
+        if (s[i]->x < 0 || s[i]->y < 0 || s[i]->x + s[i]->w > ctx->shared->atlas_w || s[i]->y + s[i]->h > ctx->shared->atlas_h)
             return false;
         for (int j = i + 1; j < n; j++)
             if (overlaps(s[i], s[j])) return false;
@@ -410,7 +410,7 @@ TEST(atlas_packing_never_overlaps) {
         bare_ctx_end(ctx, NULL);
     }
     CHECK(atlas_is_tidy());
-    CHECK(ctx->atlas_w == 1024);
+    CHECK(ctx->shared->atlas_w == 1024);
 }
 
 TEST(atlas_grows_when_full_and_resends_everything) {
@@ -424,7 +424,7 @@ TEST(atlas_grows_when_full_and_resends_everything) {
         bare_text(line, .font = fake, .size = 60);   /* 90x126 glyphs */
     }
     const BareDrawList *l = bare_ctx_end(ctx, NULL);
-    CHECK(ctx->atlas_w == 2048 && ctx->atlas_h == 2048);
+    CHECK(ctx->shared->atlas_w == 2048 && ctx->shared->atlas_h == 2048);
     CHECK(l->upload_count == 1);
     CHECK(l->uploads[0].width == 2048 && l->uploads[0].w == 2048 && l->uploads[0].h == 2048);
     CHECK(atlas_is_tidy());
@@ -506,7 +506,7 @@ TEST(default_font_draws_crisp_glyphs) {
     CHECK(l->upload_count == 1);
     /* the atlas holds real coverage */
     int ink = 0;
-    for (int i = 0; i < ctx->atlas_w * 64; i++) ink += ctx->atlas[i] > 128;
+    for (int i = 0; i < ctx->shared->atlas_w * 64; i++) ink += ctx->shared->atlas[i] > 128;
     CHECK(ink > 50);
 }
 

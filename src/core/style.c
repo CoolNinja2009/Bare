@@ -258,10 +258,10 @@ const BareTheme *bare_theme_light(void) { return &light; }
 
 const BareTheme *bare_theme(void) {
     BareContext *ctx = bare_ctx_current();
-    return ctx ? &ctx->theme : &dark;
+    return ctx ? &ctx->shared->theme : &dark;
 }
 
 void bare_set_theme(const BareTheme *theme) {
     BareContext *ctx = bare_ctx_current();
-    if (ctx) ctx->theme = theme ? *theme : dark;
+    if (ctx) ctx->shared->theme = theme ? *theme : dark;
 }

@@ -163,7 +163,7 @@ static void row_bounds(BareDocCmd *c, BareTextPos p, bool upstream, int *a, int 
 
 static void move(BareDocCmd *c, BareEditAction a, bool extend) {
     BareDoc *d = c->doc;
-    bool mac = c->ctx && c->ctx->mac_keys;
+    bool mac = c->ctx && c->ctx->shared->mac_keys;
     int page = c->page > 1 ? c->page - 1 : 1;
     for (int i = 0; i < d->sel_count; i++) {
         BareSel *s = &d->sels[i];
@@ -463,7 +463,7 @@ void bare__doc_toggle(BareDoc *d, const char *prefix) {
 
 static void erase(BareDocCmd *c, BareEditAction a) {
     BareDoc *d = c->doc;
-    bool mac = c->ctx && c->ctx->mac_keys;
+    bool mac = c->ctx && c->ctx->shared->mac_keys;
     int tabw = c->tab_size > 0 ? c->tab_size : 4;
     int kind = a == BARE_EDIT_BACKSPACE ? BARE__UNDO_BACK : a == BARE_EDIT_DELETE ? BARE__UNDO_FORWARD : BARE__UNDO_OTHER;
     bare__doc_begin(d, kind);

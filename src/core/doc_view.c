@@ -556,13 +556,13 @@ static BareTextDeco *deco_for(View *w, int l, int len, bool focused, bool caret_
     BareTextDeco *dc = bare__arena_alloc(&ctx->frame, sizeof *dc, 8);
     if (!dc) return NULL;
     memset(dc, 0, sizeof *dc);
-    BareColor sel = or_default(in->selection, ctx->theme.selection);
+    BareColor sel = or_default(in->selection, ctx->shared->theme.selection);
     if (!focused) sel = alpha(sel, sel.a * 2 / 3);
     dc->sel_color = sel;
-    dc->caret_color = or_default(in->caret, ctx->theme.accent);
-    dc->mark_color = alpha(ctx->theme.accent, 70);
+    dc->caret_color = or_default(in->caret, ctx->shared->theme.accent);
+    dc->mark_color = alpha(ctx->shared->theme.accent, 70);
     dc->whitespace = in->whitespace;
-    dc->whitespace_color = alpha(ctx->theme.muted, 110);
+    dc->whitespace_color = alpha(ctx->shared->theme.muted, 110);
     int nc = 0, ns = 0;
     int *carets = ints(ctx, d->sel_count), *sels = ints(ctx, d->sel_count * 2);
     if (!carets || !sels) return dc;
@@ -677,12 +677,12 @@ static void draw_lines(View *w, BareNode *node, bool focused, float vis_h, const
         BareText *t = layout(w, m->caret.line);
         int rows = t && t->line_count > 0 ? t->line_count : 1;
         bare_box(.position = BARE_ABSOLUTE, .x = sx, .y = line_y(w, m->caret.line), .width = BARE_GROW,
-                 .height = (float)rows * w->lh, .color = alpha(ctx->theme.text, focused ? 12 : 6),
+                 .height = (float)rows * w->lh, .color = alpha(ctx->shared->theme.text, focused ? 12 : 6),
                  .passthrough = true);
     }
     if (in->ruler > 0)
         bare_box(.position = BARE_ABSOLUTE, .x = w->text_x + in->ruler * w->charw, .y = sy, .width = 1,
-                 .height = vis_h, .color = alpha(ctx->theme.border, 60), .passthrough = true);
+                 .height = vis_h, .color = alpha(ctx->shared->theme.border, 60), .passthrough = true);
 
     /* the lines */
     int comp_line = v->comp_len > 0 && focused ? m->caret.line : -1;
@@ -728,7 +728,7 @@ static void draw_lines(View *w, BareNode *node, bool focused, float vis_h, const
         g.pad = (BareEdges){ y0, w->charw, 0, 0 };
         g.align = BARE_END;
         g.passthrough = true;
-        BareColor bg = ctx->theme.input.color.a ? ctx->theme.input.color : ctx->theme.surface;
+        BareColor bg = ctx->shared->theme.input.color.a ? ctx->shared->theme.input.color : ctx->shared->theme.surface;
         if (in->style) bg = in->style->color;   /* a clear editor has a clear gutter (glass shows through) */
         g.color = bg;
         bare_open_(&g, file, fline);
@@ -738,7 +738,7 @@ static void draw_lines(View *w, BareNode *node, bool focused, float vis_h, const
             bool cur = l == m->caret.line;
             bare_row(.height = (float)rows * w->lh, .passthrough = true) {
                 bare_text(fmt(ctx, "%d", l + 1), .font = w->st.font, .size = w->st.size, .line_height = w->st.line_height,
-                           .color = cur ? ctx->theme.text : alpha(ctx->theme.muted, 150), .nowrap = true);
+                           .color = cur ? ctx->shared->theme.text : alpha(ctx->shared->theme.muted, 150), .nowrap = true);
             }
         }
         bare_close_();
@@ -1025,7 +1025,7 @@ static void mini_draw(View *w, const BareNode *node, BareId mm, float mw, BareCo
                      .height = (float)ph / ctx->scale, .image = v->mm_image,
                      .passthrough = true);
         bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = g.top, .width = mw, .height = g.size,
-                 .color = alpha(ctx->theme.text, 24), .passthrough = true);
+                 .color = alpha(ctx->shared->theme.text, 24), .passthrough = true);
     }
     bare_close_();
 }
@@ -1102,7 +1102,7 @@ static void over_draw(View *w, const BareNode *node, BareId ov, BareColor bg, co
         }
         if (node && node->view.y > 0 && node->view.y < doc)
             bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = node->scroll.y / doc * h, .width = OV_WIDTH,
-                     .height = fmaxf(node->view.y / doc * h, 8), .color = alpha(ctx->theme.text, 36), .passthrough = true);
+                     .height = fmaxf(node->view.y / doc * h, 8), .color = alpha(ctx->shared->theme.text, 36), .passthrough = true);
     }
     bare_close_();
 }
@@ -1151,7 +1151,7 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
     BareBox box;
     memset(&box, 0, sizeof box);
     box.id = in->id;
-    box.style = in->style ? in->style : &ctx->theme.input;
+    box.style = in->style ? in->style : &ctx->shared->theme.input;
     box.width = in->width ? in->width : BARE_GROW;
     box.height = in->height ? in->height : BARE_GROW;
     box.dir = BARE_COLUMN;
@@ -1186,7 +1186,7 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
     st.size = in->size > 0 ? in->size : 14;
     st.line_height = in->line_height > 0 ? in->line_height : 1.5f;
     st.tab_size = in->tab_size > 0 ? in->tab_size : 4;
-    st.color = or_default(in->color, ctx->theme.text);
+    st.color = or_default(in->color, ctx->shared->theme.text);
     st.nowrap = !in->wrap;
     bare__style_text(ctx, &st, &w->st, file, line);
     w->st.style = NULL;
@@ -1330,9 +1330,9 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
         bare_close_();
     }
     if (mm)
-        mini_draw(w, node, mm, in->minimap_width > 0 ? in->minimap_width : MM_WIDTH, alpha(ctx->theme.text, 6), file,
+        mini_draw(w, node, mm, in->minimap_width > 0 ? in->minimap_width : MM_WIDTH, alpha(ctx->shared->theme.text, 6), file,
                   line);
-    if (ov) over_draw(w, node, ov, alpha(ctx->theme.text, 10), file, line);
+    if (ov) over_draw(w, node, ov, alpha(ctx->shared->theme.text, 10), file, line);
     if (mm || ov) bare_close_();
     if (focused) {
         ctx->focus_declared = true;

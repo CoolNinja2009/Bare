@@ -69,22 +69,22 @@ static const struct { uint8_t plat; int key; uint8_t mods; uint8_t action; } edi
 };
 
 static uint8_t resolve_mods(const BareContext *ctx, int mods) {
-    if (mods & BARE_MOD_SHORTCUT) mods = (mods & ~BARE_MOD_SHORTCUT) | (ctx->mac_keys ? BARE_MOD_SUPER : BARE_MOD_CTRL);
+    if (mods & BARE_MOD_SHORTCUT) mods = (mods & ~BARE_MOD_SHORTCUT) | (ctx->shared->mac_keys ? BARE_MOD_SUPER : BARE_MOD_CTRL);
     return (uint8_t)(mods & 15);
 }
 
 static bool load_defaults(BareContext *ctx) {
-    if (ctx->bind_count) return true;
+    if (ctx->shared->bind_count) return true;
     int n = (int)(sizeof defaults / sizeof defaults[0]), m = (int)(sizeof editor_defaults / sizeof editor_defaults[0]);
-    if (!bare__grow(&ctx->alloc, (void **)&ctx->binds, &ctx->bind_cap, n + m, sizeof *ctx->binds)) return false;
+    if (!bare__grow(&ctx->alloc, (void **)&ctx->shared->binds, &ctx->shared->bind_cap, n + m, sizeof *ctx->shared->binds)) return false;
     for (int i = 0; i < n; i++) {
-        if (defaults[i].plat == (ctx->mac_keys ? PC : MAC)) continue;
-        ctx->binds[ctx->bind_count++] = (BareKeyBinding){ defaults[i].key, resolve_mods(ctx, defaults[i].mods),
+        if (defaults[i].plat == (ctx->shared->mac_keys ? PC : MAC)) continue;
+        ctx->shared->binds[ctx->shared->bind_count++] = (BareKeyBinding){ defaults[i].key, resolve_mods(ctx, defaults[i].mods),
                                                           defaults[i].action, 0 };
     }
     for (int i = 0; i < m; i++) {
-        if (editor_defaults[i].plat == (ctx->mac_keys ? PC : MAC)) continue;
-        ctx->binds[ctx->bind_count++] = (BareKeyBinding){ editor_defaults[i].key,
+        if (editor_defaults[i].plat == (ctx->shared->mac_keys ? PC : MAC)) continue;
+        ctx->shared->binds[ctx->shared->bind_count++] = (BareKeyBinding){ editor_defaults[i].key,
                                                           resolve_mods(ctx, editor_defaults[i].mods),
                                                           editor_defaults[i].action, 1 };
     }
@@ -97,15 +97,15 @@ BareEditAction bare__edit_lookup(BareContext *ctx, int key, int mods, bool *exte
     *extend = false;
     if (!load_defaults(ctx)) return BARE_EDIT_NONE;
     if (ctx->focus_kind & BARE__FOCUS_EDITOR)   /* an editor's own keys win */
-        for (int i = 0; i < ctx->bind_count; i++)
-            if (ctx->binds[i].editor && ctx->binds[i].key == key && ctx->binds[i].mods == mods)
-                return (BareEditAction)ctx->binds[i].action;
-    for (int i = 0; i < ctx->bind_count; i++)
-        if (!ctx->binds[i].editor && ctx->binds[i].key == key && ctx->binds[i].mods == mods)
-            return (BareEditAction)ctx->binds[i].action;
+        for (int i = 0; i < ctx->shared->bind_count; i++)
+            if (ctx->shared->binds[i].editor && ctx->shared->binds[i].key == key && ctx->shared->binds[i].mods == mods)
+                return (BareEditAction)ctx->shared->binds[i].action;
+    for (int i = 0; i < ctx->shared->bind_count; i++)
+        if (!ctx->shared->binds[i].editor && ctx->shared->binds[i].key == key && ctx->shared->binds[i].mods == mods)
+            return (BareEditAction)ctx->shared->binds[i].action;
     if (mods & BARE_MOD_SHIFT) {   /* Shift + a movement selects */
-        for (int i = 0; i < ctx->bind_count; i++) {
-            const BareKeyBinding *b = &ctx->binds[i];
+        for (int i = 0; i < ctx->shared->bind_count; i++) {
+            const BareKeyBinding *b = &ctx->shared->binds[i];
             if (!b->editor && b->key == key && b->mods == (mods & ~BARE_MOD_SHIFT) && is_move(b->action)) {
                 *extend = true;
                 return (BareEditAction)b->action;
@@ -121,13 +121,13 @@ void bare_edit_bind(int key, int mods, BareEditAction action) {
     uint8_t m = resolve_mods(ctx, mods);
     /* The key does only this from now on, in fields and editors alike (editor
      * actions are bound for editors only). */
-    for (int i = 0; i < ctx->bind_count;) {
-        if (ctx->binds[i].key == key && ctx->binds[i].mods == m) ctx->binds[i] = ctx->binds[--ctx->bind_count];
+    for (int i = 0; i < ctx->shared->bind_count;) {
+        if (ctx->shared->binds[i].key == key && ctx->shared->binds[i].mods == m) ctx->shared->binds[i] = ctx->shared->binds[--ctx->shared->bind_count];
         else i++;
     }
     if (action <= BARE_EDIT_NONE || action >= BARE_EDIT_ACTION_COUNT_) return;
-    if (!bare__grow(&ctx->alloc, (void **)&ctx->binds, &ctx->bind_cap, ctx->bind_count + 1, sizeof *ctx->binds)) return;
-    ctx->binds[ctx->bind_count++] = (BareKeyBinding){ key, m, (uint8_t)action, action >= BARE_EDIT_FIND };
+    if (!bare__grow(&ctx->alloc, (void **)&ctx->shared->binds, &ctx->shared->bind_cap, ctx->shared->bind_count + 1, sizeof *ctx->shared->binds)) return;
+    ctx->shared->binds[ctx->shared->bind_count++] = (BareKeyBinding){ key, m, (uint8_t)action, action >= BARE_EDIT_FIND };
 }
 
 /* Keys that type something: the field takes them even though the text
@@ -139,7 +139,7 @@ bool bare__edit_types(const BareContext *ctx, int key, int mods) {
     if (!printable) return false;
     int held = mods & (BARE_MOD_CTRL | BARE_MOD_ALT | BARE_MOD_SUPER);
     if (!held) return true;
-    if (ctx->mac_keys) return held == BARE_MOD_ALT;
+    if (ctx->shared->mac_keys) return held == BARE_MOD_ALT;
     return held == (BARE_MOD_CTRL | BARE_MOD_ALT);
 }
 
@@ -441,7 +441,7 @@ static void copy(BareEditCtx *e) {
 
 void bare__edit_run(BareEditCtx *e, BareEditAction a, bool extend) {
     BareEditState *ed = e->ed;
-    bool mac = e->ctx->mac_keys;
+    bool mac = e->ctx->shared->mac_keys;
     int lo = sel_lo(ed), hi = sel_hi(ed);
     bool sel = hi > lo;
     if (ed->comp_len > 0 && a != BARE_EDIT_BLUR) return;   /* the IME has the keys while composing */

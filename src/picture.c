@@ -97,6 +97,7 @@ typedef struct Result {
 } Result;
 
 typedef struct Pic {
+    BareWindow window;        /* the last one to ask for it */
     char *path;
     int width, height, frames;
     bool still, poster, cached_only;
@@ -528,10 +529,16 @@ static bool same_options(const Pic *p, const BarePictureOptions *o) {
            p->poster == o->poster && p->cached_only == o->cached_only;
 }
 
-/* Is the picture with this generation still asked for: drawn in the last frame that drew pictures? */
+/* bare.c: a window that sleeps still shows what it drew last. */
+bool       bare__window_shows(BareWindow id, double used);
+BareWindow bare__window_current(void);
+
+/* Is the picture with this generation still asked for: drawn in the last frame that drew pictures, or on a window
+ * that hasn't drawn since? */
 static bool wanted(uint32_t gen) {
     for (int i = 0; i < P.count; i++)
-        if (P.pics[i].gen == gen) return P.pics[i].used >= P.prev_frame;
+        if (P.pics[i].gen == gen)
+            return P.pics[i].used >= P.prev_frame || bare__window_shows(P.pics[i].window, P.pics[i].used);
     return false;
 }
 
@@ -658,7 +665,7 @@ BareImage bare_picture_(const char *path, BarePictureOptions o) {
     if (now - P.swept > 1.0) {   /* free what isn't drawn any more */
         P.swept = now;
         for (int i = P.count - 1; i >= 0; i--)
-            if (now - P.pics[i].used > KEEP_S && !P.pics[i].queued) drop(i);
+            if (now - P.pics[i].used > KEEP_S && !P.pics[i].queued && !bare__window_shows(P.pics[i].window, P.pics[i].used)) drop(i);
     }
     uint32_t h = hash_of(path, &o);
     Pic *p = NULL;
@@ -683,6 +690,7 @@ BareImage bare_picture_(const char *path, BarePictureOptions o) {
                     .poster = o.poster, .cached_only = o.cached_only, .hash = h, .gen = ++P.next_gen };
     }
     p->used = now;
+    p->window = bare__window_current();
     if (p->done && !p->image && now - p->done_at > RETRY_S) p->done = false;   /* the file may be there now */
     if (!p->done) {
         if (!p->queued) enqueue(p);

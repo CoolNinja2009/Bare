@@ -15,8 +15,8 @@
 static const float identity[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
 
 const BareSceneRec *bare__scene(const BareContext *ctx, BareScene id) {
-    if (!ctx || id == 0 || id > (uint32_t)ctx->scene_count) return NULL;
-    const BareSceneRec *r = &ctx->scenes[id - 1];
+    if (!ctx || id == 0 || id > (uint32_t)ctx->shared->scene_count) return NULL;
+    const BareSceneRec *r = &ctx->shared->scenes[id - 1];
     return r->alive ? r : NULL;
 }
 
@@ -62,7 +62,7 @@ static bool copy_array(BareContext *ctx, intptr_t meshes, int k, size_t field, c
     if (!src) return true;
     intptr_t at = bare__gpu_data(ctx, src, (int)size);
     if (at < 0) return false;
-    BareMesh *m = (BareMesh *)(ctx->gpu_pending.data + (meshes - 1)) + k;   /* data may have moved: find it again */
+    BareMesh *m = (BareMesh *)(ctx->shared->gpu_pending.data + (meshes - 1)) + k;   /* data may have moved: find it again */
     const void *offset = (const void *)at;
     memcpy((unsigned char *)m + field, &offset, sizeof offset);
     return true;
@@ -87,21 +87,21 @@ BareScene bare_scene(const BareMesh *meshes, int count) {
     }
 
     int index;
-    if (ctx->scene_count > 0 && ctx->scene_free > 0) {
-        index = ctx->scene_free - 1;
-        ctx->scene_free = ctx->scenes[index].next_free;
+    if (ctx->shared->scene_count > 0 && ctx->shared->scene_free > 0) {
+        index = ctx->shared->scene_free - 1;
+        ctx->shared->scene_free = ctx->shared->scenes[index].next_free;
     } else {
-        if (!bare__grow(&ctx->alloc, (void **)&ctx->scenes, &ctx->scene_cap, ctx->scene_count + 1,
-                        sizeof *ctx->scenes))
+        if (!bare__grow(&ctx->alloc, (void **)&ctx->shared->scenes, &ctx->shared->scene_cap, ctx->shared->scene_count + 1,
+                        sizeof *ctx->shared->scenes))
             return 0;
-        index = ctx->scene_count++;
+        index = ctx->shared->scene_count++;
     }
     /* The meshes first (their pointers become offsets), then each one's arrays. */
     intptr_t at = bare__gpu_data(ctx, meshes, (int)((size_t)count * sizeof *meshes));
     bool ok = at > 0;
     for (int k = 0; ok && k < count; k++) {
         const BareMesh *m = &meshes[k];
-        BareMesh *q = (BareMesh *)(ctx->gpu_pending.data + (at - 1)) + k;
+        BareMesh *q = (BareMesh *)(ctx->shared->gpu_pending.data + (at - 1)) + k;
         q->positions = NULL, q->indices = NULL, q->normals = NULL;
         take_transform(q->transform, m->transform);
         ok = copy_array(ctx, at, k, offsetof(BareMesh, positions), m->positions, (int64_t)m->vertex_count * 12) &&
@@ -110,11 +110,11 @@ BareScene bare_scene(const BareMesh *meshes, int count) {
     }
     BareGpuOp *op = ok ? bare__gpu_op(ctx, BARE_GPU_SCENE_CREATE) : NULL;
     if (!op) {   /* out of memory, logged: the id goes back */
-        ctx->scenes[index] = (BareSceneRec){ .next_free = ctx->scene_free };
-        ctx->scene_free = index + 1;
+        ctx->shared->scenes[index] = (BareSceneRec){ .next_free = ctx->shared->scene_free };
+        ctx->shared->scene_free = index + 1;
         return 0;
     }
-    ctx->scenes[index] = (BareSceneRec){ .mesh_count = count, .alive = true };
+    ctx->shared->scenes[index] = (BareSceneRec){ .mesh_count = count, .alive = true };
     op->as.scene.id = (uint32_t)(index + 1);
     op->as.scene.meshes = (const BareMesh *)at;
     op->as.scene.mesh_count = count;
@@ -154,8 +154,8 @@ void bare_scene_free(BareScene scene) {
     }
     BareGpuOp *op = bare__gpu_op(ctx, BARE_GPU_SCENE_DESTROY);
     if (op) op->as.scene.id = scene;
-    BareSceneRec *r = &ctx->scenes[scene - 1];
+    BareSceneRec *r = &ctx->shared->scenes[scene - 1];
     r->alive = false;
-    r->next_free = ctx->scene_free;
-    ctx->scene_free = (int)scene;
+    r->next_free = ctx->shared->scene_free;
+    ctx->shared->scene_free = (int)scene;
 }

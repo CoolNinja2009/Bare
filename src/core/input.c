@@ -190,7 +190,7 @@ BareVec2 bare_wheel(void) {
 bool bare_key_down(BareKey key) {
     BareContext *ctx = bare_ctx_current();
     if (!ctx) return false;
-    if (key == BARE_KEY_SHORTCUT) return ctx->key_down[ctx->mac_keys ? BARE_KEY_SUPER : BARE_KEY_CTRL];
+    if (key == BARE_KEY_SHORTCUT) return ctx->key_down[ctx->shared->mac_keys ? BARE_KEY_SUPER : BARE_KEY_CTRL];
     if (key <= BARE_KEY_NONE || key >= BARE_KEY_COUNT_ || !ctx->key_down[key]) return false;
     if (ctx->focus_id && (ctx->focus_kind & BARE__FOCUS_FIELD) && bare__edit_types(ctx, key, bare__mods(ctx)))
         return false;

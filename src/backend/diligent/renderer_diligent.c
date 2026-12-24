@@ -323,12 +323,11 @@ static void DILIGENT_CALL_TYPE on_message(enum DEBUG_MESSAGE_SEVERITY severity, 
         SDL_Log("bare: diligent: %s (%s:%d)", message ? message : "", file ? file : "", line);
 }
 
-static bool init(void *self, const BarePlatform *platform) {
-    (void)self;
+static void *init(const BarePlatform *platform) {
     dg.window = platform->native(platform->self, BARE_NATIVE_SDL_WINDOW);
-    if (!dg.window) return false;
+    if (!dg.window) return NULL;
     dg.factory = Diligent_GetEngineFactoryVk();
-    if (!dg.factory) return false;
+    if (!dg.factory) return NULL;
     IEngineFactory_SetMessageCallback(dg.factory, on_message);
     EngineVkCreateInfo ci;
     bare__dg_engine(&ci);
@@ -338,7 +337,7 @@ static bool init(void *self, const BarePlatform *platform) {
     IEngineFactoryVk_CreateDeviceAndContextsVk(dg.factory, &ci, &dg.device, &dg.ctx);
     if (!dg.device || !dg.ctx) {
         SDL_Log("bare: Diligent couldn't create a Vulkan device");
-        return false;
+        return NULL;
     }
 
     SwapChainDesc sc;
@@ -357,12 +356,12 @@ static bool init(void *self, const BarePlatform *platform) {
     NativeWindow win;
     memset(&win, 0, sizeof win);
     SDL_Log("bare: bare_rt opens windows on Windows only so far");
-    return false;
+    return NULL;
 #endif
     IEngineFactoryVk_CreateSwapChainVk(dg.factory, dg.device, dg.ctx, &sc, &win, &dg.swap);
     if (!dg.swap) {
         SDL_Log("bare: Diligent couldn't create a swap chain");
-        return false;
+        return NULL;
     }
     dg.format = ISwapChain_GetDesc(dg.swap)->ColorBufferFormat;
     dg.ray_tracing = bare__dg_scenes_init(dg.device, dg.ctx);
@@ -376,14 +375,14 @@ static bool init(void *self, const BarePlatform *platform) {
         b.Usage = USAGE_DYNAMIC;
         b.CPUAccessFlags = CPU_ACCESS_WRITE;
         IRenderDevice_CreateBuffer(dg.device, &b, NULL, &dg.ub[v]);
-        if (!dg.ub[v]) return false;
+        if (!dg.ub[v]) return NULL;
     }
 
     for (int k = 0; k < 4; k++) dg.samplers[k] = make_sampler(k & 2, k & 1, false, 0);
     for (int k = 0; k < 2; k++) dg.mip_samplers[k] = make_sampler(false, k, true, 8);
     dg.mip_sampler = make_sampler(false, false, true, 0);
-    for (int k = 0; k < 4; k++) if (!dg.samplers[k]) return false;
-    if (!dg.mip_samplers[0] || !dg.mip_samplers[1] || !dg.mip_sampler) return false;
+    for (int k = 0; k < 4; k++) if (!dg.samplers[k]) return NULL;
+    if (!dg.mip_samplers[0] || !dg.mip_samplers[1] || !dg.mip_sampler) return NULL;
 
     /* The UI pipeline: one instanced quad per box, glyph and image. */
     IShader *vs = make_shader(SHADER_TYPE_VERTEX, bare_vert_spirv, sizeof bare_vert_spirv, "bare.vert");
@@ -427,10 +426,10 @@ static bool init(void *self, const BarePlatform *platform) {
         }
     }
     RELEASE(vs); RELEASE(fs); RELEASE(gvs); RELEASE(gfs);
-    if (!ok) return false;
+    if (!ok) return NULL;
 
     /* A 1x1 white texture so the sampler binding is always valid. */
-    if (!make_texture(&dg.white, 1, 1, TEX_FORMAT_RGBA8_UNORM, BIND_SHADER_RESOURCE, 1, false)) return false;
+    if (!make_texture(&dg.white, 1, 1, TEX_FORMAT_RGBA8_UNORM, BIND_SHADER_RESOURCE, 1, false)) return NULL;
     set_sampler(&dg.white, dg.samplers[0]);
     static const Uint8 white[4] = { 255, 255, 255, 255 };
     Box box;
@@ -444,7 +443,7 @@ static bool init(void *self, const BarePlatform *platform) {
 
     const char *capture = SDL_getenv("BARE_CAPTURE");
     dg.capture_path = capture && *capture ? capture : NULL;
-    return true;
+    return &dg;
 }
 
 static void destroy_shader(Uint32 id);
@@ -1377,8 +1376,8 @@ static void read_frames(void *self, BareFrameSink sink, void *user) {
     dg.sink_user = user;
 }
 
-static void render(void *self, const BareDrawList *list) {
-    (void)self;
+static bool render(void *self, const BareDrawList *list, unsigned flags) {
+    (void)self; (void)flags;   /* one window: always drawn, always waited for */
     build(list);
     run_ops(list);   /* images, shaders and canvas passes, in the app's call order */
     apply_uploads(list);
@@ -1389,7 +1388,7 @@ static void render(void *self, const BareDrawList *list) {
     if (pw <= 0 || ph <= 0) {   /* minimised: nothing to draw into */
         IDeviceContext_Flush(dg.ctx);
         deliver_reads();
-        return;
+        return true;
     }
     const SwapChainDesc *sd = ISwapChain_GetDesc(dg.swap);
     if (sd->Width != (Uint32)pw || sd->Height != (Uint32)ph)
@@ -1398,7 +1397,7 @@ static void render(void *self, const BareDrawList *list) {
     ITextureView *back = ISwapChain_GetCurrentBackBufferRTV(dg.swap);
     if (!back || !ensure_targets(sw, sh)) {
         deliver_reads();
-        return;
+        return true;
     }
     dg.scene.rtv = back;
     dg.scene.tex = ITextureView_GetTexture(back);
@@ -1453,6 +1452,7 @@ static void render(void *self, const BareDrawList *list) {
     deliver_reads();
     memset(&dg.scene, 0, sizeof dg.scene);   /* borrowed */
     ISwapChain_Present(dg.swap, 1);
+    return true;
 }
 
 static bool ray_tracing(void *self) {

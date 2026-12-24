@@ -176,6 +176,40 @@ TEST(align_cross_axis) {
     CHECK_NEAR(R(9).w, 20, 0.01);    /* fixed child keeps its width */
 }
 
+/* What follows a box outside the layout (bare_window_blur) needs this frame's place; bare_this().rect is the last one's. */
+TEST(a_box_is_found_where_this_frame_drew_it) {
+    BareId id = 0;
+    BareRect r = { 0 }, seen = { 0 };
+    for (int i = 0; i < 2; i++) {
+        begin(800, 600);
+        bare_row(.padding = 10) bare_column(.width = 100 + 50 * i, .height = 40, .offset = { 0, 5 }) { id = bare_this().id; seen = bare_this().rect; }
+        end();
+    }
+    CHECK(id != 0 && bare_ctx_rect(ctx, id, &r));
+    CHECK_NEAR(seen.w, 100, 0.01);
+    CHECK_NEAR(r.x, 10, 0.01); CHECK_NEAR(r.y, 15, 0.01);
+    CHECK_NEAR(r.w, 150, 0.01); CHECK_NEAR(r.h, 40, 0.01);
+    begin(800, 600);
+    end();
+    CHECK(!bare_ctx_rect(ctx, id, &r));   /* gone */
+    CHECK(!bare_ctx_rect(ctx, 0, &r));
+}
+
+/* A context without frames of its own: the app's, when it has no main window. */
+TEST(a_wake_outside_a_frame_counts_from_the_tick) {
+    BareContext *root = bare_ctx_create(NULL), *was = bare_ctx_current();
+    bare_ctx_make_current(root);
+    bare_ctx_tick(root, 20);
+    CHECK(bare_ctx_wake_time(root) < 0);
+    bare_wake_in(1.5f);
+    bare_wake_in(4);
+    CHECK_NEAR(bare_ctx_wake_time(root), 21.5, 1e-6);
+    bare_ctx_tick(root, 21.5);
+    CHECK(bare_ctx_wake_time(root) < 0);
+    bare_ctx_make_current(was);
+    bare_ctx_destroy(root);
+}
+
 TEST(justify_main_axis) {
     BareAlign modes[6] = { BARE_START, BARE_CENTER, BARE_END, BARE_SPACE_BETWEEN, BARE_SPACE_AROUND, BARE_SPACE_EVENLY };
     /* row of 100 with two 20-wide children: free = 60 */
@@ -392,6 +426,8 @@ int main(void) {
     RUN(absolute_children_take_no_room);
     RUN(absolute_anchors_and_offsets);
     RUN(absolute_children_fit_their_content_and_ride_with_the_parent);
+    RUN(a_box_is_found_where_this_frame_drew_it);
+    RUN(a_wake_outside_a_frame_counts_from_the_tick);
     bare_ctx_destroy(ctx);
     return test_report();
 }

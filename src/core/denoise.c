@@ -266,6 +266,11 @@ void bare__denoise_free(BareContext *ctx) {
     for (int i = 0; i < ctx->denoise_count; i++) free_slot(&ctx->denoise[i]);
     bare__free(&ctx->alloc, ctx->denoise, (size_t)ctx->denoise_cap * sizeof *ctx->denoise);
     ctx->denoise = NULL, ctx->denoise_count = ctx->denoise_cap = 0;
+    /* The shaders are in the shared pool, which may outlive this window. */
+    for (size_t i = 0; i < sizeof ctx->denoise_shaders / sizeof *ctx->denoise_shaders; i++) {
+        if (ctx->denoise_shaders[i]) bare_shader_free(ctx->denoise_shaders[i]);
+        ctx->denoise_shaders[i] = 0;
+    }
 }
 
 static float halton(uint32_t i, uint32_t base) {

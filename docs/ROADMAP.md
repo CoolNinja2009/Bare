@@ -193,6 +193,27 @@ Started 2026-11-30. [DENOISER.md](DENOISER.md) §9 has the plan and what's built
 
 **Tests:** `test_gpu.c` (reads queued in order, mistakes).
 
+## [x] Several windows, overlays and monitors (added by the user, for Foriel)
+
+Done 2026-12-24. [ARCHITECTURE.md](ARCHITECTURE.md) §15 has the design.
+
+- `bare_window_new` / `bare_use`: any number of windows (up to 64) on one GPU device, sharing images, fonts, shaders and
+  the theme (`BareShared`, `bare_ctx_create_shared`); each draws only when it has something new; `bare_quit_loop` for
+  apps without a main window.
+- Overlay options: `.topmost`, `.no_focus`, `.no_taskbar`, `.click_through`, `.hidden`, `.square`, `.fixed`; lasting
+  places with `.monitor`, `.anchor`, `.x`, `.y`, `.over_taskbar`; `bare_window_show` / `_focus` / `_resize` /
+  `_anchor` / `_place` / `_rect` / `_native`.
+- `bare_monitors`, `bare_monitors_changed`.
+- `.transparent` works on Windows (frames read back, `UpdateLayeredWindow`); `.desktop_glass` bends the desktop behind a
+  see-through window.
+- `bare_files_over`: files are being dragged over the window.
+
+**Example:** `examples/windows.c` (a bar, a popup, `--many N`, `--glass`; `--churn N`, `--wide` and `--time` for measuring).
+**Tests:** `test_shared.c`, `test_place.c`.
+**Still to do:** several windows in `bare_rt` (the Diligent renderer has one); a screen reader bridge per window on Linux
+(`atspi_linux.c` serves one); see-through windows on Linux, and a check of them on a Mac; one desktop capture per
+monitor instead of one per window.
+
 ## [x] M4: Animation system
 
 Done 2026-11-23. `.scale` / `.offset` transforms had already arrived in M3. Channel sets are allocated only for
@@ -531,7 +552,9 @@ needed; **beyond** = something the web can't do as easily.
 | CSS classes, variables, themes | `.style = &card` (chains), `bare_theme()`, `bare_set_theme` (animated) | done |
 | buttons, checkboxes, sliders, list items | `bare_button`, `bare_checkbox`, `bare_slider`, `bare_list_item` | done |
 | `<input type=file>`, `showOpenFilePicker` | `bare_file_dialog` (open, save, folder; doesn't block) | done |
-| dropping files on the window | `bare_file_dropped()` | done |
+| dropping files on the window, `dragover` | `bare_file_dropped()`, `bare_files_over()` | done |
+| `window.open`, `getScreenDetails` | `bare_window_new` + `bare_use`, `bare_monitors` | done |
+| always-on-top, see-through, click-through windows (Electron's `BrowserWindow`) | `.topmost`, `.transparent`, `.click_through`, `.no_focus` | done (see-through and click-through: Windows) |
 | `<audio>` (play, seek, `currentTime`), Web Audio's analyser | `bare_sound_load`, `bare_sound_play_at`, `bare_sound_stop`, `bare_sound_position`, `bare_sound_samples` | done (Windows decodes; elsewhere WAV) |
 | `<video>` drawn into a canvas, `getImageData` | `bare_video_load`, `bare_video_pixels` (frames on a thread, kept just ahead) | done (Windows) |
 | `<video>` as an element (shown on the GPU, controls) | | later |
@@ -556,6 +579,6 @@ FreeType + HarfBuzz for DirectWrite-level text, Linux (SDL3 already covers it).
 ## Later (not scheduled)
 
 Grid layout · right-to-left and complex-script editing · drag and drop · touch gestures ·
-multi-window (`bare_window_new`, `bare_use`) · floating layers (`.layer`) for popups and tooltips · exit/appear
+floating layers (`.layer`) for popups and tooltips · exit/appear
 transitions · rounded clipping · OKLab colour interpolation · FreeType + HarfBuzz backend · accessibility (platform
 a11y trees) · scripting.

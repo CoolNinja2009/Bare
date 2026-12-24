@@ -274,7 +274,7 @@ void bare__emit(BareContext *ctx) {
         }
         while (depth > 0 && open_end[depth] < i) { pop_clip(ctx); depth--; }
         if (ink) {
-            BareColor up = e->parent >= 0 ? ink[e->parent] : ctx->theme.text;
+            BareColor up = e->parent >= 0 ? ink[e->parent] : ctx->shared->theme.text;
             ink[i] = e->box.text_color.a ? e->box.text_color : up;
         }
         if (e->opacity <= 0) continue;   /* its children are transparent too */
@@ -298,7 +298,7 @@ void bare__emit(BareContext *ctx) {
         }
         if (seen && e->text) {
             bool snap = e->vscale == 1.0f && !e->moving;
-            BareColorF tc = color_f(ink ? ink[i] : ctx->theme.text, e->opacity);
+            BareColorF tc = color_f(ink ? ink[i] : ctx->shared->theme.text, e->opacity);
             float k = s * e->vscale;
             if (e->text->deco) bare__field_emit_under(ctx, e->text, r, k, snap, e->opacity);   /* selection */
             bare__text_emit(ctx, e->text, r, e->vscale, snap, tc, e->opacity);
@@ -329,5 +329,5 @@ void bare__emit(BareContext *ctx) {
     l->width = (int)roundf(ctx->width * ctx->scale);
     l->height = (int)roundf(ctx->height * ctx->scale);
     l->scale = ctx->scale;
-    l->clear = color_f(ctx->clear_set ? ctx->clear : ctx->theme.background, 1.0f);
+    l->clear = color_f(ctx->clear_set ? ctx->clear : ctx->shared->theme.background, 1.0f);
 }

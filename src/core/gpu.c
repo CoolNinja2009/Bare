@@ -21,7 +21,7 @@ static BareContext *need_ctx(const char *what) {
 /* ---- the queue ----------------------------------------------------------- */
 
 BareGpuOp *bare__gpu_op(BareContext *ctx, BareGpuOpKind kind) {
-    BareGpuQueue *q = &ctx->gpu_pending;
+    BareGpuQueue *q = &ctx->shared->gpu_pending;
     if (!bare__grow(&ctx->alloc, (void **)&q->ops, &q->cap, q->count + 1, sizeof *q->ops)) {
         bare__log(ctx, "out of memory queueing GPU work");
         return NULL;
@@ -35,7 +35,7 @@ BareGpuOp *bare__gpu_op(BareContext *ctx, BareGpuOpKind kind) {
 /* Copies bytes into the queue; returns their offset + 1 (0 = nothing, -1 = out of memory). */
 intptr_t bare__gpu_data(BareContext *ctx, const void *bytes, int size) {
     if (!bytes || size <= 0) return 0;
-    BareGpuQueue *q = &ctx->gpu_pending;
+    BareGpuQueue *q = &ctx->shared->gpu_pending;
     int at = (q->data_size + 15) & ~15;   /* keep params aligned for the renderer */
     if (!bare__grow(&ctx->alloc, (void **)&q->data, &q->data_cap, at + size, 1)) {
         bare__log(ctx, "out of memory queueing GPU data");
@@ -54,18 +54,18 @@ static const void *resolve(const BareGpuQueue *q, const void *p) {
 }
 
 void bare__gpu_publish(BareContext *ctx) {
-    BareGpuQueue done = ctx->gpu_published;
-    ctx->gpu_published = ctx->gpu_pending;
-    ctx->gpu_pending = done;
-    ctx->gpu_pending.count = 0;
-    ctx->gpu_pending.data_size = 0;
+    BareGpuQueue done = ctx->shared->gpu_published;
+    ctx->shared->gpu_published = ctx->shared->gpu_pending;
+    ctx->shared->gpu_pending = done;
+    ctx->shared->gpu_pending.count = 0;
+    ctx->shared->gpu_pending.data_size = 0;
     if (done.data_cap > (4 << 20)) {   /* room a burst of pictures needed once isn't kept */
         bare__free(&ctx->alloc, done.data, (size_t)done.data_cap);
-        ctx->gpu_pending.data = NULL;
-        ctx->gpu_pending.data_cap = 0;
+        ctx->shared->gpu_pending.data = NULL;
+        ctx->shared->gpu_pending.data_cap = 0;
     }
 
-    BareGpuQueue *q = &ctx->gpu_published;
+    BareGpuQueue *q = &ctx->shared->gpu_published;
     for (int i = 0; i < q->count; i++) {
         BareGpuOp *op = &q->ops[i];
         if (op->kind == BARE_GPU_IMAGE_UPLOAD) op->as.image.pixels = resolve(q, op->as.image.pixels);
@@ -92,37 +92,37 @@ void bare__gpu_publish(BareContext *ctx) {
 }
 
 void bare__gpu_free(BareContext *ctx) {
-    BareGpuQueue *qs[2] = { &ctx->gpu_pending, &ctx->gpu_published };
+    BareGpuQueue *qs[2] = { &ctx->shared->gpu_pending, &ctx->shared->gpu_published };
     for (int i = 0; i < 2; i++) {
         bare__free(&ctx->alloc, qs[i]->ops, (size_t)qs[i]->cap * sizeof *qs[i]->ops);
         bare__free(&ctx->alloc, qs[i]->data, (size_t)qs[i]->data_cap);
     }
-    bare__free(&ctx->alloc, ctx->images, (size_t)ctx->image_cap * sizeof *ctx->images);
-    bare__free(&ctx->alloc, ctx->shaders, (size_t)ctx->shader_cap * sizeof *ctx->shaders);
-    bare__free(&ctx->alloc, ctx->scenes, (size_t)ctx->scene_cap * sizeof *ctx->scenes);
-    bare__free(&ctx->alloc, ctx->buffers, (size_t)ctx->buffer_cap * sizeof *ctx->buffers);
+    bare__free(&ctx->alloc, ctx->shared->images, (size_t)ctx->shared->image_cap * sizeof *ctx->shared->images);
+    bare__free(&ctx->alloc, ctx->shared->shaders, (size_t)ctx->shared->shader_cap * sizeof *ctx->shared->shaders);
+    bare__free(&ctx->alloc, ctx->shared->scenes, (size_t)ctx->shared->scene_cap * sizeof *ctx->shared->scenes);
+    bare__free(&ctx->alloc, ctx->shared->buffers, (size_t)ctx->shared->buffer_cap * sizeof *ctx->shared->buffers);
 }
 
 /* ---- images ---------------------------------------------------------------- */
 
 const BareImageRec *bare__image(const BareContext *ctx, BareImage id) {
-    if (!ctx || id == 0 || id > (uint32_t)ctx->image_count) return NULL;
-    const BareImageRec *r = &ctx->images[id - 1];
+    if (!ctx || id == 0 || id > (uint32_t)ctx->shared->image_count) return NULL;
+    const BareImageRec *r = &ctx->shared->images[id - 1];
     return r->alive && !r->internal ? r : NULL;
 }
 
 static BareImage new_image(BareContext *ctx, int w, int h, BareFormat format, bool canvas) {
     int index;
-    if (ctx->image_count > 0 && ctx->image_free > 0) {
-        index = ctx->image_free - 1;
-        ctx->image_free = ctx->images[index].next_free;
+    if (ctx->shared->image_count > 0 && ctx->shared->image_free > 0) {
+        index = ctx->shared->image_free - 1;
+        ctx->shared->image_free = ctx->shared->images[index].next_free;
     } else {
-        if (!bare__grow(&ctx->alloc, (void **)&ctx->images, &ctx->image_cap, ctx->image_count + 1,
-                        sizeof *ctx->images))
+        if (!bare__grow(&ctx->alloc, (void **)&ctx->shared->images, &ctx->shared->image_cap, ctx->shared->image_count + 1,
+                        sizeof *ctx->shared->images))
             return 0;
-        index = ctx->image_count++;
+        index = ctx->shared->image_count++;
     }
-    BareImageRec *r = &ctx->images[index];
+    BareImageRec *r = &ctx->shared->images[index];
     memset(r, 0, sizeof *r);
     r->width = w;
     r->height = h;
@@ -135,7 +135,7 @@ static BareImage new_image(BareContext *ctx, int w, int h, BareFormat format, bo
 /* The renderer creates it from the core's uploads; no ops. */
 uint32_t bare__image_reserve(BareContext *ctx, int w, int h) {
     BareImage id = new_image(ctx, w, h, BARE_RGBA8, false);
-    if (id) ctx->images[id - 1].internal = true;
+    if (id) ctx->shared->images[id - 1].internal = true;
     return id;
 }
 
@@ -155,14 +155,14 @@ BareImage bare_canvas_(const BareCanvas *c) {
     BareGpuOp *op = bare__gpu_op(ctx, BARE_GPU_IMAGE_CREATE);
     if (!op) return 0;
     BareImage id = new_image(ctx, c->width, c->height, c->format, true);
-    if (!id) { ctx->gpu_pending.count--; return 0; }
-    ctx->images[id - 1].bottom_up = c->bottom_up;
+    if (!id) { ctx->shared->gpu_pending.count--; return 0; }
+    ctx->shared->images[id - 1].bottom_up = c->bottom_up;
     bool storage = c->storage;
     if (storage && c->format == BARE_DEPTH) {
         bare__log(ctx, "bare_canvas: a BARE_DEPTH canvas can't be .storage (ignored)");
         storage = false;
     }
-    ctx->images[id - 1].storage = storage;
+    ctx->shared->images[id - 1].storage = storage;
     bool mipmaps = c->mipmaps;
     if (mipmaps && c->format == BARE_DEPTH) {
         bare__log(ctx, "bare_canvas: a BARE_DEPTH canvas can't have .mipmaps (ignored)");
@@ -184,7 +184,7 @@ BareImage bare_image_from_pixels(int width, int height, const void *rgba8) {
     BareGpuOp *create = bare__gpu_op(ctx, BARE_GPU_IMAGE_CREATE);
     if (!create) return 0;
     BareImage id = new_image(ctx, width, height, BARE_RGBA8, false);
-    if (!id) { ctx->gpu_pending.count--; return 0; }
+    if (!id) { ctx->shared->gpu_pending.count--; return 0; }
     BareGpuImage desc = { .id = id, .width = width, .height = height, .format = BARE_RGBA8 };
     create->as.image = desc;
     intptr_t data = bare__gpu_data(ctx, rgba8, width * height * 4);
@@ -206,7 +206,7 @@ BareImage bare_texture_(const BareTexture *t) {
     BareGpuOp *create = bare__gpu_op(ctx, BARE_GPU_IMAGE_CREATE);
     if (!create) return 0;
     BareImage id = new_image(ctx, t->width, t->height, BARE_RGBA8, false);
-    if (!id) { ctx->gpu_pending.count--; return 0; }
+    if (!id) { ctx->shared->gpu_pending.count--; return 0; }
     BareGpuImage desc = { .id = id, .width = t->width, .height = t->height, .format = BARE_RGBA8,
                           .nearest = t->nearest, .repeat = t->repeat, .srgb = t->srgb, .mipmaps = t->mipmaps };
     create->as.image = desc;
@@ -224,7 +224,7 @@ BareImage bare_image_frames(int width, int height, int frames, const void *rgba8
     if (frames < 1) frames = 1;
     if (!ctx || !valid_size(ctx, "bare_image_frames", width, height * frames)) return 0;
     BareImage id = bare_image_from_pixels(width, height * frames, rgba8);
-    if (id) ctx->images[id - 1].height = height, ctx->images[id - 1].frames = frames;
+    if (id) ctx->shared->images[id - 1].height = height, ctx->shared->images[id - 1].frames = frames;
     return id;
 }
 
@@ -232,7 +232,7 @@ void bare_image_frame(BareImage image, int frame) {
     BareContext *ctx = bare_ctx_current();
     const BareImageRec *r = bare__image(ctx, image);
     if (!r || r->frames < 2) return;
-    ctx->images[image - 1].frame = frame < 0 ? 0 : frame >= r->frames ? r->frames - 1 : frame;
+    ctx->shared->images[image - 1].frame = frame < 0 ? 0 : frame >= r->frames ? r->frames - 1 : frame;
 }
 
 bool bare_image_update(BareImage image, const void *rgba8) {
@@ -260,10 +260,10 @@ void bare_image_free(BareImage image) {
     }
     BareGpuOp *op = bare__gpu_op(ctx, BARE_GPU_IMAGE_DESTROY);
     if (op) op->as.image.id = image;
-    BareImageRec *r = &ctx->images[image - 1];
+    BareImageRec *r = &ctx->shared->images[image - 1];
     r->alive = false;
-    r->next_free = ctx->image_free;
-    ctx->image_free = (int)image;
+    r->next_free = ctx->shared->image_free;
+    ctx->shared->image_free = (int)image;
 }
 
 void bare_canvas_read(BareImage canvas, BareReadFn done, void *user) {
@@ -287,8 +287,8 @@ BareVec2 bare_image_size(BareImage image) {
 /* ---- shaders ------------------------------------------------------------- */
 
 const BareShaderRec *bare__shader(const BareContext *ctx, BareShader id) {
-    if (!ctx || id == 0 || id > (uint32_t)ctx->shader_count) return NULL;
-    const BareShaderRec *r = &ctx->shaders[id - 1];
+    if (!ctx || id == 0 || id > (uint32_t)ctx->shared->shader_count) return NULL;
+    const BareShaderRec *r = &ctx->shared->shaders[id - 1];
     return r->alive ? r : NULL;
 }
 
@@ -307,18 +307,18 @@ BareShader bare_shader(const BareShaderCode *code) {
         return 0;
     }
     int index;
-    if (ctx->shader_count > 0 && ctx->shader_free > 0) {
-        index = ctx->shader_free - 1;
-        ctx->shader_free = ctx->shaders[index].next_free;
+    if (ctx->shared->shader_count > 0 && ctx->shared->shader_free > 0) {
+        index = ctx->shared->shader_free - 1;
+        ctx->shared->shader_free = ctx->shared->shaders[index].next_free;
     } else {
-        if (!bare__grow(&ctx->alloc, (void **)&ctx->shaders, &ctx->shader_cap, ctx->shader_count + 1,
-                        sizeof *ctx->shaders))
+        if (!bare__grow(&ctx->alloc, (void **)&ctx->shared->shaders, &ctx->shared->shader_cap, ctx->shared->shader_count + 1,
+                        sizeof *ctx->shared->shaders))
             return 0;
-        index = ctx->shader_count++;
+        index = ctx->shared->shader_count++;
     }
     BareGpuOp *op = bare__gpu_op(ctx, BARE_GPU_SHADER_CREATE);
     if (!op) return 0;
-    ctx->shaders[index] = (BareShaderRec){ .code = code, .alive = true };
+    ctx->shared->shaders[index] = (BareShaderRec){ .code = code, .alive = true };
     op->as.shader = (BareGpuShader){ .id = (uint32_t)(index + 1), .code = code };
     return (BareShader)(index + 1);
 }
@@ -332,10 +332,10 @@ void bare_shader_free(BareShader shader) {
     }
     BareGpuOp *op = bare__gpu_op(ctx, BARE_GPU_SHADER_DESTROY);
     if (op) op->as.shader.id = shader;
-    BareShaderRec *r = &ctx->shaders[shader - 1];
+    BareShaderRec *r = &ctx->shared->shaders[shader - 1];
     r->alive = false;
-    r->next_free = ctx->shader_free;
-    ctx->shader_free = (int)shader;
+    r->next_free = ctx->shared->shader_free;
+    ctx->shared->shader_free = (int)shader;
 }
 
 /* ---- passes and draws ------------------------------------------------------ */

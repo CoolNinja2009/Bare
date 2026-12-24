@@ -74,12 +74,12 @@ TEST(passes_every_frame_reuse_memory) {
         CHECK(l->op_count == n);
         CHECK_NEAR(((const Params *)l->ops[n - 1].as.pass.params)->dt, 29, 0);
         if (f == 5) {
-            caps[0] = ctx->gpu_pending.cap; caps[1] = ctx->gpu_pending.data_cap;
-            caps[2] = ctx->gpu_published.cap; caps[3] = ctx->gpu_published.data_cap;
+            caps[0] = ctx->shared->gpu_pending.cap; caps[1] = ctx->shared->gpu_pending.data_cap;
+            caps[2] = ctx->shared->gpu_published.cap; caps[3] = ctx->shared->gpu_published.data_cap;
         }
     }
-    CHECK(ctx->gpu_pending.cap == caps[0] && ctx->gpu_pending.data_cap == caps[1]);
-    CHECK(ctx->gpu_published.cap == caps[2] && ctx->gpu_published.data_cap == caps[3]);
+    CHECK(ctx->shared->gpu_pending.cap == caps[0] && ctx->shared->gpu_pending.data_cap == caps[1]);
+    CHECK(ctx->shared->gpu_published.cap == caps[2] && ctx->shared->gpu_published.data_cap == caps[3]);
     teardown();
 }
 

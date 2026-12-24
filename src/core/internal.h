@@ -214,6 +214,7 @@ void  bare__text_emit(BareContext *ctx, const BareText *t, BareRect r, float vsc
                       float opacity);
 void  bare__text_end_frame(BareContext *ctx);                  /* atlas uploads, uv normalisation */
 void  bare__text_free(BareContext *ctx);
+void  bare__fonts_free(BareContext *ctx);                     /* the shared fonts and atlas, with the last window */
 
 /* caret.c: positions in wrapped text (byte offsets; text-local logical pixels) */
 int      bare__text_line_start(const BareText *t, int line);
@@ -403,8 +404,41 @@ typedef struct BareChain { BareId ids[BARE__MAX_DEPTH + 1]; int count; } BareCha
 
 enum { BARE__PRESS_LEFT, BARE__PRESS_RIGHT, BARE__PRESS_MIDDLE, BARE__PRESS_COUNT };
 
+/* What every window of the app shares: contexts made with bare_ctx_create_shared point at one of these, so an image,
+ * a font or a shader made while one window is current works in all of them, and the ids that index the renderer's
+ * tables never meet twice. Only one context at a time is between begin and end, so a frame's queue and its atlas
+ * upload go to the renderer before another window can add to them. */
+typedef struct BareShared {
+    BareAllocator alloc;
+    int           refs;             /* contexts using it; the last one frees it */
+
+    BareImageRec  *images;  int image_count, image_cap, image_free;   /* by id - 1 */
+    BareShaderRec *shaders; int shader_count, shader_cap, shader_free;
+    BareSceneRec  *scenes;  int scene_count, scene_cap, scene_free;
+    BareBufferRec *buffers; int buffer_count, buffer_cap, buffer_free;
+    BareImage      blue_noise;                        /* bare_blue_noise, made on first use */
+    BareGpuQueue   gpu_pending, gpu_published;
+
+    const BareFontBackend *font_backend;
+    BareFontRec   *fonts;   int font_count, font_cap;     /* [0] = the default font */
+    BareFont font_default;          /* stands for font 0; 0 = the built-in one */
+    BareGlyphSlot *glyphs;  int glyph_cap, glyph_used;   /* open addressing by key */
+    unsigned char *atlas;   int atlas_w, atlas_h;         /* R8 copy of the GPU atlas */
+    uint32_t       atlas_id;                              /* texture id (an image id), 0 until used */
+    BareShelf     *shelves; int shelf_count, shelf_cap;
+    int            dirty[4];                              /* x0 y0 x1 y1 to upload; x1 <= x0 = clean */
+    bool           atlas_full;                            /* reset before the next frame */
+    int            raster_count;                          /* glyphs rasterized (tests) */
+    BareTextureUpload upload;
+
+    BareTheme     theme;            /* the current theme (style.c) */
+    BareKeyBinding *binds; int bind_count, bind_cap;   /* NULL until first used: the defaults */
+    bool          mac_keys;
+} BareShared;
+
 struct BareContext {
     BareAllocator alloc;
+    BareShared   *shared;           /* never NULL */
     BareArena     frame;            /* reset every frame */
     BareStore     store;            /* retained nodes */
 
@@ -430,6 +464,7 @@ struct BareContext {
     BareVec2      press_pos;         /* where the left button last went down */
     double        press_time;
     int           click_count;       /* 1, 2 (double click), 3 (triple) for the last press */
+    bool          follow_up;         /* the last frame asked for one more after a click, a key or a hover change */
     bool          press_new;         /* the left button went down since the last frame, */
     BareChain     press_began;       /*   on these (kept even if it's already released) */
     bool          window_focused;
@@ -447,14 +482,8 @@ struct BareContext {
     bool          scroll_req_instant;
     int           scroll_req_wait;   /*   frames left to wait for the box to exist */
 
-    BareImageRec  *images;  int image_count, image_cap, image_free;   /* by id - 1 */
-    BareShaderRec *shaders; int shader_count, shader_cap, shader_free;
-    BareSceneRec  *scenes;  int scene_count, scene_cap, scene_free;
-    BareBufferRec *buffers; int buffer_count, buffer_cap, buffer_free;
-    BareImage      blue_noise;                        /* bare_blue_noise, made on first use */
     BareDenoiseSlot *denoise; int denoise_count, denoise_cap;   /* bare_denoise's state per call site / id */
     BareShader     denoise_shaders[8];                /* Bare's own denoiser's passes, made on first use */
-    BareGpuQueue   gpu_pending, gpu_published;
 
     BareAnimSet  *anims;   int anim_count, anim_cap, anim_free;   /* pool; nodes point in by index + 1 */
     bool          anim_active;      /* some channel was still moving at the end of the last frame */
@@ -462,18 +491,8 @@ struct BareContext {
     double        anim_time;        /* time of the last animation step */
     float         anim_frame;       /* last measured frame interval while animating */
 
-    const BareFontBackend *font_backend;
-    BareFontRec   *fonts;   int font_count, font_cap;     /* [0] = the default font */
-    BareGlyphSlot *glyphs;  int glyph_cap, glyph_used;   /* open addressing by key */
-    unsigned char *atlas;   int atlas_w, atlas_h;         /* R8 copy of the GPU atlas */
-    uint32_t       atlas_id;                              /* texture id (an image id), 0 until used */
-    BareShelf     *shelves; int shelf_count, shelf_cap;
-    int            dirty[4];                              /* x0 y0 x1 y1 to upload; x1 <= x0 = clean */
-    bool           atlas_full;                            /* reset before the next frame */
     bool           text_redraw;                           /* glyphs were skipped: draw another frame */
     int            text_cmd_first;                        /* first text cmd of this frame's emit */
-    int            raster_count;                          /* glyphs rasterized (tests) */
-    BareTextureUpload upload;
     /* bare_paragraph being declared: its element, style and spans so far. */
     int            para_elem, para_depth;                 /* -1 = none */
     BareTextStyle  para_style;
@@ -490,7 +509,6 @@ struct BareContext {
     bool          in_frame;
     BareColor     clear;
     bool          clear_set;        /* the app chose a background; else the theme's */
-    BareTheme     theme;            /* the current theme (style.c) */
     const void   *style_warned[8];  /* broken style chains already reported */
     int           style_warned_count;
 
@@ -502,8 +520,6 @@ struct BareContext {
     BareKeyEv    *in;      int in_count, in_cap;       /* the keyboard queue */
     char         *in_text; int in_text_len, in_text_cap;
     int           in_take;           /* entries the focused field takes this frame */
-    BareKeyBinding *binds; int bind_count, bind_cap;   /* NULL until first used: the defaults */
-    bool          mac_keys;
     const char *(*clip_get)(void *user);
     void        (*clip_set)(void *user, const char *text);
     void         *clip_user;
