@@ -1470,6 +1470,12 @@ bool  bare_frame(void);
  * loop (sokol_app, the web). Call bare_window first. */
 void  bare_run(void (*frame)(void *user), void *user);
 
+/* One more frame from inside a loop that the system runs on this thread, such
+ * as a drag to another program: bare_frame can't return until that loop ends,
+ * so the window would stand still. Ends the open frame, calls frame(user) for
+ * the next one and shows it. No new input arrives there. */
+void  bare_frame_inside(void (*frame)(void *user), void *user);
+
 void  bare_quit(void);                  /* closes the window, frees everything */
 
 void  bare_background(BareColor color); /* window clear colour (default: the theme's background) */

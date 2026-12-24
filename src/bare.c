@@ -599,12 +599,8 @@ const char *bare_file_chosen(BareId id) {
     return id && app.chosen_frames > 0 && app.chosen_id == id ? app.chosen : NULL;
 }
 
-/* A frame from inside Windows' move/resize loop (bare_run only: the while-loop
- * form is stuck in bare_frame's poll then). No new input arrives there. */
-static void live(void *user, const BareEvent *e) {
-    (void)user;
-    if (e->kind == BARE_EVENT_RESIZE) { apply(e); return; }
-    if (!app.run_frame || app.in_frame || app.in_live || app.quit || !app.shown) return;
+/* One frame with no poll before it, for the loops that the system runs on this thread. */
+static void frame_without_poll(void (*frame)(void *user), void *user) {
     app.in_live = true;
     app.prev_time = app.time;
     app.time = app.fixed_dt > 0 ? (double)app.frames * app.fixed_dt : app.platform.time(app.platform.self) - app.start;
@@ -612,9 +608,24 @@ static void live(void *user, const BareEvent *e) {
     a11y_begin();
     bare_ctx_begin(app.ctx, app.width, app.height, app.scale, app.time);
     app.in_frame = true;
-    app.run_frame(app.run_user);
+    frame(user);
     if (app.in_frame) end_frame();
     app.in_live = false;
+}
+
+void bare_frame_inside(void (*frame)(void *user), void *user) {
+    if (!app.open || !frame || app.in_live || app.quit) return;
+    if (app.in_frame) end_frame();
+    if (!app.quit) frame_without_poll(frame, user);
+}
+
+/* A frame from inside Windows' move/resize loop (bare_run only: the while-loop
+ * form is stuck in bare_frame's poll then). No new input arrives there. */
+static void live(void *user, const BareEvent *e) {
+    (void)user;
+    if (e->kind == BARE_EVENT_RESIZE) { apply(e); return; }
+    if (!app.run_frame || app.in_frame || app.in_live || app.quit || !app.shown) return;
+    frame_without_poll(app.run_frame, app.run_user);
 }
 
 void bare_run(void (*frame)(void *user), void *user) {
