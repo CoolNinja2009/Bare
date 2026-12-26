@@ -5,7 +5,7 @@
  * renderer_sdl3gpu.c changes to the GPU when the device is there: this file keeps all resources of the frames before that,
  * so the GPU can get them (bare__soft_replay).
  *
- * The picture is BGRA, opaque, 8 bits. The rows are cut into bands and each thread draws all commands in its band. A glass
+ * The picture is BGRA, opaque, 8 bits. Each thread takes the next few rows and draws all commands in them, until no rows are left. A glass
  * command reads what is around it, so the threads wait for each other before and after its copy of the background.
  * Canvases (passes, compute) stay empty here: only the GPU can run their shaders. */
 #include "soft.h"
@@ -49,6 +49,11 @@ struct BareSoft {
     SDL_Semaphore *go[MAX_THREADS], *done;
     bool           quit;
     void         (*job)(struct BareSoft *, int y0, int y1);
+    SDL_AtomicInt  next;         /* the next row of the job */
+    int            end, chunk;
+    int            making;       /* the level that make_level makes */
+    Area           part;         /* ... and its pixels */
+    bool           flat;         /* the levels start from the picture itself: nothing reads level 0 */
     const BareDrawList *list;
     int            from, to;     /* the commands of this job */
     Area           clips[MAX_CLIPS];
@@ -616,37 +621,69 @@ static void draw_image(BareSoft *s, const BareImageCmd *im, Area c) {
 
 typedef struct Rgb { float r, g, b; } Rgb;
 
-/* The scene around the glass, and smaller copies of it (each pixel is the average of four). */
+static void run(BareSoft *s, void (*job)(BareSoft *, int, int), int y0, int y1, int chunk);
+
+static void copy_level(BareSoft *s, int y0, int y1) {
+    for (int y = y0; y < y1; y++) {
+        size_t at = (size_t)y * (size_t)s->w + (size_t)s->part.x0;
+        memcpy(s->level[0].px + at, s->fb + at, (size_t)(s->part.x1 - s->part.x0) * 4);
+    }
+}
+
+/* Each pixel is the average of four of the level before. */
+static void make_level(BareSoft *s, int y0, int y1) {
+    const Level *f = &s->level[s->making - 1];
+    Level *t = &s->level[s->making];
+    const uint32_t *from = s->making == 1 && s->flat ? s->fb : f->px;
+    for (int y = y0; y < y1; y++) {
+        const uint32_t *p = from + (size_t)SDL_min(2 * y, f->h - 1) * (size_t)f->w, *q = from + (size_t)SDL_min(2 * y + 1, f->h - 1) * (size_t)f->w;
+        uint32_t *d = t->px + (size_t)y * (size_t)t->w;
+        int x = s->part.x0;
+#if SSE
+        const __m128i z = _mm_setzero_si128(), two = _mm_set1_epi16(2);
+        for (; x + 2 <= s->part.x1 && 2 * x + 4 <= f->w; x += 2) {
+            __m128i a = _mm_loadu_si128((const __m128i *)(p + 2 * x)), b = _mm_loadu_si128((const __m128i *)(q + 2 * x));
+            __m128i lo = _mm_add_epi16(_mm_unpacklo_epi8(a, z), _mm_unpacklo_epi8(b, z)), hi = _mm_add_epi16(_mm_unpackhi_epi8(a, z), _mm_unpackhi_epi8(b, z));
+            __m128i sum = _mm_add_epi16(_mm_unpacklo_epi64(lo, hi), _mm_unpackhi_epi64(lo, hi));
+            _mm_storel_epi64((__m128i *)(d + x), _mm_packus_epi16(_mm_srli_epi16(_mm_add_epi16(sum, two), 2), z));
+        }
+#endif
+        for (; x < s->part.x1; x++) {
+            int m = SDL_min(2 * x + 1, f->w - 1), k = SDL_min(2 * x, f->w - 1);
+            uint32_t rb = (p[k] & 0xFF00FF) + (p[m] & 0xFF00FF) + (q[k] & 0xFF00FF) + (q[m] & 0xFF00FF) + 0x20002;
+            uint32_t g = (p[k] >> 8 & 0xFF) + (p[m] >> 8 & 0xFF) + (q[k] >> 8 & 0xFF) + (q[m] >> 8 & 0xFF) + 2;
+            d[x] = 0xFF000000u | (rb >> 2 & 0xFF00FF) | (g >> 2) << 8;
+        }
+    }
+}
+
+/* The scene around the glass, and smaller copies of it. */
 static bool glass_levels(BareSoft *s, Area a, float blur, float reach) {
     int w = s->w, h = s->h, n = blur < 0.5f ? 1 : SDL_min(LEVELS, (int)ceilf(log2f(SDL_max(blur, 1))) + 1);
     float pad = reach + blur * 1.1f + (float)(2 << n);
     a.x0 = SDL_max((int)((float)a.x0 - pad), 0), a.y0 = SDL_max((int)((float)a.y0 - pad), 0);
     a.x1 = SDL_min((int)((float)a.x1 + pad), w), a.y1 = SDL_min((int)((float)a.y1 + pad), h);
+    s->flat = blur >= 4.6f;         /* behind_at reads from level log2(blur) - 1.2 */
     for (int i = 0; i < LEVELS; i++) {
         Level *l = &s->level[i];
         int lw = SDL_max(w >> i, 1), lh = SDL_max(h >> i, 1);
-        if (l->w == lw && l->h == lh && l->px) continue;
+        if (i == 0 && s->flat && (l->w != lw || l->h != lh)) { SDL_free(l->px); l->px = NULL; }
+        if (l->w == lw && l->h == lh && (l->px || (i == 0 && s->flat))) continue;
+        l->w = lw, l->h = lh;
+        if (i == 0 && s->flat) continue;
         SDL_free(l->px);
         l->px = SDL_calloc((size_t)lw * (size_t)lh, 4);
-        l->w = lw, l->h = lh;
         if (!l->px) { l->w = 0; return false; }
     }
-    for (int y = a.y0; y < a.y1; y++)
-        if (a.x1 > a.x0) memcpy(s->level[0].px + (size_t)y * (size_t)w + (size_t)a.x0, s->fb + (size_t)y * (size_t)w + (size_t)a.x0, (size_t)(a.x1 - a.x0) * 4);
+    s->part = a;
+    if (a.x1 <= a.x0) return true;
+    if (!s->flat) run(s, copy_level, a.y0, a.y1, 64);
     for (int i = 1; i < n; i++) {
-        const Level *f = &s->level[i - 1];
-        Level *t = &s->level[i];
+        const Level *t = &s->level[i];
         a.x0 >>= 1, a.y0 >>= 1, a.x1 = SDL_min((a.x1 + 1) >> 1, t->w), a.y1 = SDL_min((a.y1 + 1) >> 1, t->h);
-        for (int y = a.y0; y < a.y1; y++) {
-            const uint32_t *p = f->px + (size_t)SDL_min(2 * y, f->h - 1) * (size_t)f->w, *q = f->px + (size_t)SDL_min(2 * y + 1, f->h - 1) * (size_t)f->w;
-            uint32_t *d = t->px + (size_t)y * (size_t)t->w;
-            for (int x = a.x0; x < a.x1; x++) {
-                int m = SDL_min(2 * x + 1, f->w - 1), k = SDL_min(2 * x, f->w - 1);
-                uint32_t rb = (p[k] & 0xFF00FF) + (p[m] & 0xFF00FF) + (q[k] & 0xFF00FF) + (q[m] & 0xFF00FF) + 0x20002;
-                uint32_t g = (p[k] >> 8 & 0xFF) + (p[m] >> 8 & 0xFF) + (q[k] >> 8 & 0xFF) + (q[m] >> 8 & 0xFF) + 2;
-                d[x] = 0xFF000000u | (rb >> 2 & 0xFF00FF) | (g >> 2) << 8;
-            }
-        }
+        s->part = a;
+        s->making = i;
+        run(s, make_level, a.y0, a.y1, i < 3 ? 32 : 1 << 20);
     }
     return true;
 }
@@ -841,10 +878,12 @@ static void glass_band(BareSoft *s, int y0, int y1) {
 
 /* ---- threads -------------------------------------------------------------------------------------------- */
 
-static void band_of(const BareSoft *s, int i, int *y0, int *y1) {
-    int rows = s->job == glass_grid ? s->grid_h : s->h;
-    *y0 = rows * i / s->threads;
-    *y1 = rows * (i + 1) / s->threads;
+static void take_rows(BareSoft *s) {
+    for (;;) {
+        int y = SDL_AddAtomicInt(&s->next, s->chunk);
+        if (y >= s->end) return;
+        s->job(s, y, SDL_min(y + s->chunk, s->end));
+    }
 }
 
 typedef struct Start { BareSoft *s; int i; } Start;
@@ -855,20 +894,20 @@ static int SDLCALL worker(void *arg) {
     for (;;) {
         SDL_WaitSemaphore(a.s->go[a.i]);
         if (a.s->quit) return 0;
-        int y0, y1;
-        band_of(a.s, a.i, &y0, &y1);
-        a.s->job(a.s, y0, y1);
+        take_rows(a.s);
         SDL_SignalSemaphore(a.s->done);
     }
 }
 
-static void run(BareSoft *s, void (*job)(BareSoft *, int, int)) {
+static void run(BareSoft *s, void (*job)(BareSoft *, int, int), int y0, int y1, int chunk) {
     s->job = job;
-    for (int i = 1; i < s->threads; i++) SDL_SignalSemaphore(s->go[i]);
-    int y0, y1;
-    band_of(s, 0, &y0, &y1);
-    job(s, y0, y1);
-    for (int i = 1; i < s->threads; i++) SDL_WaitSemaphore(s->done);
+    s->end = y1;
+    s->chunk = chunk;
+    SDL_SetAtomicInt(&s->next, y0);
+    int help = SDL_min(s->threads, (y1 - y0 + chunk - 1) / chunk);     /* not more threads than parts */
+    for (int i = 1; i < help; i++) SDL_SignalSemaphore(s->go[i]);
+    take_rows(s);
+    for (int i = 1; i < help; i++) SDL_WaitSemaphore(s->done);
 }
 
 static Area meet(Area a, Area b) {
@@ -929,10 +968,10 @@ static void draw_glass(BareSoft *s, const BareGlassCmd *g) {
         }
         if (s->grid) {
             s->grid_w = w, s->grid_h = h;
-            run(s, glass_grid);
+            run(s, glass_grid, 0, h, 4);
         }
     }
-    run(s, glass_band);
+    run(s, glass_band, a.y0, a.y1, 8);
 }
 
 /* ---- the frame ------------------------------------------------------------------------------------------ */
@@ -971,7 +1010,7 @@ const uint32_t *bare__soft_frame(BareSoft *s, const BareDrawList *list) {
     for (s->from = 0;; s->from = s->to + 1) {
         s->to = s->from;
         while (s->to < list->cmd_count && list->cmds[s->to].kind != BARE_CMD_GLASS) s->to++;
-        run(s, draw_band);
+        run(s, draw_band, 0, s->h, 32);
         for (int i = s->from; i < s->to; i++) clip_step(&list->cmds[i], s->clips, &s->depth, s->w, s->h);
         if (s->to >= list->cmd_count) break;
         draw_glass(s, &list->cmds[s->to].as.glass);
