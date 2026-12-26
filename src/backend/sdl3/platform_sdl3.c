@@ -221,7 +221,7 @@ static void picture_pane(void *self, bool on) {
     RegisterClassW(&wc);      /* from the second time on it is there */
     RECT rc;
     GetClientRect(hwnd, &rc);
-    w->pane = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY, wc.lpszClassName, NULL, WS_CHILD | WS_CLIPSIBLINGS, 0, 0, rc.right, rc.bottom,
+    w->pane = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY, wc.lpszClassName, NULL, WS_CHILD | WS_CLIPSIBLINGS | WS_DISABLED, 0, 0, rc.right, rc.bottom,
                               hwnd, NULL, wc.hInstance, NULL);
     /* below the other children (a preview of the system, a player), and shown by the first picture */
     if (w->pane) SetWindowPos(w->pane, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
