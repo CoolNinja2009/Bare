@@ -106,9 +106,139 @@ TEST(threads_make_the_same_picture_each_time) {
     free(first);
 }
 
+/* A frame that is like the last one is drawn in parts only (bare_window_cpu). Each picture must be the same as a full draw of it. */
+TEST(changed_parts_give_the_same_picture_as_a_full_draw) {
+    enum { W = 501, H = 333, N = 24 };
+    BareSoft *s = bare__soft_new();
+    CHECK(s);
+    BareDrawCmd c[N + 2];
+    unsigned seed = 11;
+    for (int i = 0; i < N; i++) {
+        float v[7];
+        for (int k = 0; k < 7; k++) seed = seed * 1103515245u + 12345u, v[k] = (float)(seed >> 16 & 1023) / 1023.0f;
+        c[i + (i >= 8)] = rect(v[0] * W, v[1] * H, 10 + v[2] * 150, 5 + v[3] * 50, (BareColorF){ v[4], v[5], v[6], 0.4f });
+        if (i % 5 == 0) c[i + (i >= 8)].as.rect.shadow[1] = 9, c[i + (i >= 8)].as.rect.shadow[2] = 14, c[i + (i >= 8)].as.rect.shadow_color = (BareColorF){ 0, 1, 0, 0.8f };
+    }
+    memset(&c[8], 0, sizeof c[8]);
+    c[8].kind = BARE_CMD_CLIP_PUSH;
+    memset(&c[N + 1], 0, sizeof c[0]);
+    c[N + 1].kind = BARE_CMD_CLIP_POP;
+    for (int i = 0; i < 80; i++) {
+        c[8].as.clip.rect = (BareRect){ 20, 10 + (float)(i / 9) * 7, 400, 220 };        /* a clip that moves sometimes */
+        int k = 1 + i * 7 % N;
+        if (k != 8 && i % 4) c[k].as.rect.rect.y += (float)(i % 11) * 5.3f - 20;
+        if (i % 13 == 0) c[0].as.rect.fill.r = (float)(i % 3) * 0.5f;
+        BareDrawList l = list(c, i % 17 == 16 ? 8 : N + 2, W, H);                       /* and frames without the last commands */
+        if (i > 60) l.clear.b = 0.5f;
+        BareSoft *full = bare__soft_new();
+        CHECK(full);
+        const uint32_t *p = bare__soft_frame(s, &l), *q = bare__soft_frame(full, &l);
+        CHECK(p && q && !memcmp(p, q, W * H * 4));
+        bare__soft_free(full);
+    }
+    bare__soft_free(s);
+}
+
+static BareDrawCmd image(uint32_t texture, float x, float y, float w, float h) {
+    BareDrawCmd d;
+    memset(&d, 0, sizeof d);
+    d.kind = BARE_CMD_IMAGE;
+    d.as.image.texture = texture;
+    d.as.image.rect = (BareRect){ x, y, w, h };
+    d.as.image.uv = (BareRect){ 0, 0, 1, 1 };
+    d.as.image.tint = (BareColorF){ 1, 1, 1, 1 };
+    return d;
+}
+
+static BareGpuOp image_op(BareGpuOpKind kind, uint32_t id, const void *pixels) {
+    BareGpuOp op;
+    memset(&op, 0, sizeof op);
+    op.kind = kind;
+    op.as.image = (BareGpuImage){ .id = id, .width = 4, .height = 4, .format = BARE_RGBA8, .nearest = true, .pixels = pixels };
+    return op;
+}
+
+/* At rest the renderer keeps no log. When the GPU starts, it gets each picture that is still there, and each shader. */
+TEST(rest_keeps_the_pictures_and_the_shaders) {
+    static const BareShaderCode code = { 0 };
+    uint32_t red[16], blue[16];
+    for (int i = 0; i < 16; i++) red[i] = 0xff0000ffu, blue[i] = 0xffff0000u;           /* RGBA in memory */
+    BareSoft *s = bare__soft_new();
+    CHECK(s);
+    bare__soft_rest(s, true);
+    BareGpuOp ops[7] = { image_op(BARE_GPU_IMAGE_CREATE, 5, NULL), image_op(BARE_GPU_IMAGE_UPLOAD, 5, red),
+                         image_op(BARE_GPU_IMAGE_CREATE, 6, NULL), image_op(BARE_GPU_IMAGE_UPLOAD, 6, red), image_op(BARE_GPU_IMAGE_DESTROY, 6, NULL) };
+    memset(&ops[5], 0, 2 * sizeof ops[5]);
+    ops[5].kind = ops[6].kind = BARE_GPU_SHADER_CREATE;
+    ops[5].as.shader.id = 1, ops[6].as.shader.id = 2;
+    ops[5].as.shader.code = ops[6].as.shader.code = &code;
+    BareDrawCmd c[1] = { image(5, 40, 40, 20, 20) };
+    BareDrawList l = list(c, 1, 100, 100);
+    l.ops = ops, l.op_count = 7;
+    CHECK(!bare__soft_wants_gpu(&l));
+    const uint32_t *p = bare__soft_frame(s, &l);
+    CHECK(p && near_to(p[50 * 100 + 50], 255, 0, 0, 1));
+
+    BareGpuOp more[2] = { image_op(BARE_GPU_IMAGE_UPLOAD, 5, blue) };                   /* the same command, another picture */
+    memset(&more[1], 0, sizeof more[1]);
+    more[1].kind = BARE_GPU_SHADER_DESTROY;
+    more[1].as.shader.id = 1;
+    l.ops = more, l.op_count = 2;
+    p = bare__soft_frame(s, &l);
+    CHECK(p && near_to(p[50 * 100 + 50], 0, 0, 255, 1));
+
+    bare__soft_rest(s, false);
+    BareDrawList r = bare__soft_replay(s);
+    int made = 0, sent = 0, shaders = 0;
+    for (int i = 0; i < r.op_count; i++) {
+        const BareGpuOp *op = &r.ops[i];
+        if (op->kind == BARE_GPU_IMAGE_CREATE) { made++; CHECK(op->as.image.id == 5 && op->as.image.nearest); }
+        if (op->kind == BARE_GPU_IMAGE_UPLOAD) { sent++; CHECK(op->as.image.id == 5 && !memcmp(op->as.image.pixels, blue, sizeof blue)); }
+        if (op->kind == BARE_GPU_SHADER_CREATE) { shaders++; CHECK(op->as.shader.id == 2 && op->as.shader.code == &code); }
+    }
+    CHECK(made == 1 && sent == 1 && shaders == 1);
+    bare__soft_free(s);
+}
+
+/* The way back: pictures and shaders from the GPU. */
+TEST(adopted_pictures_draw_and_go_back) {
+    static const BareShaderCode code = { 0 };
+    BareSoft *s = bare__soft_new();
+    CHECK(s);
+    uint32_t *px = SDL_malloc(64);
+    CHECK(px);
+    for (int i = 0; i < 16; i++) px[i] = 0xff00ff00u;
+    BareGpuImage desc = image_op(BARE_GPU_IMAGE_CREATE, 9, NULL).as.image;
+    CHECK(bare__soft_adopt(s, 9, &desc, 4, 4, 4, px) && bare__soft_adopt_shader(s, 3, &code));
+    bare__soft_rest(s, true);
+    BareDrawCmd c[1] = { image(9, 0, 0, 30, 30) };
+    BareDrawList l = list(c, 1, 64, 64);
+    const uint32_t *p = bare__soft_frame(s, &l);
+    CHECK(p && near_to(p[10 * 64 + 10], 0, 255, 0, 1) && near_to(p[50 * 64 + 50], 0, 0, 0, 0));
+    bare__soft_rest(s, false);
+    BareDrawList r = bare__soft_replay(s);
+    CHECK(r.op_count == 3);
+    bare__soft_free(s);
+}
+
+TEST(a_canvas_wants_the_gpu) {
+    BareGpuOp op;
+    memset(&op, 0, sizeof op);
+    BareDrawList l = list(NULL, 0, 10, 10);
+    CHECK(!bare__soft_wants_gpu(&l));
+    l.ops = &op, l.op_count = 1;
+    static const struct { BareGpuOpKind kind; bool wants; } is[] = { { BARE_GPU_IMAGE_CREATE, false }, { BARE_GPU_SHADER_CREATE, false }, { BARE_GPU_PASS, true },
+                                                                     { BARE_GPU_DRAW, true }, { BARE_GPU_READ, true }, { BARE_GPU_COMPUTE, true } };
+    for (int i = 0; i < 6; i++) { op.kind = is[i].kind; CHECK(bare__soft_wants_gpu(&l) == is[i].wants); }
+}
+
 int main(void) {
     RUN(rects_have_their_pixels);
     RUN(glass_changes_only_its_own_area);
     RUN(threads_make_the_same_picture_each_time);
+    RUN(changed_parts_give_the_same_picture_as_a_full_draw);
+    RUN(rest_keeps_the_pictures_and_the_shaders);
+    RUN(adopted_pictures_draw_and_go_back);
+    RUN(a_canvas_wants_the_gpu);
     return test_report();
 }

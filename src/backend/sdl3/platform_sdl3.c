@@ -201,6 +201,17 @@ static void hide_window(void *self) { SDL_HideWindow(((SdlWindow *)self)->window
 static bool show_picture(void *self, const void *pixels, int width, int height, int pitch, bool bgra) {
     SdlWindow *w = self;
 #ifdef _WIN32
+    HWND hwnd = bgra && pitch == width * 4 && !w->start_max ? hwnd_of(w) : NULL;
+    if (hwnd) {     /* right from these pixels: no second copy of the window in memory */
+        RECT rc;
+        if (!GetClientRect(hwnd, &rc) || rc.right != width || rc.bottom != height) return false;
+        SDL_ShowWindow(w->window);
+        BITMAPINFO info = { .bmiHeader = { .biSize = sizeof(BITMAPINFOHEADER), .biWidth = width, .biHeight = -height, .biPlanes = 1, .biBitCount = 32 } };
+        HDC dc = GetDC(hwnd);
+        bool done = dc && SetDIBitsToDevice(dc, 0, 0, (DWORD)width, (DWORD)height, 0, 0, 0, (UINT)height, pixels, &info, DIB_RGB_COLORS) > 0;
+        if (dc) ReleaseDC(hwnd, dc);
+        return done;
+    }
     /* Plain GDI: an "accelerated" surface would make a D3D11 device first, the very wait this avoids. */
     SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
 #endif

@@ -147,6 +147,8 @@ typedef struct BareRenderer {
     void *(*init_early)(const BarePlatform *platform);
     /* After init_early: the GPU became ready and waits for the next render. The platform's wake comes with it. */
     bool (*pending)(void);
+    /* bare_window_cpu: the seconds until the renderer wants a frame to change between the CPU and the GPU. Below 0: never. */
+    double (*rests_in)(void);
 } BareRenderer;
 
 #ifdef __cplusplus

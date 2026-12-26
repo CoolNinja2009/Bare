@@ -326,6 +326,9 @@ bool bare_system_contrast(BareContrast *out);
  * only for the keyboard and bare_focus. */
 typedef struct BareFocusRing { BareColor color; float width, offset; bool always; } BareFocusRing;
 void bare_set_focus_ring(BareFocusRing ring);
+/* No corner is rounder than this, whatever its .radius says, so an app can have another form of its boxes without a change to each of
+ * them. Circles up to 18 px (dots, round knobs) stay circles. 0 (the default): no limit. */
+void bare_set_corner_limit(float radius);
 
 /* ------------------------------------------------------------------------ */
 /* Animation                                                                */
@@ -1451,6 +1454,13 @@ bool  bare_window_maximized(void);
 /* A new size in the middle of the display, no larger than its work area. Before the window shows, so nobody sees it move. */
 void  bare_window_set_size(int width, int height, bool maximized);
 void  bare_window_close(void);          /* as the close button: bare_frame returns false */
+/* Draw on the CPU, so the graphics driver is not in the process: it can need more memory than the rest of a small app (100 MB and
+ * more). For flat windows that rest most of the time. Glass, shadows and pictures look the same. A canvas (bare_pass, bare_draw,
+ * bare_compute) starts the GPU, which goes again some seconds after its last use. Then an RGBA8 canvas keeps its picture, and
+ * another canvas is empty until the next draw into it. Before bare_prepare and the first window, or at any time. One window only,
+ * and only on Windows: elsewhere it does nothing. */
+void  bare_window_cpu(bool on);
+bool  bare_window_cpu_on(void);
 /* A close guard, for an app with work that is not saved: while it is on, the
  * close button (and Alt+F4) does not close the window. bare_window_close_asked
  * is true once for each such ask; the app asks the user, then calls

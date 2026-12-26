@@ -7,7 +7,10 @@
  *
  * The picture is BGRA, opaque, 8 bits. Each thread takes the next few rows and draws all commands in them, until no rows are left. A glass
  * command reads what is around it, so the threads wait for each other before and after its copy of the background.
- * Canvases (passes, compute) stay empty here: only the GPU can run their shaders. */
+ * Canvases (passes, compute) stay empty here: only the GPU can run their shaders.
+ *
+ * The CPU can also draw a window for a long time (bare_window_cpu). Then a frame that is like the last one costs little: the picture has
+ * parts of BAND rows, and a part is drawn only when a command in it changed. */
 #include "soft.h"
 #include <SDL3/SDL.h>
 #include <math.h>
@@ -25,7 +28,9 @@
 #define LEVELS 8
 #define LOG_LIMIT (64u << 20)
 
-typedef struct Tex { int w, h, bpp; bool canvas, nearest, uploaded; uint8_t *px; } Tex;
+#define BAND 32
+
+typedef struct Tex { int w, h, bpp; bool canvas, nearest, uploaded; uint8_t *px; bool image; BareGpuImage desc; uint32_t version; } Tex;
 typedef struct Area { int x0, y0, x1, y1; } Area;
 typedef struct Blur { uint64_t key; int w, h, m; uint8_t *px; } Blur;
 
@@ -39,6 +44,11 @@ struct BareSoft {
     BareGpuOp *ops;
     int        op_count, op_cap;
     size_t     op_bytes;
+    bool       rest;             /* bare__soft_rest: ops has the shaders only */
+    uint32_t   versions;         /* counts new pictures */
+    uint64_t  *band;             /* for each part of the picture: what was drawn there */
+    int        bands;
+    bool      *draw;             /* ... and if this frame draws it */
     BareTextureUpload *uploads;
     Blur      *blurs;            /* shadows of glyphs, by glyph: open addressing */
     uint32_t   blur_cap, blur_count;
@@ -115,6 +125,89 @@ bool bare__soft_can(const BareSoft *s, const BareDrawList *list) {
     return true;
 }
 
+bool bare__soft_wants_gpu(const BareDrawList *list) {
+    for (int i = 0; i < list->op_count; i++)
+        switch (list->ops[i].kind) {
+        case BARE_GPU_IMAGE_CREATE: case BARE_GPU_IMAGE_UPLOAD: case BARE_GPU_IMAGE_DESTROY: case BARE_GPU_SHADER_CREATE:
+        case BARE_GPU_SHADER_DESTROY: break;
+        default: return true;
+        }
+    return false;
+}
+
+static BareGpuOp *new_op(BareSoft *s) {
+    if (s->op_count == s->op_cap) {
+        int n = s->op_cap * 2 + 64;
+        BareGpuOp *o = SDL_realloc(s->ops, (size_t)n * sizeof *o);
+        if (!o) return NULL;
+        s->ops = o;
+        s->op_cap = n;
+    }
+    memset(&s->ops[s->op_count], 0, sizeof *s->ops);
+    return &s->ops[s->op_count++];
+}
+
+static void drop_shader(BareSoft *s, uint32_t id) {
+    int n = 0;
+    for (int i = 0; i < s->op_count; i++) if (s->ops[i].as.shader.id != id) s->ops[n++] = s->ops[i];
+    s->op_count = n;
+}
+
+void bare__soft_rest(BareSoft *s, bool on) {
+    if (on == s->rest) return;
+    s->rest = on;
+    if (on) {   /* the shaders stay */
+        int n = 0;
+        for (int i = 0; i < s->op_count; i++) {
+            BareGpuOp op = s->ops[i];
+            if (op.kind == BARE_GPU_SHADER_CREATE) s->ops[n++] = op;
+            else if (op.kind == BARE_GPU_SHADER_DESTROY) { int all = s->op_count; s->op_count = n; drop_shader(s, op.as.shader.id); n = s->op_count; s->op_count = all; }
+            else op_free(&s->ops[i]);
+        }
+        s->op_count = n;
+        s->op_bytes = 0;
+        return;
+    }
+    for (uint32_t i = 0; i < s->tex_cap; i++) {
+        const Tex *t = &s->tex[i];
+        if (!t->image) continue;
+        BareGpuOp *op = new_op(s);
+        if (!op) return;
+        op->kind = BARE_GPU_IMAGE_CREATE;
+        op->as.image = t->desc;
+        if (!t->px || !(op = new_op(s))) continue;
+        op->kind = BARE_GPU_IMAGE_UPLOAD;
+        op->as.image = t->desc;
+        op->as.image.pixels = keep(s, t->px, (size_t)t->w * (size_t)t->h * 4);
+    }
+    s->op_bytes = 0;    /* the limit is for what comes from now on */
+}
+
+bool bare__soft_adopt(BareSoft *s, uint32_t id, const BareGpuImage *image, int w, int h, int bpp, void *px) {
+    Tex *t = tex_slot(s, id);
+    if (!t) { SDL_free(px); return false; }
+    tex_free(t);
+    t->w = w, t->h = h, t->bpp = bpp, t->px = px;
+    t->version = ++s->versions;
+    t->uploaded = !image;
+    if (!image) return true;
+    t->image = true;
+    t->desc = *image;
+    t->desc.pixels = NULL;
+    t->canvas = image->renderable || image->storage || image->format != BARE_RGBA8;
+    t->nearest = image->nearest;
+    return true;
+}
+
+bool bare__soft_adopt_shader(BareSoft *s, uint32_t id, const BareShaderCode *code) {
+    BareGpuOp *op = new_op(s);
+    if (!op) return false;
+    op->kind = BARE_GPU_SHADER_CREATE;
+    op->as.shader.id = id;
+    op->as.shader.code = code;
+    return true;
+}
+
 static bool take_ops(BareSoft *s, const BareDrawList *list) {
     if (s->op_count + list->op_count > s->op_cap) {
         int n = (s->op_count + list->op_count) * 2 + 64;
@@ -125,6 +218,7 @@ static bool take_ops(BareSoft *s, const BareDrawList *list) {
     }
     for (int i = 0; i < list->op_count; i++) {
         BareGpuOp op = list->ops[i];
+        if (s->rest && op.kind >= BARE_GPU_PASS && op.kind != BARE_GPU_SHADER_CREATE && op.kind != BARE_GPU_SHADER_DESTROY) continue;
         switch (op.kind) {
         case BARE_GPU_IMAGE_CREATE: {
             Tex *t = tex_slot(s, op.as.image.id);
@@ -133,16 +227,21 @@ static bool take_ops(BareSoft *s, const BareDrawList *list) {
             t->w = op.as.image.width, t->h = op.as.image.height, t->bpp = 4;
             t->canvas = op.as.image.renderable || op.as.image.storage || op.as.image.format != BARE_RGBA8;
             t->nearest = op.as.image.nearest;
+            t->image = true;
+            t->desc = op.as.image;
+            t->desc.pixels = NULL;
+            t->version = ++s->versions;
             break;
         }
         case BARE_GPU_IMAGE_UPLOAD: {
             size_t n = (size_t)op.as.image.width * (size_t)op.as.image.height * 4;
-            op.as.image.pixels = keep(s, op.as.image.pixels, n);
+            if (!s->rest) op.as.image.pixels = keep(s, op.as.image.pixels, n);
             Tex *t = tex_slot(s, op.as.image.id);
             if (!t) return false;
             if (t->canvas || !op.as.image.pixels || t->w != op.as.image.width || t->h != op.as.image.height) break;
             if (!t->px) t->px = SDL_malloc(n);
             if (t->px) memcpy(t->px, op.as.image.pixels, n);
+            t->version = ++s->versions;
             break;
         }
         case BARE_GPU_IMAGE_DESTROY: {
@@ -163,6 +262,8 @@ static bool take_ops(BareSoft *s, const BareDrawList *list) {
         case BARE_GPU_COMPUTE: op.as.compute.params = keep(s, op.as.compute.params, (size_t)SDL_max(op.as.compute.params_size, 0)); break;
         default: break;
         }
+        if (s->rest && op.kind == BARE_GPU_SHADER_DESTROY) drop_shader(s, op.as.shader.id);
+        if (s->rest && op.kind != BARE_GPU_SHADER_CREATE) continue;     /* a pass at rest comes only without a GPU: it draws nothing */
         s->ops[s->op_count++] = op;
     }
     return true;
@@ -187,7 +288,9 @@ static bool take_uploads(BareSoft *s, const BareDrawList *list) {
             if (!t->px) return false;
             t->w = u->width, t->h = u->height, t->bpp = bpp;
             forget_blurs(s);        /* the glyphs have new places */
+            t->version = ++s->versions;
         }
+        if (u->w == t->w && u->h == t->h) t->version = ++s->versions, forget_blurs(s);     /* all of it is new. Else only empty places got glyphs */
         t->uploaded = true;
         if (!u->pixels || u->x < 0 || u->y < 0 || u->x + u->w > t->w || u->y + u->h > t->h) continue;
         for (int y = 0; y < u->h; y++)
@@ -924,7 +1027,85 @@ static void clip_step(const BareDrawCmd *c, Area *clips, int *depth, int w, int 
     } else if (c->kind == BARE_CMD_CLIP_POP && *depth > 0) --*depth;
 }
 
+/* ---- the parts that stay ---------------------------------------------------------------------------------- */
+
+static uint64_t mix_bytes(uint64_t h, const void *p, size_t n) {
+    const uint8_t *b = p;
+    for (; n >= 8; b += 8, n -= 8) {
+        uint64_t v;
+        memcpy(&v, b, 8);
+        h = (h ^ v) * 0x9E3779B97F4A7C15ull;
+        h ^= h >> 32;
+    }
+    uint64_t v = n;
+    memcpy(&v, b, n);
+    h = (h ^ v ^ (uint64_t)n << 56) * 0x9E3779B97F4A7C15ull;
+    return h ^ h >> 32;
+}
+
+static void mix_area(uint64_t *band, int bands, Area a, uint64_t h) {
+    if (a.x0 >= a.x1 || a.y0 >= a.y1) return;
+    int b1 = SDL_min((a.y1 - 1) / BAND, bands - 1);
+    for (int b = SDL_max(a.y0, 0) / BAND; b <= b1; b++) band[b] = mix_bytes(band[b], &h, sizeof h);
+}
+
+/* Which parts of the picture are different from the last frame. Without glass only: glass reads what is around it. */
+static void find_bands(BareSoft *s, const BareDrawList *list, bool fresh) {
+    int n = (s->h + BAND - 1) / BAND;
+    if (n != s->bands) {
+        SDL_free(s->band), SDL_free(s->draw);
+        s->band = SDL_calloc((size_t)n * 2, sizeof *s->band);
+        s->draw = SDL_calloc((size_t)n, sizeof *s->draw);
+        s->bands = s->band && s->draw ? n : 0;
+        fresh = true;
+    }
+    if (!s->bands) return;
+    uint64_t *now = s->band + n;
+    Area clips[MAX_CLIPS] = { { 0, 0, s->w, s->h } };
+    int depth = 0;
+    bool glass = false;
+    for (int i = 0; i < n; i++) now[i] = mix_bytes(1, &list->clear, sizeof list->clear);
+    for (int i = 0; i < list->cmd_count && !glass; i++) {
+        const BareDrawCmd *c = &list->cmds[i];
+        Area a = clips[depth];
+        uint64_t h = mix_bytes((uint64_t)c->kind + 2, &a, sizeof a);
+        switch (c->kind) {
+        case BARE_CMD_RECT: {
+            const BareRectCmd *r = &c->as.rect;
+            float by = 2 + (r->shadow_color.a > 0 ? r->shadow[2] * 1.5f + SDL_max(r->shadow[3], 0) + fabsf(r->shadow[1]) : 0);
+            h = mix_bytes(h, r, sizeof *r);
+            mix_area(now, n, meet(a, (Area){ 0, (int)floorf(r->rect.y - by), s->w, (int)ceilf(r->rect.y + r->rect.h + by) }), h);
+            break;
+        }
+        case BARE_CMD_IMAGE: {
+            const BareImageCmd *m = &c->as.image;
+            uint32_t v = m->texture < s->tex_cap ? s->tex[m->texture].version : 0;
+            h = mix_bytes(mix_bytes(h, m, sizeof *m), &v, sizeof v);
+            mix_area(now, n, meet(a, (Area){ 0, (int)floorf(m->rect.y - 1), s->w, (int)ceilf(m->rect.y + m->rect.h + 1) }), h);
+            break;
+        }
+        case BARE_CMD_TEXT: {
+            const BareTextCmd *t = &c->as.text;
+            float y0 = 1e9f, y1 = -1e9f, by = 2 + t->blur * 1.5f;
+            for (int k = 0; k < t->count; k++) y0 = SDL_min(y0, t->glyphs[k].dst.y), y1 = SDL_max(y1, t->glyphs[k].dst.y + t->glyphs[k].dst.h);
+            uint32_t v = t->atlas < s->tex_cap ? s->tex[t->atlas].version : 0;
+            h = mix_bytes(mix_bytes(h, &t->color, sizeof t->color), &t->blur, sizeof t->blur);
+            h = mix_bytes(mix_bytes(h, t->glyphs, (size_t)t->count * sizeof *t->glyphs), &v, sizeof v);
+            if (t->count > 0) mix_area(now, n, meet(a, (Area){ 0, (int)floorf(y0 - by), s->w, (int)ceilf(y1 + by) }), h);
+            break;
+        }
+        case BARE_CMD_GLASS: glass = true; break;
+        default: clip_step(c, clips, &depth, s->w, s->h); break;
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        s->draw[i] = fresh || glass || now[i] != s->band[i];
+        s->band[i] = glass ? 0 : now[i];
+    }
+}
+
 static void draw_band(BareSoft *s, int y0, int y1) {
+    if (s->bands && !s->draw[y0 / BAND]) return;
     Area clips[MAX_CLIPS], band = { 0, y0, s->w, y1 };
     int depth = s->depth;
     memcpy(clips, s->clips, (size_t)(depth + 1) * sizeof *clips);
@@ -997,12 +1178,15 @@ BareSoft *bare__soft_new(void) {
 
 const uint32_t *bare__soft_frame(BareSoft *s, const BareDrawList *list) {
     if (!take_ops(s, list) || !take_uploads(s, list)) return NULL;
+    bool fresh = false;
     if (s->w != list->width || s->h != list->height || !s->fb) {
         SDL_free(s->fb);
         s->fb = SDL_malloc((size_t)list->width * (size_t)list->height * 4);
         s->w = list->width, s->h = list->height;
         if (!s->fb) return NULL;
+        fresh = true;
     }
+    find_bands(s, list, fresh);
     find_blurs(s, list);
     s->list = list;
     s->depth = 0;
@@ -1010,7 +1194,7 @@ const uint32_t *bare__soft_frame(BareSoft *s, const BareDrawList *list) {
     for (s->from = 0;; s->from = s->to + 1) {
         s->to = s->from;
         while (s->to < list->cmd_count && list->cmds[s->to].kind != BARE_CMD_GLASS) s->to++;
-        run(s, draw_band, 0, s->h, 32);
+        run(s, draw_band, 0, s->h, BAND);
         for (int i = s->from; i < s->to; i++) clip_step(&list->cmds[i], s->clips, &s->depth, s->w, s->h);
         if (s->to >= list->cmd_count) break;
         draw_glass(s, &list->cmds[s->to].as.glass);
@@ -1020,6 +1204,7 @@ const uint32_t *bare__soft_frame(BareSoft *s, const BareDrawList *list) {
 }
 
 void bare__soft_forget(BareSoft *s) {
+    if (s->rest) return;
     for (int i = 0; i < s->op_count; i++) op_free(&s->ops[i]);
     s->op_count = 0;
     s->op_bytes = 0;
@@ -1041,6 +1226,8 @@ void bare__soft_free(BareSoft *s) {
     SDL_free(s->ops);
     SDL_free(s->uploads);
     SDL_free(s->grid);
+    SDL_free(s->band);
+    SDL_free(s->draw);
     SDL_free(s->fb);
     SDL_free(s);
 }

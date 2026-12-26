@@ -22,9 +22,15 @@ BarePlatform bare__sdl3_platform(void);
 #ifdef BARE_RENDERER_DILIGENT
 BareRenderer bare__diligent_renderer(void);   /* bare_rt: Diligent's Vulkan, with ray tracing */
 #define bare__renderer bare__diligent_renderer
+static void bare__renderer_cpu(bool on) { (void)on; }
+static bool bare__renderer_cpu_wanted(void) { return false; }
 #else
 BareRenderer bare__sdl3gpu_renderer(void);
 #define bare__renderer bare__sdl3gpu_renderer
+void bare__sdl3gpu_cpu(bool on);
+bool bare__sdl3gpu_cpu_wanted(void);
+#define bare__renderer_cpu bare__sdl3gpu_cpu
+#define bare__renderer_cpu_wanted bare__sdl3gpu_cpu_wanted
 #endif
 
 #define MAX_EVENTS  256
@@ -313,6 +319,7 @@ static void choose_probe(Win *w, const char *title) {
 static bool first_frames_on_cpu(const Win *w, const BareWindowOptions *o) {
     const char *soft = getenv("BARE_SOFT");
     if (soft && !strcmp(soft, "only")) return true;
+    if (bare__renderer_cpu_wanted()) return !w->hidden && !o->transparent && !o->parent && app.platform.show_picture;
     return !(soft && !strcmp(soft, "0")) && !w->prepared && !w->hidden && !o->transparent && !o->parent && app.platform.show_picture &&
            !getenv("BARE_CAPTURE") && !getenv("BARE_RECORD") && !getenv("BARE_FIXED_DT") && !getenv("BARE_EVENTS");
 }
@@ -591,6 +598,12 @@ void bare_window_close(void) {
     if (!cur()->id || cur() == app.main) bare_quit_loop();
     else drop_window(cur());
 }
+void bare_window_cpu(bool on) {
+    if (on == bare__renderer_cpu_wanted()) return;
+    bare__renderer_cpu(on);
+    if (app.open) app.platform.wake(NULL);
+}
+bool bare_window_cpu_on(void) { return bare__renderer_cpu_wanted(); }
 void bare_window_guard_close(bool on) {
     if (!cur()->id) return;
     cur()->close_guard = on;
@@ -808,7 +821,8 @@ static void end_frame(void) {
     bool animating = false, draw = !several() || w->dirty || w->hidden || !w->shown;
     const BareDrawList *list = bare_ctx_end(w->ctx, &animating);
     w->dirty = false;
-    if (draw && !w->hidden) {
+    bool waiting = w->prepared && bare__renderer_cpu_wanted();   /* a picture from the CPU would show the window */
+    if (draw && !w->hidden && !waiting) {
         if (w->desktop_glass) {
             int dw = 0, dh = 0;
             const void *desk = app.platform.backdrop(w->platform.self, &dw, &dh);
@@ -1075,6 +1089,8 @@ bool bare_frame(void) {
     /* Sleep until something happens unless a redraw is already needed. In
      * capture mode never block: there's no user to wake us. */
     if (app.renderer.pending && app.renderer.pending()) touch_all();
+    double rest = app.renderer.rests_in ? app.renderer.rests_in() : -1;
+    if (rest == 0) touch_all();
     bool scripted = app.script && app.frames <= app.script_last;   /* the frame after the last, for its key-ups */
     double wait = (app.capture_frames || app.record_path || scripted) ? 0.0 : -1.0, now = app.platform.time(NULL) - app.start;
     for (int i = 0; i < MAX_WINDOWS && wait != 0; i++) {
@@ -1088,6 +1104,7 @@ bool bare_frame(void) {
     }
     double turn = app.main ? -1 : bare_ctx_wake_time(app.root);   /* asked for outside the windows' frames */
     if (turn >= 0 && wait != 0 && (wait < 0 || turn - now < wait)) wait = turn > now ? turn - now : 0;
+    if (rest > 0 && wait != 0 && (wait < 0 || rest < wait)) wait = rest + 0.01;
     if (app.event_at >= app.event_n) {
         app.event_n = app.platform.poll_events(app.events, app.event_windows, MAX_EVENTS, wait);
         app.event_at = 0;

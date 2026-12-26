@@ -61,6 +61,14 @@ static void shadow_of(const BareBox *b, float s, float op, float out[4], BareCol
     }
 }
 
+/* The radius of a box in physical pixels, with bare_set_corner_limit. A small circle (a dot, a round knob) stays a circle. */
+static float corner(const BareContext *ctx, const BareElem *e, BareRect r) {
+    float s = ctx->scale * e->vscale, half = BARE__MIN(r.w, r.h) * 0.5f, radius = BARE__MIN(e->box.radius * s, half);
+    if (ctx->corner_limit <= 0 || radius <= ctx->corner_limit * s) return radius;
+    bool dot = radius >= half - 0.5f && fabsf(r.w - r.h) < 1 && r.w <= 18.5f * s;
+    return dot ? radius : ctx->corner_limit * s;
+}
+
 /* Background, border and (unless the glass draws it) shadow in one command. */
 static void emit_rect(BareContext *ctx, const BareElem *e, BareRect r, bool with_shadow, bool with_fill,
                       bool with_border) {
@@ -76,7 +84,7 @@ static void emit_rect(BareContext *ctx, const BareElem *e, BareRect r, bool with
     cmd->kind = BARE_CMD_RECT;
     BareRectCmd *rc = &cmd->as.rect;
     float half = BARE__MIN(r.w, r.h) * 0.5f;
-    float radius = BARE__MIN(b->radius * s, half);
+    float radius = corner(ctx, e, r);
     rc->rect = r;
     rc->fill = color_f(fill ? b->color : NONE, op);
     rc->border_color = color_f(border ? b->border_color : NONE, op);
@@ -92,7 +100,7 @@ static void emit_image(BareContext *ctx, const BareElem *e, BareRect r) {
     if (!cmd) return;
     cmd->kind = BARE_CMD_IMAGE;
     BareImageCmd *im = &cmd->as.image;
-    float radius = BARE__MIN(e->box.radius * ctx->scale * e->vscale, BARE__MIN(r.w, r.h) * 0.5f);
+    float radius = corner(ctx, e, r);
     im->texture = e->box.image;
     im->rect = r;
     const BareImageRec *rec = bare__image(ctx, im->texture);
@@ -118,13 +126,31 @@ static void emit_image(BareContext *ctx, const BareElem *e, BareRect r) {
     im->tint = (BareColorF){ 1, 1, 1, e->opacity };
 }
 
+/* Glass that shows nothing of what is behind it, and has no light at its edge: a plain surface in its tint. */
+static bool flat_glass(const BareGlass *g) {
+    return g->tint.a == 255 && g->refraction <= 0 && g->dispersion <= 0 && g->shine <= 0 && g->merge <= 0 && g->fade <= 0 &&
+           g->level <= 0;
+}
+
+static void emit_flat_glass(BareContext *ctx, const BareElem *e, BareRect r) {
+    BareDrawCmd *cmd = push_cmd(ctx);
+    if (!cmd) return;
+    cmd->kind = BARE_CMD_RECT;
+    BareRectCmd *rc = &cmd->as.rect;
+    memset(rc, 0, sizeof *rc);
+    rc->rect = r;
+    rc->fill = color_f(e->box.glass.tint, e->opacity * e->glass_amount);
+    for (int k = 0; k < 4; k++) rc->radius[k] = corner(ctx, e, r);
+    if (e->box.shadow.color.a > 0) shadow_of(&e->box, ctx->scale * e->vscale, e->opacity, rc->shadow, &rc->shadow_color);
+}
+
 /* Glass siblings with .merge melt together: consecutive ones join the
  * previous glass command instead of starting a new one. */
 static void emit_glass(BareContext *ctx, int index, BareRect r, int *last_glass_cmd, int *last_glass_parent) {
     const BareElem *e = &ctx->elems[index];
     const BareGlass *g = &e->box.glass;
     float s = ctx->scale * e->vscale;
-    BareGlassShape shape = { r, BARE__MIN(e->box.radius * s, BARE__MIN(r.w, r.h) * 0.5f) };
+    BareGlassShape shape = { r, corner(ctx, e, r) };
 
     if (g->merge > 0 && *last_glass_cmd == ctx->cmd_count - 1 && *last_glass_parent == e->parent) {
         BareGlassCmd *prev = &ctx->cmds[*last_glass_cmd].as.glass;
@@ -202,7 +228,8 @@ static void emit_box(BareContext *ctx, int i, BareRect r, int *last_glass_cmd, i
     const BareElem *e = &ctx->elems[i];
     bool image = e->box.image && bare__image(ctx, e->box.image);
     if (e->glass) {
-        emit_glass(ctx, i, r, last_glass_cmd, last_glass_parent);
+        if (flat_glass(&e->box.glass)) emit_flat_glass(ctx, e, r);
+        else emit_glass(ctx, i, r, last_glass_cmd, last_glass_parent);
         emit_rect(ctx, e, r, false, true, !image);   /* frost colour and border on top of the glass */
     } else {
         emit_rect(ctx, e, r, true, true, !image);
@@ -292,7 +319,7 @@ void bare__emit(BareContext *ctx) {
             ring_on = false;
             ring_end = end[i];
             ring_r = r;
-            ring_radius = e->box.radius * s * e->vscale;
+            ring_radius = corner(ctx, e, r);
             ring_clip = open_rect[depth];
             ring_clipped = depth > 0;
         }

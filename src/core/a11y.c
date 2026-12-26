@@ -481,6 +481,11 @@ void bare_ctx_set_focus_ring(BareContext *ctx, BareFocusRing ring) {
 
 void bare_set_focus_ring(BareFocusRing ring) { bare_ctx_set_focus_ring(bare_ctx_current(), ring); }
 
+void bare_set_corner_limit(float radius) {
+    BareContext *ctx = bare_ctx_current();
+    if (ctx) ctx->corner_limit = radius > 0 ? radius : 0;
+}
+
 /* The end of element i's descendants in the last frame (they follow it). */
 static int subtree_end(const BareContext *ctx, int i) {
     int j = i + 1;

@@ -549,6 +549,7 @@ struct BareContext {
     int           a11y_sel_anchor, a11y_sel_caret;
     double        a11y_value;
     BareFocusRing focus_ring;        /* width 0: none */
+    float         corner_limit;      /* bare_set_corner_limit. 0: none */
     char         *a11y_text;  size_t a11y_text_size;
     char         *announce;   size_t announce_size;   bool announce_interrupt;
     struct BareA11yBuf *a11y[2];     /* built alternately; [a11y_cur] is the newest */

@@ -196,6 +196,40 @@ TEST(glass_zero_and_overrides) {
     CHECK_NEAR(g->refraction, 1, 0);   /* still the default: blur/depth turned glass on */
 }
 
+TEST(opaque_still_glass_is_a_plain_box) {
+    BareGlass flat = { .refraction = BARE_ZERO, .blur = BARE_ZERO, .dispersion = BARE_ZERO, .shine = BARE_ZERO, .tint = { 255, 0, 0, 255 } };
+    BareGlass see = flat, lit = flat;
+    see.tint.a = 254, lit.shine = 1;
+    begin(1.0f);
+    bare_stack() {
+        bare_box(.width = 10, .height = 10, .radius = 3, .glass = flat);
+        bare_box(.width = 10, .height = 10, .radius = 3, .glass = see);
+        bare_box(.width = 10, .height = 10, .radius = 3, .glass = lit);
+    }
+    const BareDrawList *l = bare_ctx_end(ctx, NULL);
+    CHECK(l->cmd_count == 3);
+    CHECK(l->cmds[0].kind == BARE_CMD_RECT && l->cmds[1].kind == BARE_CMD_GLASS && l->cmds[2].kind == BARE_CMD_GLASS);
+    CHECK_NEAR(l->cmds[0].as.rect.fill.r, 1, 1e-6);
+    CHECK_NEAR(l->cmds[0].as.rect.fill.a, 1, 1e-6);
+    CHECK_NEAR(l->cmds[0].as.rect.radius[0], 3, 0);
+}
+
+TEST(the_corner_limit_keeps_small_circles) {
+    static const struct { float w, h, radius, want; } b[] = { { 100, 40, 20, 4 }, { 100, 40, 1, 2 }, { 10, 10, 5, 10 }, { 40, 40, 20, 4 }, { 10, 6, 3, 4 } };
+    begin(2.0f);
+    bare_set_corner_limit(2);
+    bare_column() for (int i = 0; i < 5; i++)
+        bare_box(.id = bare_id_index("b", (uint32_t)i), .width = b[i].w, .height = b[i].h, .radius = b[i].radius, .color = BARE_WHITE);
+    const BareDrawList *l = bare_ctx_end(ctx, NULL);
+    CHECK(l->cmd_count == 5);
+    for (int i = 0; i < 5; i++) CHECK_NEAR(l->cmds[i].as.rect.radius[0], b[i].want, 0);
+    begin(1.0f);
+    bare_set_corner_limit(0);
+    bare_box(.width = 100, .height = 40, .radius = 20, .color = BARE_WHITE);
+    l = bare_ctx_end(ctx, NULL);
+    CHECK_NEAR(l->cmds[0].as.rect.radius[0], 20, 0);
+}
+
 TEST(glass_siblings_merge) {
     begin(1.0f);
     bare_stack() {
@@ -228,6 +262,8 @@ int main(void) {
     RUN(offset_moves_children_without_snapping);
     RUN(glass_defaults);
     RUN(glass_zero_and_overrides);
+    RUN(opaque_still_glass_is_a_plain_box);
+    RUN(the_corner_limit_keeps_small_circles);
     RUN(glass_siblings_merge);
     RUN(glass_draws_frost_on_top_and_shadow_inside);
     RUN(emit_hello_box);
