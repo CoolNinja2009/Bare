@@ -61,10 +61,14 @@ src/
     context.c          BareContext, frame begin/end, the current-context pointer
     widgets.c          button, checkbox, slider, list item: built only from public elements
   bare.c               the simple API: bare_window / bare_frame / bare_run / bare_quit on top of
-                       the core context and the backend chosen at build time
+                       the core context and the backend chosen at build time; the windows (§15)
+  place.c, place.h     where an anchored window goes: plain arithmetic, tested without a window
   backend/
     sdl3/platform_sdl3.c     BarePlatform on SDL3
     sdl3/renderer_sdl3gpu.c  BareRenderer on the SDL3 GPU API
+    sdl3/soft.c, soft.h      the same picture on the CPU, for the first frames while the GPU device is made
+    sdl3/see_through_*.c     see-through windows: layered windows on Windows, a see-through layer on macOS
+    sdl3/blur_win32.c        bare_window_blur: a companion window of Windows.UI.Composition visuals
     sokol/                   (M9) platform_sapp.c, renderer_sgfx.c
 shaders/
   bare.glsl            boxes, glyphs and images (vertex + fragment)
@@ -105,7 +109,8 @@ bare_frame() #N
 ```
 
 `bare_run(frame_fn, user)` runs exactly the same steps, but the platform calls `frame_fn` (sokol_app, the web). Both
-forms go through one internal pair, `bare_ctx_begin` / `bare_ctx_end`, so they can't diverge.
+forms go through one internal pair, `bare_ctx_begin` / `bare_ctx_end`, so they can't diverge. With several windows each
+`bare_use` ends one window's frame and begins another's in the middle of the app's frame (§15).
 
 Why hit testing straddles the frame boundary: the app needs `clicked` *while declaring* the element, before this frame's
 layout exists. So input is resolved at the start of the frame against what the user actually saw: last frame's
@@ -525,33 +530,51 @@ typedef struct BareEvent {
     };
 } BareEvent;
 
-typedef struct BarePlatform {
-    void *self;
-    bool   (*open_window)(void *self, int w, int h, const char *title);
+typedef struct BarePlatform {          /* one per window; the main members */
+    void *self;                                          /* the window: what open_window returned */
+    void  *(*open_window)(int w, int h, const char *title, unsigned flags, float scale);   /* the first starts the platform */
+    void   (*show_window)(void *self);
+    void   (*hide_window)(void *self);
     void   (*close_window)(void *self);
-    /* Fills `out` with up to `max` events; blocks up to `wait` seconds if none (0 = poll). */
-    int    (*poll_events)(void *self, BareEvent *out, int max, double wait);
+    void   (*quit)(void);                                /* after the last window */
+    /* Fills `out` with up to `max` events, windows[i] being the window of out[i] (NULL: the app's own);
+     * blocks up to `wait` seconds if none (0 = poll, < 0 = until something happens). */
+    int    (*poll_events)(BareEvent *out, void **windows, int max, double wait);
     void   (*wake)(void *self);                          /* thread-safe: unblock poll_events */
     void   (*window_size)(void *self, float *w, float *h, float *scale);
     double (*time)(void *self);                          /* seconds, monotonic */
-    void   (*set_cursor)(void *self, int cursor);
+    void   (*set_cursor)(void *self, BareCursor cursor);
     void   (*set_title)(void *self, const char *title);
     const char *(*clipboard_get)(void *self);
     void   (*clipboard_set)(void *self, const char *text);
-    void  *(*native)(void *self, int what);              /* e.g. BARE_NATIVE_SDL_WINDOW */
+    void  *(*native)(void *self, BareNativeKind what);   /* e.g. BARE_NATIVE_SDL_WINDOW */
+    int    (*monitors)(BareMonitorInfo *out, int max);
+    void   (*rect)(void *self, int *x, int *y, int *w, int *h);      /* the content, in the desktop's units */
+    void   (*set_rect)(void *self, int x, int y, int w, int h);
+    void   (*focus)(void *self);
+    void   (*click_through)(void *self, bool on);
+    void   (*pace)(void);                                /* waits for the desktop's next frame */
+    bool   (*blur)(void *self, const BareBlurBox *boxes, int n);     /* bare_window_blur, physical pixels */
     /* Platforms that own the main loop (sokol_app, web) set this; others leave it NULL. */
-    void   (*run)(void *self, void (*frame)(void *ctx), void *ctx);
+    void   (*run)(void *self, void (*frame)(void *user), void *user);
 } BarePlatform;
 
-typedef struct BareRenderer {
+typedef struct BareRenderer {          /* `self` is one window's part of the renderer */
     void *self;
-    bool (*init)(void *self, const BarePlatform *platform);
-    void (*render)(void *self, const BareDrawList *list);  /* uploads, draw, present */
+    void *(*init)(const BarePlatform *platform);         /* the device and the first window's `self` */
+    /* Uploads, draw, present. flags: BARE_RENDER_NO_WAIT (false if no image was free),
+     * BARE_RENDER_RESOURCES (run the list's ops and uploads, draw nothing). */
+    bool (*render)(void *self, const BareDrawList *list, unsigned flags);
     void (*shutdown)(void *self);
+    void *(*add_window)(const BarePlatform *platform);   /* another window on the device; NULL: one window only */
+    void (*remove_window)(void *self);
+    void (*set_desktop)(void *self, const void *pixels, int width, int height);   /* .desktop_glass */
 } BareRenderer;
 ```
 
-The renderer interface is three functions because the draw list carries everything else. Plain `bare_frame()` on a
+The renderer interface is this small because the draw list carries everything else (the rest of it reads frames back,
+for captures, recordings and the Beater). Functions about the whole app (events, clock, clipboard, cursor, wake, monitors)
+ignore `self`. Plain `bare_frame()` on a
 platform whose `run` is set fails with a clear message telling the user to call `bare_run`.
 
 ### The SDF renderer
@@ -618,8 +641,9 @@ never needs a shader compiler; the `bare_shaders` CMake target regenerates them 
 - Things timed to change while idle (a scrollbar fading a second after scrolling) set the context's wake time
   (`bare_ctx_wake_time`); `bare_frame` waits no longer than that, so one frame starts the change instead of drawing
   frames until it's due.
+- With several windows each has its own dirty flag and wake time, and the app sleeps until the earliest (§15).
 - `bare_time()` and `bare_dt()` come from the platform's monotonic clock. Animations use the clamped `dt`.
-- Bare is single-threaded: call it from the thread that created the window. Only `bare_wake` is thread-safe.
+- Bare is single-threaded: call it from the thread that created the windows. Only `bare_wake` is thread-safe.
 
 ## 12. Memory (`arena.c`)
 
@@ -637,6 +661,9 @@ never needs a shader compiler; the `bare_shaders` CMake target regenerates them 
 - **Default font**: a Latin subset of Inter 4.1 Regular (SIL OFL), 36 KB, embedded at build time by
   `cmake/embed_file.cmake`, so `bare_text` works with no setup. `-DBARE_DEFAULT_FONT=OFF` drops it for size-critical
   builds (then text needs `bare_font_load`). `assets/fonts/README.md` has the subsetting recipe.
+- **Fallback**: a shaped glyph 0 is looked up again in the fonts of `bare_font_add_fallback`, at the run's weight, and
+  `BareText.gface` (allocated only then) keeps its face. Line metrics stay the run's own. Text without missing glyphs
+  pays one comparison per glyph.
 - **Font backend interface** (in `bare_core.h`, chosen with `BareConfig.fonts`), shaped so FreeType + HarfBuzz can
   replace stb_truetype without touching layout or emit:
 
@@ -688,9 +715,10 @@ typedef struct BareFontBackend {
 
 ```c
 BareContext *bare_ctx_create(const BareConfig *config);   /* allocator, frame arena block, font backend */
+BareContext *bare_ctx_create_shared(BareContext *with);   /* another window of the same app (§15) */
 void         bare_ctx_make_current(BareContext *ctx);      /* the public bare_* calls act on this */
-void         bare_ctx_begin(BareContext *ctx, float w, float h, float scale, double time,
-                            const BareEvent *events, int event_count);
+void         bare_ctx_event(BareContext *ctx, const BareEvent *event);   /* input, between frames */
+void         bare_ctx_begin(BareContext *ctx, float w, float h, float scale, double time);
 const BareDrawList *bare_ctx_end(BareContext *ctx, bool *still_animating);
 void         bare_ctx_destroy(BareContext *ctx);
 ```
@@ -723,5 +751,86 @@ with Media Foundation's sink writer (it converts to YUV and uses the GPU's encod
 clock is the video's, a slow frame never drops or stutters, and the same app records the same video every run.
 Other systems have no encoder yet (opening fails with a message).
 
-Multi-window support later
-(`bare_window_new`, `bare_use`) is one context per window, switched by `bare_use`.
+## 15. Several windows
+
+A window is a `Win` in `bare.c`: a `BareContext`, a `BarePlatform` whose `self` is the SDL window, and its part of the
+renderer. There is one GPU device, one event queue and one clock.
+
+**What contexts share.** `BareContext` holds what belongs to a window: elements, retained nodes, input, focus, scroll,
+animations, clear colour. `BareShared` holds what belongs to the app: images, canvases, shaders, scenes, buffers, fonts,
+the glyph atlas, the GPU queue, the theme and the key bindings. `bare_ctx_create` makes a pool of its own;
+`bare_ctx_create_shared(with)` joins one, which is counted and freed with its last context. So an image loaded in one
+window works in all of them, a glyph is rasterized once, and the ids that index the renderer's tables never meet twice.
+`bare.c` keeps a `root` context that never has a frame: the pool outlives any window, and `root` is current when no
+window is.
+
+**One frame open at a time.** `bare_use` ends and renders the open frame before it begins its own. The queue and the
+atlas upload therefore always go to the renderer before another window adds to them, and GPU ops run in call order
+across windows. A frame that isn't shown (a hidden window, a main window with nothing new, a window closed in the
+middle of its frame) still goes to the renderer with `BARE_RENDER_RESOURCES`, because another window may use what it
+made. A full atlas starts over when the next window emits; the others keep their pictures, already drawn, and
+rasterize their glyphs again in their next frame.
+
+**When a window draws.** Each has a dirty flag. Input in any window marks all of them, because a click in one often
+changes what another shows, and so do focus, monitor changes and `bare_wake`. When a frame asks for a follow-up after input
+(§8, `bare_ctx_follow_up`) all are marked again: the main window's code has already run when the bar handles a click.
+Animations, `bare_continuous` and timed wakes mark their own window. `bare_use` is false for a clean window. The main
+window's code isn't behind a `bare_use`, so its frame is always laid out, but only drawn when dirty.
+
+**When the app sleeps.** `bare_frame` waits until an event or the earliest wake time of the windows that aren't hidden,
+and not at all while one of them is dirty. A dirty window that the app didn't `bare_use` is *skipped*: it stays dirty but no
+longer keeps the app awake. `bare_dt` in an extra window is the time since that window's own last frame, at most 0.1 s.
+
+**Pacing.** Waiting for the vsync of every window would hold a 200 Hz monitor back to a 60 Hz one. One window in each app
+frame waits for a swapchain image: the focused one if it has something to draw, else the first drawn. The others pass
+`BARE_RENDER_NO_WAIT`, and stay dirty when no image is free. If windows want another frame and none waited (only
+see-through ones were drawn), `pace` does: `DwmFlush` on Windows.
+
+**The renderer's part.** `GpuRenderer` has the device, pipelines, samplers and tables; a `GpuTarget` per window has its
+scene, backdrop and read-back buffer. Every scene is in the first window's swapchain format, and the copy to a swapchain
+converts if another's differs. The Diligent renderer has no `add_window`: `bare_rt` apps have one window.
+
+**The first frames on the CPU (Windows, `soft.c`).** To make the GPU device takes longer than all the rest of a start. So
+`init_early` returns at once, a thread makes the device and pipelines, and `render` draws with `soft.c` and `show_picture`.
+When the thread is done (`pending`), the next render claims the window, replays the resources of the frames so far, and the
+GPU draws from then on. A list that the CPU can't draw (a canvas pass, for example), a second window or `remove_window`
+makes that change wait for the device. Without a device the window stays on the CPU, without canvases and as the only
+window. `first_frames_on_cpu` in `bare.c` leaves out see-through, hidden, prepared and embedded windows, and captures.
+`BARE_SOFT=0` turns it off. `BARE_SOFT=only` never uses the GPU, to compare the two pictures.
+
+**Early and prepared windows.** `bare_window_early` opens the window with its start picture before the app has read its own
+state. The full call then takes that window over. A window with `.prepared` draws its frames but stays hidden until
+`bare_window_start`, for a process that waits for the next start.
+
+**See-through windows (Windows, `see_through_win32.c`).** SDL's GPU API can't present alpha, so such a window is never
+claimed by the device. Its scene is copied back, the frame waits for the GPU, and `UpdateLayeredWindow` hands the
+premultiplied pixels to the desktop, which also lets the mouse through where they are fully clear. The cost follows the
+area: before the renderer's own work, the Windows copy alone took 0.10 ms at 900x48 and 2.0 ms at 2560x1440 on the development
+PC. macOS makes the claimed window see-through instead (`see_through_mac.c`); elsewhere the window stays opaque.
+
+**Desktop glass.** `bare_window_backdrop` is a picture the app draws, which would make every pixel of a see-through window
+opaque. With `.desktop_glass` the captured desktop (`backdrop_win32.c`, a worker per window) goes to the renderer instead
+(`set_desktop`). It keeps a second texture, *under*: the desktop with everything drawn so far over it. Each run of draws
+goes to the scene and to *under*, and glass takes its backdrop from *under*. The scene never holds the desktop itself, so
+pixels without glass keep their alpha, and no shader changed. A hidden window's capture is off. Each new picture wakes the
+app, which redraws every window.
+
+**Blur behind boxes (Windows 11, `blur_win32.c`).** A layered window can't blur what is behind it, so `bare_window_blur`
+gives it a companion: a window without pixels, right behind it, whose `Windows.UI.Composition` visuals (one per box, with a
+`RectangleClip`) show the host backdrop brush. On a hard edge that measured as a gaussian of 30 physical pixels, with no
+tint, noise or change of saturation. The window's own messages move, show, hide, raise and close the companion, and an event
+hook follows it to other virtual desktops. The boxes go to the system right after the frame does, and only those that
+changed. The two aren't one transaction, so in fast motion a frame now and then has them a frame apart.
+
+**Places.** `place.c` turns an anchor, an offset and a size (logical pixels) and a monitor into a rectangle in the desktop's units,
+with that monitor's scale. `settle` applies it when the window opens, is shown or resized, and when monitors change, and
+does nothing if the window is already there. A monitor's id is a hash of its device path (its name off Windows). Positions
+are physical because logical desktop coordinates are ambiguous between monitors of different scale.
+
+**Others.** `uia_win32.c` makes a bridge per window, found through a window property. `atspi_linux.c` still has one static
+bridge and serves one window; a second window overwrites it, so it must become one per window before Linux apps with
+a session bus open several. `bare_picture` keeps a picture while the window that last asked for it still shows it, so
+sleeping windows don't lose theirs. The Beater is for the main window, when it is the first to open. Captures,
+recordings and scripts follow the first window opened, or the one titled `BARE_WINDOW`.
+
+Tests: `test_shared.c` (contexts sharing a pool) and `test_place.c` (anchors), both without a window.

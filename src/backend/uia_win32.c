@@ -8,6 +8,11 @@
  * lock, and what a screen reader asks for (press, type, focus) is queued and
  * done by the UI thread in the next frame.
  *
+ * Each window has its own BareUia: its tree, its queue and its root. Every
+ * provider and text range keeps the one it came from (counted), so a client
+ * that holds on to one after the window closed gets "gone", not another
+ * window's element.
+ *
  * A long list or table declares only the items on screen (bare_visible).
  * Its ItemContainer hands out the others as placeholders named by the list
  * and the position; asking one to Realize or ScrollIntoView scrolls there,
@@ -44,24 +49,27 @@ typedef struct Pending { BareId id; BareA11yAction action; char *text; int item;
 typedef struct Prov Prov;
 
 struct BareUia {
-    HWND                 hwnd;
+    volatile LONG        refs;           /* the window's own, one a provider and one a text range */
+    HWND                 hwnd;           /* NULL once stopped: the window is gone, for good */
     WNDPROC              old_proc;
     BareContext         *ctx;
     void               (*wake)(void *user);
     void                *wake_user;
-    SRWLOCK              lock;           /* guards tree and pending */
+    SRWLOCK              lock;           /* guards hwnd, tree, pending and root; the UI thread alone writes them (but pending) */
     const BareA11yTree  *tree;           /* newest; NULL until the first one is built */
     Pending              pending[MAX_PENDING];
     int                  pending_count;
-    Prov                *root;
+    Prov                *root;           /* NULL once stopped, or root and BareUia would keep each other */
     volatile LONG        listening;      /* a client asked: build trees */
     long                 frames;
 };
 
-/* One window per process (bare.c's app). Never freed: a screen reader's thread
- * may still be calling in while the window closes. */
-static BareUia the;
-static BareUia *g;
+#define WINDOW_PROP L"BareUia"   /* HWND -> BareUia, with a reference of its own */
+
+/* Counted, not freed by bare__uia_stop: a screen reader's thread may still be calling in while the window
+ * closes, and may keep providers long after. Never used again for another window. */
+static BareUia *uia_addref(BareUia *u) { InterlockedIncrement(&u->refs); return u; }
+static void uia_release(BareUia *u) { if (InterlockedDecrement(&u->refs) == 0) free(u); }
 
 /* ---- providers -------------------------------------------------------------------- */
 
@@ -85,28 +93,49 @@ struct Prov {
     ITableItemProvider              tcell;
     ITextProvider                   text;
     volatile LONG                   refs;
+    BareUia                        *u;       /* the window it belongs to; never changes */
     BareId                          id;      /* 0: the window */
     int                             item;    /* not 0: the item at this position (from 1) of list `id` */
 };
 
 #define PROV(field, ptr) ((Prov *)((char *)(ptr) - offsetof(Prov, field)))
 
-static Prov *prov_new(BareId id);
+static Prov *prov_new(BareUia *u, BareId id);
 
 static ULONG prov_addref(Prov *p) { return (ULONG)InterlockedIncrement(&p->refs); }
 static ULONG prov_release(Prov *p) {
     LONG n = InterlockedDecrement(&p->refs);
-    if (n == 0) free(p);
+    if (n == 0) {
+        uia_release(p->u);
+        free(p);
+    }
     return (ULONG)n;
 }
 
-/* The node of `p` in the current tree; the shared lock is held until done(). */
-static const BareA11yTree *begin(void) {
-    if (!g) return NULL;
-    AcquireSRWLockShared(&g->lock);
-    return g->tree;
+/* The current tree of a window, NULL when there is none yet or the window is gone. Its shared lock is held
+ * until done() on the same window, also when this gives NULL. */
+static const BareA11yTree *begin(BareUia *u) {
+    AcquireSRWLockShared(&u->lock);
+    return u->tree;
 }
-static void done(void) { if (g) ReleaseSRWLockShared(&g->lock); }
+static void done(BareUia *u) { ReleaseSRWLockShared(&u->lock); }
+
+/* The window, NULL once it's gone. */
+static HWND window_of(BareUia *u) {
+    AcquireSRWLockShared(&u->lock);
+    HWND hwnd = u->hwnd;
+    ReleaseSRWLockShared(&u->lock);
+    return hwnd;
+}
+
+/* The window's root with a reference for the caller, NULL once it's gone. */
+static Prov *root_of(BareUia *u) {
+    AcquireSRWLockShared(&u->lock);
+    Prov *root = u->root;
+    if (root) prov_addref(root);
+    ReleaseSRWLockShared(&u->lock);
+    return root;
+}
 
 static BareRole item_role(BareRole list) {
     return list == BARE_ROLE_TABLE ? BARE_ROLE_ROW : list == BARE_ROLE_TREE ? BARE_ROLE_TREE_ITEM :
@@ -141,23 +170,22 @@ static const BareA11yNode *lookup(const Prov *p, const BareA11yTree *t, int *ind
     return ph;
 }
 
-static void queue_any(BareId id, BareA11yAction action, const char *text, int item) {
-    if (!g || !id) return;
-    AcquireSRWLockExclusive(&g->lock);
-    if (g->pending_count < MAX_PENDING) {
-        Pending *q = &g->pending[g->pending_count++];
-        q->id = id;
-        q->action = action;
-        q->text = text ? _strdup(text) : NULL;
-        q->item = item;
-        q->value = 0;
-        q->anchor = q->caret = 0;
-    }
-    ReleaseSRWLockExclusive(&g->lock);
-    if (g->wake) g->wake(g->wake_user);
+/* Queues `q` for the UI thread and takes its text. wake may still be running on this thread when
+ * bare__uia_stop returns: waiting for it there could deadlock on the platform's own event lock. */
+static void push(BareUia *u, Pending q) {
+    AcquireSRWLockExclusive(&u->lock);
+    bool alive = u->hwnd != NULL, room = alive && u->pending_count < MAX_PENDING;
+    if (room) u->pending[u->pending_count++] = q;
+    ReleaseSRWLockExclusive(&u->lock);
+    if (!room) free(q.text);
+    if (alive && u->wake) u->wake(u->wake_user);
 }
-static void queue(BareId id, BareA11yAction action, const char *text) { queue_any(id, action, text, 0); }
-static void queue_show_item(BareId list, int item) { queue_any(list, 0, NULL, item); }
+static void queue(BareUia *u, BareId id, BareA11yAction action, const char *text) {
+    if (id) push(u, (Pending){ .id = id, .action = action, .text = text ? _strdup(text) : NULL });
+}
+static void queue_show_item(BareUia *u, BareId list, int item) {
+    if (list) push(u, (Pending){ .id = list, .item = item });
+}
 
 static BSTR bstr_utf8(const char *s) {
     if (!s) return NULL;
@@ -176,26 +204,21 @@ static char *utf8_of(LPCWSTR w) {
     return s;
 }
 
-/* Logical window pixels to the screen's physical pixels. */
-static void scale(const BareA11yTree *t, double *kx, double *ky, POINT *origin) {
+/* Logical window pixels to the screen's physical pixels. Between begin() and done(): it reads hwnd. */
+static void scale(const BareUia *u, const BareA11yTree *t, double *kx, double *ky, POINT *origin) {
     RECT rc = { 0 };
-    if (!g || !g->hwnd) { *kx = *ky = 1; origin->x = origin->y = 0; return; }
-    GetClientRect(g->hwnd, &rc);
+    if (!u->hwnd) { *kx = *ky = 1; origin->x = origin->y = 0; return; }
+    GetClientRect(u->hwnd, &rc);
     origin->x = origin->y = 0;
-    ClientToScreen(g->hwnd, origin);
+    ClientToScreen(u->hwnd, origin);
     *kx = t && t->width > 0 ? (double)(rc.right - rc.left) / t->width : 1.0;
     *ky = t && t->height > 0 ? (double)(rc.bottom - rc.top) / t->height : 1.0;
 }
 
 static IRawElementProviderSimple *simple_of(Prov *p) { return p ? &p->simple : NULL; }
 
-static IRawElementProviderFragment *frag_for(BareId id) {
-    if (!id) {
-        if (!g || !g->root) return NULL;
-        prov_addref(g->root);
-        return &g->root->frag;
-    }
-    Prov *p = prov_new(id);
+static IRawElementProviderFragment *frag_for(BareUia *u, BareId id) {
+    Prov *p = id ? prov_new(u, id) : root_of(u);
     return p ? &p->frag : NULL;
 }
 
@@ -317,11 +340,11 @@ static HRESULT prov_qi(Prov *p, REFIID riid, void **out) {
     else if (p->id) {
         PATTERNID pattern = pattern_of(riid);
         if (pattern) {
-            const BareA11yTree *t = begin();
+            const BareA11yTree *t = begin(p->u);
             BareA11yNode ph;
             const BareA11yNode *n = lookup(p, t, NULL, &ph);
             if (n && supports(t, n, pattern)) *out = (char *)p + pattern_at(pattern);
-            done();
+            done(p->u);
         }
     }
     if (!*out) return E_NOINTERFACE;
@@ -358,12 +381,12 @@ UNKNOWN(text, ITextProvider)
 /* Every pattern call starts the same way: the node, or "it's gone". */
 #define NODE(field, This)                                                                                        \
     Prov *p = PROV(field, This);                                                                                \
-    const BareA11yTree *t = begin();                                                                            \
+    const BareA11yTree *t = begin(p->u);                                                                        \
     int index;                                                                                                  \
     BareA11yNode ph_;                                                                                           \
     const BareA11yNode *n = lookup(p, t, &index, &ph_);                                                        \
     (void)index;                                                                                                \
-    if (!n) { done(); return UIA_E_ELEMENTNOTAVAILABLE; }                                                       \
+    if (!n) { done(p->u); return UIA_E_ELEMENTNOTAVAILABLE; }                                                   \
     BareId nid = n->id;   /* 0: a placeholder */                                                                \
     (void)nid;
 
@@ -379,11 +402,11 @@ static HRESULT STDMETHODCALLTYPE simple_pattern(IRawElementProviderSimple *This,
     Prov *p = PROV(simple, This);
     *ret = NULL;
     if (!p->id) return S_OK;
-    const BareA11yTree *t = begin();
+    const BareA11yTree *t = begin(p->u);
     BareA11yNode ph;
     const BareA11yNode *n = lookup(p, t, NULL, &ph);
     bool yes = n && supports(t, n, pattern);
-    done();
+    done(p->u);
     size_t at = yes ? pattern_at(pattern) : 0;
     if (!at) return S_OK;
     prov_addref(p);
@@ -423,12 +446,12 @@ static HRESULT STDMETHODCALLTYPE simple_property(IRawElementProviderSimple *This
     VariantInit(ret);
     if (id == UIA_FrameworkIdPropertyId) { set_wstr(ret, L"Bare"); return S_OK; }
     if (id == UIA_ProviderDescriptionPropertyId) { set_wstr(ret, L"Bare UI Automation"); return S_OK; }
-    if (!p->id) return S_OK;   /* the window: the host provider answers */
-    const BareA11yTree *t = begin();
+    if (!p->id) return window_of(p->u) ? S_OK : UIA_E_ELEMENTNOTAVAILABLE;   /* the window: the host provider answers */
+    const BareA11yTree *t = begin(p->u);
     int index;
     BareA11yNode ph;
     const BareA11yNode *n = lookup(p, t, &index, &ph);
-    if (!n) { done(); return UIA_E_ELEMENTNOTAVAILABLE; }
+    if (!n) { done(p->u); return UIA_E_ELEMENTNOTAVAILABLE; }
     if (id == UIA_ControlTypePropertyId) set_i4(ret, control_type(n->role));
     else if (id == UIA_NamePropertyId) set_str(ret, bare_a11y_str(t, n->name));
     else if (id == UIA_HelpTextPropertyId) set_str(ret, bare_a11y_str(t, n->help));
@@ -452,15 +475,17 @@ static HRESULT STDMETHODCALLTYPE simple_property(IRawElementProviderSimple *This
     else if (id == UIA_PositionInSetPropertyId) { if (n->index > 0) set_i4(ret, n->index); }
     else if (id == UIA_SizeOfSetPropertyId) { if (n->count > 0) set_i4(ret, n->count); }
     else if (id == UIA_LevelPropertyId) { if (n->level > 0) set_i4(ret, n->level); }
-    done();
+    done(p->u);
     return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE simple_host(IRawElementProviderSimple *This, IRawElementProviderSimple **ret) {
     Prov *p = PROV(simple, This);
     *ret = NULL;
-    if (!p->id && g && g->hwnd) return UiaHostProviderFromHwnd(g->hwnd, ret);
-    return S_OK;
+    if (p->id) return S_OK;
+    HWND hwnd = window_of(p->u);
+    if (!hwnd) return UIA_E_ELEMENTNOTAVAILABLE;
+    return UiaHostProviderFromHwnd(hwnd, ret);
 }
 
 static IRawElementProviderSimpleVtbl simple_vtbl = {
@@ -473,10 +498,11 @@ static HRESULT STDMETHODCALLTYPE frag_navigate(IRawElementProviderFragment *This
                                                IRawElementProviderFragment **ret) {
     Prov *p = PROV(frag, This);
     *ret = NULL;
-    const BareA11yTree *t = begin();
+    const BareA11yTree *t = begin(p->u);
     BareId to = 0;
     bool found = false;
     if (!p->id) {
+        if (!p->u->hwnd) { done(p->u); return UIA_E_ELEMENTNOTAVAILABLE; }
         if (t && t->count > 0) {
             int last = 0;
             while (t->nodes[last].next >= 0) last = t->nodes[last].next;
@@ -486,7 +512,7 @@ static HRESULT STDMETHODCALLTYPE frag_navigate(IRawElementProviderFragment *This
     } else {
         BareA11yNode ph;
         const BareA11yNode *n = lookup(p, t, NULL, &ph);
-        if (!n) { done(); return UIA_E_ELEMENTNOTAVAILABLE; }
+        if (!n) { done(p->u); return UIA_E_ELEMENTNOTAVAILABLE; }
         int k = -2;
         switch (dir) {
         case NavigateDirection_Parent:          k = n->parent; break;
@@ -498,8 +524,8 @@ static HRESULT STDMETHODCALLTYPE frag_navigate(IRawElementProviderFragment *This
         if (k >= 0) { to = t->nodes[k].id; found = true; }
         else if (k == -1 && dir == NavigateDirection_Parent) { to = 0; found = true; }   /* the window */
     }
-    done();
-    if (found) *ret = frag_for(to);
+    done(p->u);
+    if (found) *ret = frag_for(p->u, to);
     return S_OK;
 }
 
@@ -520,18 +546,18 @@ static HRESULT STDMETHODCALLTYPE frag_bounds(IRawElementProviderFragment *This, 
     Prov *p = PROV(frag, This);
     memset(ret, 0, sizeof *ret);
     if (!p->id) return S_OK;
-    const BareA11yTree *t = begin();
+    const BareA11yTree *t = begin(p->u);
     BareA11yNode ph;
     const BareA11yNode *n = lookup(p, t, NULL, &ph);
-    if (!n) { done(); return UIA_E_ELEMENTNOTAVAILABLE; }
+    if (!n) { done(p->u); return UIA_E_ELEMENTNOTAVAILABLE; }
     double kx, ky;
     POINT o;
-    scale(t, &kx, &ky, &o);
+    scale(p->u, t, &kx, &ky, &o);
     ret->left = o.x + n->rect.x * kx;
     ret->top = o.y + n->rect.y * ky;
     ret->width = n->rect.w * kx;
     ret->height = n->rect.h * ky;
-    done();
+    done(p->u);
     return S_OK;
 }
 
@@ -544,23 +570,22 @@ static HRESULT STDMETHODCALLTYPE frag_embedded(IRawElementProviderFragment *This
 static HRESULT STDMETHODCALLTYPE frag_set_focus(IRawElementProviderFragment *This) {
     Prov *p = PROV(frag, This);
     if (!p->id) return S_OK;
-    const BareA11yTree *t = begin();
+    const BareA11yTree *t = begin(p->u);
     BareA11yNode ph;
     const BareA11yNode *n = lookup(p, t, NULL, &ph);
     BareId id = n ? n->id : 0;
-    done();
+    done(p->u);
     if (!n) return UIA_E_ELEMENTNOTAVAILABLE;
-    if (id) queue(id, BARE_A11Y_SET_FOCUS, NULL);
-    else queue_show_item(p->id, p->item);   /* declared next frame; focus it then */
+    if (id) queue(p->u, id, BARE_A11Y_SET_FOCUS, NULL);
+    else queue_show_item(p->u, p->id, p->item);   /* declared next frame; focus it then */
     return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE frag_root(IRawElementProviderFragment *This, IRawElementProviderFragmentRoot **ret) {
-    (void)This;
     *ret = NULL;
-    if (!g || !g->root) return UIA_E_ELEMENTNOTAVAILABLE;
-    prov_addref(g->root);
-    *ret = &g->root->root;
+    Prov *root = root_of(PROV(frag, This)->u);
+    if (!root) return UIA_E_ELEMENTNOTAVAILABLE;
+    *ret = &root->root;
     return S_OK;
 }
 
@@ -573,14 +598,15 @@ static IRawElementProviderFragmentVtbl frag_vtbl = {
 
 static HRESULT STDMETHODCALLTYPE root_from_point(IRawElementProviderFragmentRoot *This, double x, double y,
                                                  IRawElementProviderFragment **ret) {
-    (void)This;
+    Prov *p = PROV(root, This);
     *ret = NULL;
-    const BareA11yTree *t = begin();
+    const BareA11yTree *t = begin(p->u);
+    bool gone = !p->u->hwnd;
     BareId hit = 0;
     if (t) {
         double kx, ky;
         POINT o;
-        scale(t, &kx, &ky, &o);
+        scale(p->u, t, &kx, &ky, &o);
         float lx = (float)((x - o.x) / kx), ly = (float)((y - o.y) / ky);
         for (int i = 0; i < t->count; i++) {   /* later in pre-order: deeper, or drawn over */
             const BareA11yNode *n = &t->nodes[i];
@@ -589,18 +615,21 @@ static HRESULT STDMETHODCALLTYPE root_from_point(IRawElementProviderFragmentRoot
                 hit = n->id;
         }
     }
-    done();
-    if (hit) *ret = frag_for(hit);
+    done(p->u);
+    if (gone) return UIA_E_ELEMENTNOTAVAILABLE;
+    if (hit) *ret = frag_for(p->u, hit);
     return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE root_focus(IRawElementProviderFragmentRoot *This, IRawElementProviderFragment **ret) {
-    (void)This;
+    Prov *p = PROV(root, This);
     *ret = NULL;
-    const BareA11yTree *t = begin();
+    const BareA11yTree *t = begin(p->u);
+    bool gone = !p->u->hwnd;
     BareId id = t && t->focus >= 0 ? t->nodes[t->focus].id : 0;
-    done();
-    if (id) *ret = frag_for(id);
+    done(p->u);
+    if (gone) return UIA_E_ELEMENTNOTAVAILABLE;
+    if (id) *ret = frag_for(p->u, id);
     return S_OK;
 }
 
@@ -614,9 +643,9 @@ static HRESULT STDMETHODCALLTYPE invoke_invoke(IInvokeProvider *This) {
     NODE(invoke, This);
     bool open = is_item(n->role);
     bool off = n->disabled;
-    done();
+    done(p->u);
     if (off) return UIA_E_ELEMENTNOTENABLED;
-    queue(nid, open ? BARE_A11Y_DOUBLE : BARE_A11Y_CLICK, NULL);
+    queue(p->u, nid, open ? BARE_A11Y_DOUBLE : BARE_A11Y_CLICK, NULL);
     return S_OK;
 }
 static IInvokeProviderVtbl invoke_vtbl = { invoke_qi, invoke_addref, invoke_release, invoke_invoke };
@@ -628,23 +657,23 @@ static bool editable(const BareA11yNode *n) {
 static HRESULT STDMETHODCALLTYPE value_set(IValueProvider *This, LPCWSTR text) {
     NODE(value, This);
     bool ok = editable(n);
-    done();
+    done(p->u);
     if (!ok) return UIA_E_INVALIDOPERATION;
     char *s = utf8_of(text);
-    queue(nid, BARE_A11Y_SET_TEXT, s ? s : "");
+    queue(p->u, nid, BARE_A11Y_SET_TEXT, s ? s : "");
     free(s);
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE value_get(IValueProvider *This, BSTR *ret) {
     NODE(value, This);
     *ret = n->password ? SysAllocString(L"") : bstr_utf8(bare_a11y_str(t, n->value) ? bare_a11y_str(t, n->value) : "");
-    done();
+    done(p->u);
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE value_read_only(IValueProvider *This, BOOL *ret) {
     NODE(value, This);
     *ret = !editable(n);
-    done();
+    done(p->u);
     return S_OK;
 }
 static IValueProviderVtbl value_vtbl = { value_qi, value_addref, value_release, value_set, value_get, value_read_only };
@@ -654,11 +683,12 @@ static IValueProviderVtbl value_vtbl = { value_qi, value_addref, value_release, 
  * selection as a range. A range keeps UTF-16 offsets and reads the field's text again on every call, so it
  * follows typing; offsets past the end are clamped. */
 
-#define ACT_SELECT_TEXT ((BareA11yAction)100)   /* queue_any: Pending.anchor .. caret, byte offsets */
+#define ACT_SELECT_TEXT ((BareA11yAction)100)   /* push: Pending.anchor .. caret, byte offsets */
 
 typedef struct Range {
     ITextRangeProvider iface;
     volatile LONG      refs;
+    BareUia           *u;            /* the window it belongs to; never changes */
     BareId             id;
     int                start, end;   /* UTF-16 offsets, start <= end */
 } Range;
@@ -667,34 +697,35 @@ static ITextRangeProviderVtbl range_text_vtbl;
 
 /* The field's text as UTF-16 (malloc'd, never NULL on success), and its caret and anchor in UTF-16 (-1:
  * none). False when the field is gone. A password reads as empty. */
-static bool field_text(BareId id, WCHAR **out, int *len, int *caret, int *anchor, bool *read_only) {
-    const BareA11yTree *t = begin();
+static bool field_text(BareUia *u, BareId id, WCHAR **out, int *len, int *caret, int *anchor, bool *read_only) {
+    const BareA11yTree *t = begin(u);
     int i = t ? bare_a11y_find(t, id) : -1;
-    if (i < 0) { done(); return false; }
+    if (i < 0) { done(u); return false; }
     const BareA11yNode *n = &t->nodes[i];
     const char *s = n->password ? "" : bare_a11y_str(t, n->value);
     if (!s) s = "";
     int bytes = (int)strlen(s);
     int w = bytes ? MultiByteToWideChar(CP_UTF8, 0, s, bytes, NULL, 0) : 0;
     WCHAR *buf = malloc(sizeof(WCHAR) * (size_t)(w + 1));
-    if (!buf) { done(); return false; }
+    if (!buf) { done(u); return false; }
     if (w) MultiByteToWideChar(CP_UTF8, 0, s, bytes, buf, w);
     buf[w] = 0;
     int c = n->caret, a = n->anchor;
     if (caret) *caret = c >= 0 && c <= bytes ? (c ? MultiByteToWideChar(CP_UTF8, 0, s, c, NULL, 0) : 0) : -1;
     if (anchor) *anchor = a >= 0 && a <= bytes ? (a ? MultiByteToWideChar(CP_UTF8, 0, s, a, NULL, 0) : 0) : -1;
     if (read_only) *read_only = !editable(n);
-    done();
+    done(u);
     *out = buf;
     *len = w;
     return true;
 }
 
-static Range *range_new(BareId id, int start, int end) {
+static Range *range_new(BareUia *u, BareId id, int start, int end) {
     Range *r = calloc(1, sizeof *r);
     if (!r) return NULL;
     r->iface.lpVtbl = &range_text_vtbl;
     r->refs = 1;
+    r->u = uia_addref(u);
     r->id = id;
     r->start = start < end ? start : end;
     r->end = start < end ? end : start;
@@ -751,7 +782,10 @@ static HRESULT STDMETHODCALLTYPE tr_qi(ITextRangeProvider *This, REFIID riid, vo
 static ULONG STDMETHODCALLTYPE tr_addref(ITextRangeProvider *This) { return (ULONG)InterlockedIncrement(&((Range *)This)->refs); }
 static ULONG STDMETHODCALLTYPE tr_release(ITextRangeProvider *This) {
     LONG n = InterlockedDecrement(&((Range *)This)->refs);
-    if (n == 0) free(This);
+    if (n == 0) {
+        uia_release(((Range *)This)->u);
+        free(This);
+    }
     return (ULONG)n;
 }
 
@@ -760,25 +794,27 @@ static ULONG STDMETHODCALLTYPE tr_release(ITextRangeProvider *This) {
     WCHAR *s;                                                                                                   \
     int len, caret_, anchor_;                                                                                   \
     bool ro_;                                                                                                   \
-    if (!field_text(r->id, &s, &len, &caret_, &anchor_, &ro_)) return UIA_E_ELEMENTNOTAVAILABLE;               \
+    if (!field_text(r->u, r->id, &s, &len, &caret_, &anchor_, &ro_)) return UIA_E_ELEMENTNOTAVAILABLE;          \
     (void)caret_; (void)anchor_; (void)ro_;                                                                     \
     clamp_range(r, len);
 
 static HRESULT STDMETHODCALLTYPE tr_clone(ITextRangeProvider *This, ITextRangeProvider **ret) {
-    Range *r = (Range *)This, *c = range_new(r->id, r->start, r->end);
+    Range *r = (Range *)This, *c = range_new(r->u, r->id, r->start, r->end);
     *ret = c ? &c->iface : NULL;
     return c ? S_OK : E_OUTOFMEMORY;
 }
+/* Offsets of two ranges compare only in the same field of the same window. */
+static bool same_field(const Range *a, const Range *b) { return a->u == b->u && a->id == b->id; }
 static HRESULT STDMETHODCALLTYPE tr_compare(ITextRangeProvider *This, ITextRangeProvider *other, BOOL *ret) {
     Range *r = (Range *)This, *o = range_of(other);
-    *ret = o && o->id == r->id && o->start == r->start && o->end == r->end;
+    *ret = o && same_field(o, r) && o->start == r->start && o->end == r->end;
     return S_OK;
 }
 static int endpoint_of(const Range *r, enum TextPatternRangeEndpoint e) { return e == TextPatternRangeEndpoint_Start ? r->start : r->end; }
 static HRESULT STDMETHODCALLTYPE tr_compare_endpoints(ITextRangeProvider *This, enum TextPatternRangeEndpoint e,
                                                       ITextRangeProvider *other, enum TextPatternRangeEndpoint oe, int *ret) {
     Range *r = (Range *)This, *o = range_of(other);
-    if (!o || o->id != r->id) return E_INVALIDARG;
+    if (!o || !same_field(o, r)) return E_INVALIDARG;
     *ret = endpoint_of(r, e) - endpoint_of(o, oe);
     return S_OK;
 }
@@ -809,7 +845,7 @@ static HRESULT STDMETHODCALLTYPE tr_find_text(ITextRangeProvider *This, BSTR tex
     }
     free(s);
     if (found >= 0) {
-        Range *c = range_new(r->id, found, found + n);
+        Range *c = range_new(r->u, r->id, found, found + n);
         if (!c) return E_OUTOFMEMORY;
         *ret = &c->iface;
     }
@@ -838,13 +874,13 @@ static HRESULT STDMETHODCALLTYPE tr_bounds(ITextRangeProvider *This, SAFEARRAY *
     free(s);
     *ret = NULL;
     /* No glyph positions here: a range with text is the field's box, a caret is nothing. */
-    const BareA11yTree *t = begin();
+    const BareA11yTree *t = begin(r->u);
     int i = t ? bare_a11y_find(t, r->id) : -1;
     BareRect b = i >= 0 ? t->nodes[i].rect : (BareRect){ 0 };
     double kx, ky;
     POINT o;
-    scale(t, &kx, &ky, &o);
-    done();
+    scale(r->u, t, &kx, &ky, &o);
+    done(r->u);
     SAFEARRAY *sa = SafeArrayCreateVector(VT_R8, 0, empty || i < 0 ? 0 : 4);
     if (!sa) return E_OUTOFMEMORY;
     if (!empty && i >= 0) {
@@ -855,7 +891,7 @@ static HRESULT STDMETHODCALLTYPE tr_bounds(ITextRangeProvider *This, SAFEARRAY *
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE tr_enclosing(ITextRangeProvider *This, IRawElementProviderSimple **ret) {
-    Prov *p = prov_new(((Range *)This)->id);
+    Prov *p = prov_new(((Range *)This)->u, ((Range *)This)->id);
     *ret = simple_of(p);
     return p ? S_OK : E_OUTOFMEMORY;
 }
@@ -894,7 +930,7 @@ static HRESULT STDMETHODCALLTYPE tr_move_endpoint(ITextRangeProvider *This, enum
 static HRESULT STDMETHODCALLTYPE tr_move_endpoint_range(ITextRangeProvider *This, enum TextPatternRangeEndpoint e,
                                                         ITextRangeProvider *other, enum TextPatternRangeEndpoint oe) {
     Range *r = (Range *)This, *o = range_of(other);
-    if (!o || o->id != r->id) return E_INVALIDARG;
+    if (!o || !same_field(o, r)) return E_INVALIDARG;
     int pos = endpoint_of(o, oe);
     if (e == TextPatternRangeEndpoint_Start) { r->start = pos; if (r->end < pos) r->end = pos; }
     else { r->end = pos; if (r->start > pos) r->start = pos; }
@@ -910,25 +946,14 @@ static HRESULT STDMETHODCALLTYPE tr_select(ITextRangeProvider *This) {
     int a = bytes_at(s, len, r->start), c = bytes_at(s, len, r->end);
     free(s);
     if (ro_) return UIA_E_INVALIDOPERATION;
-    if (!g) return UIA_E_ELEMENTNOTAVAILABLE;
-    AcquireSRWLockExclusive(&g->lock);
-    if (g->pending_count < MAX_PENDING) {
-        Pending *q = &g->pending[g->pending_count++];
-        memset(q, 0, sizeof *q);
-        q->id = r->id;
-        q->action = ACT_SELECT_TEXT;
-        q->anchor = a;
-        q->caret = c;
-    }
-    ReleaseSRWLockExclusive(&g->lock);
-    if (g->wake) g->wake(g->wake_user);
+    push(r->u, (Pending){ .id = r->id, .action = ACT_SELECT_TEXT, .anchor = a, .caret = c });
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE tr_add_selection(ITextRangeProvider *This) { (void)This; return UIA_E_INVALIDOPERATION; }
 static HRESULT STDMETHODCALLTYPE tr_remove_selection(ITextRangeProvider *This) { (void)This; return UIA_E_INVALIDOPERATION; }
 static HRESULT STDMETHODCALLTYPE tr_scroll(ITextRangeProvider *This, BOOL top) {
     (void)top;
-    queue(((Range *)This)->id, BARE_A11Y_SHOW, NULL);
+    queue(((Range *)This)->u, ((Range *)This)->id, BARE_A11Y_SHOW, NULL);
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE tr_children(ITextRangeProvider *This, SAFEARRAY **ret) {
@@ -942,8 +967,8 @@ static ITextRangeProviderVtbl range_text_vtbl = {
     tr_move_endpoint_range, tr_select, tr_add_selection, tr_remove_selection, tr_scroll, tr_children
 };
 
-static HRESULT one_range(BareId id, int start, int end, SAFEARRAY **ret) {
-    Range *r = range_new(id, start, end);
+static HRESULT one_range(BareUia *u, BareId id, int start, int end, SAFEARRAY **ret) {
+    Range *r = range_new(u, id, start, end);
     SAFEARRAY *sa = SafeArrayCreateVector(VT_UNKNOWN, 0, r ? 1 : 0);
     if (!sa) { if (r) tr_release(&r->iface); return E_OUTOFMEMORY; }
     if (r) {
@@ -955,21 +980,23 @@ static HRESULT one_range(BareId id, int start, int end, SAFEARRAY **ret) {
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE text_selection(ITextProvider *This, SAFEARRAY **ret) {
+    BareUia *u = PROV(text, This)->u;
     BareId id = PROV(text, This)->id;
     WCHAR *s;
     int len, caret, anchor;
-    if (!field_text(id, &s, &len, &caret, &anchor, NULL)) return UIA_E_ELEMENTNOTAVAILABLE;
+    if (!field_text(u, id, &s, &len, &caret, &anchor, NULL)) return UIA_E_ELEMENTNOTAVAILABLE;
     free(s);
     if (caret < 0) { *ret = SafeArrayCreateVector(VT_UNKNOWN, 0, 0); return *ret ? S_OK : E_OUTOFMEMORY; }
-    return one_range(id, anchor < 0 ? caret : anchor, caret, ret);
+    return one_range(u, id, anchor < 0 ? caret : anchor, caret, ret);
 }
 static HRESULT STDMETHODCALLTYPE text_visible(ITextProvider *This, SAFEARRAY **ret) {
+    BareUia *u = PROV(text, This)->u;
     BareId id = PROV(text, This)->id;
     WCHAR *s;
     int len;
-    if (!field_text(id, &s, &len, NULL, NULL, NULL)) return UIA_E_ELEMENTNOTAVAILABLE;
+    if (!field_text(u, id, &s, &len, NULL, NULL, NULL)) return UIA_E_ELEMENTNOTAVAILABLE;
     free(s);
-    return one_range(id, 0, len, ret);
+    return one_range(u, id, 0, len, ret);
 }
 static HRESULT STDMETHODCALLTYPE text_from_child(ITextProvider *This, IRawElementProviderSimple *child, ITextRangeProvider **ret) {
     (void)This; (void)child;
@@ -977,31 +1004,33 @@ static HRESULT STDMETHODCALLTYPE text_from_child(ITextProvider *This, IRawElemen
     return E_INVALIDARG;   /* a field has no child elements */
 }
 static HRESULT STDMETHODCALLTYPE text_from_point(ITextProvider *This, struct UiaPoint pt, ITextRangeProvider **ret) {
+    BareUia *u = PROV(text, This)->u;
     BareId id = PROV(text, This)->id;
     WCHAR *s;
     int len;
-    if (!field_text(id, &s, &len, NULL, NULL, NULL)) return UIA_E_ELEMENTNOTAVAILABLE;
+    if (!field_text(u, id, &s, &len, NULL, NULL, NULL)) return UIA_E_ELEMENTNOTAVAILABLE;
     free(s);
     /* No glyph positions: the left half of the field is its start, the right half its end. */
-    const BareA11yTree *t = begin();
+    const BareA11yTree *t = begin(u);
     int i = t ? bare_a11y_find(t, id) : -1;
     double kx, ky;
     POINT o;
-    scale(t, &kx, &ky, &o);
+    scale(u, t, &kx, &ky, &o);
     double mid = i >= 0 ? o.x + (t->nodes[i].rect.x + t->nodes[i].rect.w / 2) * kx : 0;
-    done();
+    done(u);
     int at = pt.x < mid ? 0 : len;
-    Range *r = range_new(id, at, at);
+    Range *r = range_new(u, id, at, at);
     *ret = r ? &r->iface : NULL;
     return r ? S_OK : E_OUTOFMEMORY;
 }
 static HRESULT STDMETHODCALLTYPE text_document(ITextProvider *This, ITextRangeProvider **ret) {
+    BareUia *u = PROV(text, This)->u;
     BareId id = PROV(text, This)->id;
     WCHAR *s;
     int len;
-    if (!field_text(id, &s, &len, NULL, NULL, NULL)) return UIA_E_ELEMENTNOTAVAILABLE;
+    if (!field_text(u, id, &s, &len, NULL, NULL, NULL)) return UIA_E_ELEMENTNOTAVAILABLE;
     free(s);
-    Range *r = range_new(id, 0, len);
+    Range *r = range_new(u, id, 0, len);
     *ret = r ? &r->iface : NULL;
     return r ? S_OK : E_OUTOFMEMORY;
 }
@@ -1019,15 +1048,15 @@ static ITextProviderVtbl text_vtbl = {
 static HRESULT STDMETHODCALLTYPE toggle_toggle(IToggleProvider *This) {
     NODE(toggle, This);
     bool off = n->disabled;
-    done();
+    done(p->u);
     if (off) return UIA_E_ELEMENTNOTENABLED;
-    queue(nid, BARE_A11Y_CLICK, NULL);
+    queue(p->u, nid, BARE_A11Y_CLICK, NULL);
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE toggle_state(IToggleProvider *This, enum ToggleState *ret) {
     NODE(toggle, This);
     *ret = n->mixed ? ToggleState_Indeterminate : n->checked ? ToggleState_On : ToggleState_Off;
-    done();
+    done(p->u);
     return S_OK;
 }
 static IToggleProviderVtbl toggle_vtbl = { toggle_qi, toggle_addref, toggle_release, toggle_toggle, toggle_state };
@@ -1037,37 +1066,37 @@ static bool item_selected(const BareA11yNode *n) { return n->role == BARE_ROLE_R
 static HRESULT STDMETHODCALLTYPE selitem_select(ISelectionItemProvider *This) {
     NODE(selitem, This);
     bool off = n->disabled;
-    done();
+    done(p->u);
     if (off) return UIA_E_ELEMENTNOTENABLED;
-    queue(nid, BARE_A11Y_CLICK, NULL);
+    queue(p->u, nid, BARE_A11Y_CLICK, NULL);
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE selitem_add(ISelectionItemProvider *This) {
     NODE(selitem, This);
     bool already = item_selected(n);
-    done();
-    if (!already) queue(nid, BARE_A11Y_CLICK, NULL);
+    done(p->u);
+    if (!already) queue(p->u, nid, BARE_A11Y_CLICK, NULL);
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE selitem_remove(ISelectionItemProvider *This) {
     NODE(selitem, This);
     bool selected = item_selected(n);
-    done();
+    done(p->u);
     if (selected) return UIA_E_INVALIDOPERATION;   /* a click would select it again; the app's keys do this */
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE selitem_is(ISelectionItemProvider *This, BOOL *ret) {
     NODE(selitem, This);
     *ret = item_selected(n);
-    done();
+    done(p->u);
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE selitem_container(ISelectionItemProvider *This, IRawElementProviderSimple **ret) {
     *ret = NULL;
     NODE(selitem, This);
     BareId c = n->container >= 0 ? t->nodes[n->container].id : 0;
-    done();
-    if (c) *ret = simple_of(prov_new(c));
+    done(p->u);
+    if (c) *ret = simple_of(prov_new(p->u, c));
     return S_OK;
 }
 static ISelectionItemProviderVtbl selitem_vtbl = {
@@ -1088,11 +1117,11 @@ static HRESULT STDMETHODCALLTYPE sel_get(ISelectionProvider *This, SAFEARRAY **r
         ids = m;
         ids[count++] = c->id;
     }
-    done();
+    done(p->u);
     SAFEARRAY *sa = SafeArrayCreateVector(VT_UNKNOWN, 0, (ULONG)count);
     if (!sa) { free(ids); return E_OUTOFMEMORY; }
     for (LONG i = 0; i < count; i++) {
-        Prov *c = prov_new(ids[i]);
+        Prov *c = prov_new(p->u, ids[i]);
         if (!c) continue;
         SafeArrayPutElement(sa, &i, (IUnknown *)&c->simple);
         prov_release(c);
@@ -1104,13 +1133,13 @@ static HRESULT STDMETHODCALLTYPE sel_get(ISelectionProvider *This, SAFEARRAY **r
 static HRESULT STDMETHODCALLTYPE sel_multiple(ISelectionProvider *This, BOOL *ret) {
     NODE(sel, This);
     *ret = n->multiple;
-    done();
+    done(p->u);
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE sel_required(ISelectionProvider *This, BOOL *ret) {
     NODE(sel, This);
     *ret = n->role == BARE_ROLE_TAB_LIST;   /* one tab is always the selected one */
-    done();
+    done(p->u);
     return S_OK;
 }
 static ISelectionProviderVtbl sel_vtbl = { sel_qi, sel_addref, sel_release, sel_get, sel_multiple, sel_required };
@@ -1118,9 +1147,9 @@ static ISelectionProviderVtbl sel_vtbl = { sel_qi, sel_addref, sel_release, sel_
 static HRESULT expand_to(IExpandCollapseProvider *This, BareExpand want) {
     NODE(expand, This);
     bool change = n->expand != want, off = n->disabled;
-    done();
+    done(p->u);
     if (off) return UIA_E_ELEMENTNOTENABLED;
-    if (change) queue(nid, BARE_A11Y_CLICK, NULL);
+    if (change) queue(p->u, nid, BARE_A11Y_CLICK, NULL);
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE expand_expand(IExpandCollapseProvider *This) { return expand_to(This, BARE_EXPANDED); }
@@ -1128,7 +1157,7 @@ static HRESULT STDMETHODCALLTYPE expand_collapse(IExpandCollapseProvider *This) 
 static HRESULT STDMETHODCALLTYPE expand_state(IExpandCollapseProvider *This, enum ExpandCollapseState *ret) {
     NODE(expand, This);
     *ret = n->expand == BARE_EXPANDED ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
-    done();
+    done(p->u);
     return S_OK;
 }
 static IExpandCollapseProviderVtbl expand_vtbl = {
@@ -1145,26 +1174,17 @@ static HRESULT STDMETHODCALLTYPE range_set(IRangeValueProvider *This, double v) 
     else if (!settable(n) || !nid) hr = UIA_E_INVALIDOPERATION;
     else if (v != v || v < (n->min < n->max ? n->min : n->max) || v > (n->min < n->max ? n->max : n->min))
         hr = E_INVALIDARG;
-    done();
+    done(p->u);
     if (hr != S_OK) return hr;
     /* Only the queue here: the core takes it on the main thread in bare__uia_frame_begin. */
-    AcquireSRWLockExclusive(&g->lock);
-    if (g->pending_count < MAX_PENDING) {
-        Pending *q = &g->pending[g->pending_count++];
-        memset(q, 0, sizeof *q);
-        q->id = nid;
-        q->action = BARE_A11Y_SET_VALUE;
-        q->value = v;
-    }
-    ReleaseSRWLockExclusive(&g->lock);
-    if (g->wake) g->wake(g->wake_user);
+    push(p->u, (Pending){ .id = nid, .action = BARE_A11Y_SET_VALUE, .value = v });
     return S_OK;
 }
 #define RANGE_GET(name, expr)                                                                                    \
     static HRESULT STDMETHODCALLTYPE name(IRangeValueProvider *This, double *ret) {                            \
         NODE(range, This);                                                                                      \
         *ret = (expr);                                                                                          \
-        done();                                                                                                 \
+        done(p->u);                                                                                             \
         return S_OK;                                                                                            \
     }
 RANGE_GET(range_value, n->now)
@@ -1175,7 +1195,7 @@ RANGE_GET(range_small, (n->max - n->min) / 100.0)
 static HRESULT STDMETHODCALLTYPE range_read_only(IRangeValueProvider *This, BOOL *ret) {
     NODE(range, This);
     *ret = settable(n) ? FALSE : TRUE;
-    done();
+    done(p->u);
     return S_OK;
 }
 static IRangeValueProviderVtbl range_vtbl = {
@@ -1187,17 +1207,17 @@ static IRangeValueProviderVtbl range_vtbl = {
 
 static HRESULT STDMETHODCALLTYPE scroll_into_view(IScrollItemProvider *This) {
     NODE(scroll, This);
-    done();
-    if (nid) queue(nid, BARE_A11Y_SHOW, NULL);
-    else queue_show_item(p->id, p->item);
+    done(p->u);
+    if (nid) queue(p->u, nid, BARE_A11Y_SHOW, NULL);
+    else queue_show_item(p->u, p->id, p->item);
     return S_OK;
 }
 static IScrollItemProviderVtbl scroll_vtbl = { scroll_qi, scroll_addref, scroll_release, scroll_into_view };
 
 static HRESULT STDMETHODCALLTYPE virt_realize(IVirtualizedItemProvider *This) {
     NODE(virt, This);
-    done();
-    if (!nid) queue_show_item(p->id, p->item);
+    done(p->u);
+    if (!nid) queue_show_item(p->u, p->id, p->item);
     return S_OK;
 }
 static IVirtualizedItemProviderVtbl virt_vtbl = { virt_qi, virt_addref, virt_release, virt_realize };
@@ -1219,14 +1239,15 @@ static HRESULT STDMETHODCALLTYPE items_find(IItemContainerProvider *This, IRawEl
     if (start && start->lpVtbl != &simple_vtbl) return E_INVALIDARG;
     NODE(items, This);
     char *want = by_name || by_aid ? utf8_of(V_BSTR(&value)) : NULL;
-    if ((by_name || by_aid) && !want) { done(); return E_OUTOFMEMORY; }
+    if ((by_name || by_aid) && !want) { done(p->u); return E_OUTOFMEMORY; }
     int after = 0, after_at = index;   /* by position; and, for items without one, by place in the tree */
     if (start) {
         Prov *sp = PROV(simple, start);
+        if (sp->u != p->u) { done(p->u); free(want); return E_INVALIDARG; }   /* another window's: ids can be equal */
         BareA11yNode sph;
         int sk;
         const BareA11yNode *sn = lookup(sp, t, &sk, &sph);
-        if (!sn) { done(); free(want); return UIA_E_ELEMENTNOTAVAILABLE; }
+        if (!sn) { done(p->u); free(want); return UIA_E_ELEMENTNOTAVAILABLE; }
         after = sn->index;
         if (sk >= 0) after_at = sk;
     }
@@ -1252,13 +1273,13 @@ static HRESULT STDMETHODCALLTYPE items_find(IItemContainerProvider *This, IRawEl
     }
     bool placeholder = any && by_pos && n->virt && after < n->items && best != after + 1;
     BareId list = n->id;
-    done();
+    done(p->u);
     free(want);
     if (placeholder) {
-        Prov *q = prov_new(list);
+        Prov *q = prov_new(p->u, list);
         if (q) { q->item = after + 1; *ret = &q->simple; }
     } else if (hit) {
-        *ret = simple_of(prov_new(hit));
+        *ret = simple_of(prov_new(p->u, hit));
     }
     return S_OK;
 }
@@ -1292,11 +1313,11 @@ static int row_of(const BareA11yTree *t, const BareA11yNode *cell) {
     return r;
 }
 
-static SAFEARRAY *array_of(const BareId *ids, int count) {
+static SAFEARRAY *array_of(BareUia *u, const BareId *ids, int count) {
     SAFEARRAY *sa = SafeArrayCreateVector(VT_UNKNOWN, 0, (ULONG)count);
     if (!sa) return NULL;
     for (LONG i = 0; i < count; i++) {
-        Prov *c = prov_new(ids[i]);
+        Prov *c = prov_new(u, ids[i]);
         if (!c) continue;
         SafeArrayPutElement(sa, &i, (IUnknown *)&c->simple);
         prov_release(c);
@@ -1318,7 +1339,7 @@ static HRESULT STDMETHODCALLTYPE grid_item(IGridProvider *This, int row, int col
     *ret = NULL;
     NODE(grid, This);
     if (row < 0 || column < 0 || row >= rows_of(t, index) || column >= columns_of(t, index)) {
-        done();
+        done(p->u);
         return E_INVALIDARG;
     }
     BareId hit = 0;
@@ -1328,20 +1349,20 @@ static HRESULT STDMETHODCALLTYPE grid_item(IGridProvider *This, int row, int col
         int r = row_of(t, c);
         if (r >= 0 && t->nodes[r].index == row + 1) hit = c->id;
     }
-    done();
-    if (hit) *ret = simple_of(prov_new(hit));   /* a row not declared has no cells to give */
+    done(p->u);
+    if (hit) *ret = simple_of(prov_new(p->u, hit));   /* a row not declared has no cells to give */
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE grid_rows(IGridProvider *This, int *ret) {
     NODE(grid, This);
     *ret = rows_of(t, index);
-    done();
+    done(p->u);
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE grid_columns(IGridProvider *This, int *ret) {
     NODE(grid, This);
     *ret = columns_of(t, index);
-    done();
+    done(p->u);
     return S_OK;
 }
 static IGridProviderVtbl grid_vtbl = { grid_qi, grid_addref, grid_release, grid_item, grid_rows, grid_columns };
@@ -1350,13 +1371,13 @@ static HRESULT STDMETHODCALLTYPE cell_row(IGridItemProvider *This, int *ret) {
     NODE(cell, This);
     int r = row_of(t, n);
     *ret = r >= 0 && t->nodes[r].index > 0 ? t->nodes[r].index - 1 : 0;
-    done();
+    done(p->u);
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE cell_column(IGridItemProvider *This, int *ret) {
     NODE(cell, This);
     *ret = n->column;
-    done();
+    done(p->u);
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE cell_span(IGridItemProvider *This, int *ret) {
@@ -1368,8 +1389,8 @@ static HRESULT STDMETHODCALLTYPE cell_grid(IGridItemProvider *This, IRawElementP
     *ret = NULL;
     NODE(cell, This);
     BareId c = n->container >= 0 ? t->nodes[n->container].id : 0;
-    done();
-    if (c) *ret = simple_of(prov_new(c));
+    done(p->u);
+    if (c) *ret = simple_of(prov_new(p->u, c));
     return S_OK;
 }
 static IGridItemProviderVtbl cell_vtbl = {
@@ -1379,8 +1400,7 @@ static IGridItemProviderVtbl cell_vtbl = {
 #define MAX_COLUMNS 64
 
 static HRESULT STDMETHODCALLTYPE table_row_headers(ITableProvider *This, SAFEARRAY **ret) {
-    (void)This;
-    *ret = array_of(NULL, 0);
+    *ret = array_of(PROV(table, This)->u, NULL, 0);
     return *ret ? S_OK : E_OUTOFMEMORY;
 }
 static HRESULT STDMETHODCALLTYPE table_column_headers(ITableProvider *This, SAFEARRAY **ret) {
@@ -1388,8 +1408,8 @@ static HRESULT STDMETHODCALLTYPE table_column_headers(ITableProvider *This, SAFE
     NODE(table, This);
     BareId ids[MAX_COLUMNS];
     int count = header_items(t, index, -1, ids, MAX_COLUMNS);
-    done();
-    *ret = array_of(ids, count);
+    done(p->u);
+    *ret = array_of(p->u, ids, count);
     return *ret ? S_OK : E_OUTOFMEMORY;
 }
 static HRESULT STDMETHODCALLTYPE table_major(ITableProvider *This, enum RowOrColumnMajor *ret) {
@@ -1402,8 +1422,7 @@ static ITableProviderVtbl table_vtbl = {
 };
 
 static HRESULT STDMETHODCALLTYPE tcell_row_headers(ITableItemProvider *This, SAFEARRAY **ret) {
-    (void)This;
-    *ret = array_of(NULL, 0);
+    *ret = array_of(PROV(tcell, This)->u, NULL, 0);
     return *ret ? S_OK : E_OUTOFMEMORY;
 }
 static HRESULT STDMETHODCALLTYPE tcell_column_headers(ITableItemProvider *This, SAFEARRAY **ret) {
@@ -1411,15 +1430,15 @@ static HRESULT STDMETHODCALLTYPE tcell_column_headers(ITableItemProvider *This, 
     NODE(tcell, This);
     BareId ids[1];
     int count = header_items(t, n->container, n->column, ids, 1);
-    done();
-    *ret = array_of(ids, count);
+    done(p->u);
+    *ret = array_of(p->u, ids, count);
     return *ret ? S_OK : E_OUTOFMEMORY;
 }
 static ITableItemProviderVtbl tcell_vtbl = {
     tcell_qi, tcell_addref, tcell_release, tcell_row_headers, tcell_column_headers
 };
 
-static Prov *prov_new(BareId id) {
+static Prov *prov_new(BareUia *u, BareId id) {
     Prov *p = calloc(1, sizeof *p);
     if (!p) return NULL;
     p->simple.lpVtbl = &simple_vtbl;
@@ -1441,37 +1460,48 @@ static Prov *prov_new(BareId id) {
     p->tcell.lpVtbl = &tcell_vtbl;
     p->text.lpVtbl = &text_vtbl;
     p->refs = 1;
+    p->u = uia_addref(u);
     p->id = id;
     return p;
 }
 
 /* ---- the window ------------------------------------------------------------------------- */
 
+/* All of this section runs on the UI thread, which alone writes hwnd and root: it reads them without the lock. */
+
 static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    BareUia *u = g;
+    BareUia *u = (BareUia *)GetPropW(hwnd, WINDOW_PROP);
     WNDPROC old = u ? u->old_proc : NULL;
-    if (u && msg == WM_GETOBJECT && (LONG)lp == (LONG)UiaRootObjectId) {
+    if (u && u->root && msg == WM_GETOBJECT && (LONG)lp == (LONG)UiaRootObjectId) {
         if (!InterlockedExchange(&u->listening, 1) && u->wake) u->wake(u->wake_user);
         return UiaReturnRawElementProvider(hwnd, wp, lp, &u->root->simple);
     }
     if (u && msg == WM_DESTROY) UiaReturnRawElementProvider(hwnd, 0, 0, NULL);
+    if (u && msg == WM_NCDESTROY) {   /* the last message: closed before bare__uia_stop, or still hooked after it */
+        RemovePropW(hwnd, WINDOW_PROP);
+        uia_release(u);
+    }
     return old ? CallWindowProcW(old, hwnd, msg, wp, lp) : DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-BareUia *bare__uia_start(void *hwnd, BareContext *ctx, void (*wake)(void *user), void *user) {
-    if (g || !hwnd || !ctx) return NULL;
-    BareUia *u = &the;
-    Prov *root = u->root;   /* a window opened again after one closed keeps the first root */
-    memset(u, 0, sizeof *u);
-    u->hwnd = (HWND)hwnd;
+BareUia *bare__uia_start(void *window, BareContext *ctx, void (*wake)(void *user), void *user) {
+    HWND hwnd = (HWND)window;
+    if (!hwnd || !ctx || GetPropW(hwnd, WINDOW_PROP)) return NULL;
+    BareUia *u = calloc(1, sizeof *u);
+    if (!u) return NULL;
+    u->refs = 1;   /* the caller's, until bare__uia_stop */
+    u->hwnd = hwnd;
     u->ctx = ctx;
     u->wake = wake;
     u->wake_user = user;
     InitializeSRWLock(&u->lock);
-    u->root = root ? root : prov_new(0);
-    if (!u->root) return NULL;
-    g = u;
-    u->old_proc = (WNDPROC)SetWindowLongPtrW(u->hwnd, GWLP_WNDPROC, (LONG_PTR)window_proc);
+    u->root = prov_new(u, 0);
+    if (!u->root || !SetPropW(hwnd, WINDOW_PROP, (HANDLE)uia_addref(u))) {
+        if (u->root) { prov_release(u->root); uia_release(u); }   /* the property's reference */
+        uia_release(u);
+        return NULL;
+    }
+    u->old_proc = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)window_proc);
     return u;
 }
 
@@ -1520,7 +1550,7 @@ static void raise_events(BareUia *u, const BareA11yTree *t) {
         int k = bare_a11y_find(t, ev->id);
         if (k < 0) continue;
         const BareA11yNode *n = &t->nodes[k];
-        Prov *p = prov_new(ev->id);
+        Prov *p = prov_new(u, ev->id);
         if (!p) continue;
         VARIANT v;
         VariantInit(&v);
@@ -1596,19 +1626,29 @@ void bare__uia_frame_end(BareUia *u) {
 }
 
 void bare__uia_stop(BareUia *u) {
-    if (!u || u != g) return;
-    if (u->hwnd && IsWindow(u->hwnd)) {
-        UiaReturnRawElementProvider(u->hwnd, 0, 0, NULL);
-        if ((WNDPROC)GetWindowLongPtrW(u->hwnd, GWLP_WNDPROC) == window_proc)
-            SetWindowLongPtrW(u->hwnd, GWLP_WNDPROC, (LONG_PTR)u->old_proc);
+    if (!u) return;
+    HWND hwnd = u->hwnd;
+    /* The property says the window is still this one: a closed window's handle can be given to a new one. */
+    if (GetPropW(hwnd, WINDOW_PROP) == (HANDLE)u) {
+        UiaReturnRawElementProvider(hwnd, 0, 0, NULL);
+        /* Hooked by someone after us: window_proc stays, and passes on to old_proc until WM_NCDESTROY. */
+        if ((WNDPROC)GetWindowLongPtrW(hwnd, GWLP_WNDPROC) == window_proc) {
+            SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)u->old_proc);
+            RemovePropW(hwnd, WINDOW_PROP);
+            uia_release(u);
+        }
     }
-    UiaDisconnectProvider(&u->root->simple);
+    Prov *root = u->root;
+    UiaDisconnectProvider(&root->simple);
+    /* From here on, providers clients still hold answer UIA_E_ELEMENTNOTAVAILABLE. */
     AcquireSRWLockExclusive(&u->lock);
-    u->tree = NULL;
+    u->hwnd = NULL;
+    u->root = NULL;
+    u->tree = NULL;   /* the context may go now: no reader is in it, and none gets in */
     for (int i = 0; i < u->pending_count; i++) free(u->pending[i].text);
     u->pending_count = 0;
     ReleaseSRWLockExclusive(&u->lock);
-    u->hwnd = NULL;
-    g = NULL;   /* providers clients still hold answer UIA_E_ELEMENTNOTAVAILABLE */
+    prov_release(root);
+    uia_release(u);
 }
 #endif

@@ -22,7 +22,7 @@ void bare__log(BareContext *ctx, const char *fmt, ...) {
     else log_stderr(NULL, buf);
 }
 
-BareContext *bare_ctx_create(const BareConfig *config) {
+static BareContext *create(const BareConfig *config, BareShared *shared) {
     BareAllocator alloc = bare__default_allocator();
     size_t block = 0;
     if (config) {
@@ -34,21 +34,58 @@ BareContext *bare_ctx_create(const BareConfig *config) {
     if (!ctx) return NULL;
     memset(ctx, 0, sizeof *ctx);
     ctx->alloc = alloc;
+    if (!shared) {
+        shared = bare__alloc(&alloc, sizeof *shared);
+        if (!shared) { bare__free(&alloc, ctx, sizeof *ctx); return NULL; }
+        memset(shared, 0, sizeof *shared);
+        shared->alloc = alloc;
+        shared->font_backend = fonts;
+        if (config && config->map_file && config->unmap_file) {
+            shared->map_file = config->map_file;
+            shared->unmap_file = config->unmap_file;
+        }
+        shared->theme = *bare_theme_dark();
+#ifdef __APPLE__
+        shared->mac_keys = true;
+#endif
+    }
+    shared->refs++;
+    ctx->shared = shared;
     bare__arena_init(&ctx->frame, alloc, block);
     ctx->store.free_head = -1;
     ctx->anim_free = -1;
-    ctx->font_backend = fonts;
-    ctx->theme = *bare_theme_dark();
-    ctx->clear = ctx->theme.background;
+    ctx->clear = ctx->shared->theme.background;
     ctx->scale = 1.0f;
     ctx->log = log_stderr;
     ctx->wake_at = -1;
     ctx->window_focused = true;
     ctx->para_elem = -1;
-#ifdef __APPLE__
-    ctx->mac_keys = true;
-#endif
     return ctx;
+}
+
+BareContext *bare_ctx_create(const BareConfig *config) { return create(config, NULL); }
+
+BareContext *bare_ctx_create_shared(BareContext *with) {
+    if (!with) return NULL;
+    BareConfig config;
+    memset(&config, 0, sizeof config);
+    config.allocator = with->alloc;
+    BareContext *ctx = create(&config, with->shared);
+    if (ctx) {
+        ctx->log = with->log;
+        ctx->log_user = with->log_user;
+    }
+    return ctx;
+}
+
+static void shared_release(BareContext *ctx) {
+    BareShared *s = ctx->shared;
+    if (--s->refs > 0) return;   /* what this window queued goes to the renderer with another window's frame */
+    bare__fonts_free(ctx);
+    bare__gpu_free(ctx);
+    bare__free(&s->alloc, s->binds, sizeof *s->binds * (size_t)s->bind_cap);
+    BareAllocator alloc = s->alloc;
+    bare__free(&alloc, s, sizeof *s);
 }
 
 void bare_ctx_destroy(BareContext *ctx) {
@@ -66,7 +103,7 @@ void bare_ctx_destroy(BareContext *ctx) {
     bare__free(&ctx->alloc, ctx->elems, (size_t)ctx->elem_cap * sizeof *ctx->elems);
     bare__free(&ctx->alloc, ctx->cmds, (size_t)ctx->cmd_cap * sizeof *ctx->cmds);
     bare__free(&ctx->alloc, ctx->hits, (size_t)ctx->hit_cap * sizeof *ctx->hits);
-    bare__gpu_free(ctx);
+    shared_release(ctx);
     BareAllocator alloc = ctx->alloc;
     bare__free(&alloc, ctx, sizeof *ctx);
 }
@@ -124,7 +161,8 @@ const BareDrawList *bare_ctx_end(BareContext *ctx, bool *still_animating) {
         const BareElem *e = &ctx->elems[i];
         if (e->node >= 0) ctx->store.nodes[e->node].rect = bare__visual_rect(e);
     }
-    bool more = bare__input_end(ctx) || ctx->anim_active || ctx->text_redraw || ctx->scroll_active;
+    ctx->follow_up = bare__input_end(ctx);
+    bool more = ctx->follow_up || ctx->anim_active || ctx->text_redraw || ctx->scroll_active;
     bare__focus_end(ctx);
     bare__a11y_frame_end(ctx);
     if (ctx->in_count > 0) more = true;   /* keys after a Tab go to the next field, next frame */
@@ -136,6 +174,21 @@ const BareDrawList *bare_ctx_end(BareContext *ctx, bool *still_animating) {
     ctx->frame_index++;
     return &ctx->list;
 }
+
+void bare_ctx_tick(BareContext *ctx, double time) {
+    if (!ctx || ctx->in_frame) return;
+    ctx->time = time;
+    ctx->wake_at = -1;
+}
+
+bool bare_ctx_rect(const BareContext *ctx, BareId id, BareRect *out) {
+    int i = ctx && id ? bare__store_find(ctx, id) : -1;
+    if (i < 0) return false;
+    *out = ctx->store.nodes[i].rect;
+    return true;
+}
+
+bool bare_ctx_follow_up(const BareContext *ctx) { return ctx && ctx->follow_up; }
 
 /* A frame later on, for something timed (a message that fades after a while). */
 void bare_wake_in(float seconds) {

@@ -9,6 +9,7 @@
 #include <string.h>
 #ifdef _WIN32
 #include "../backdrop.h"
+#include "blur_win32.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <dwmapi.h>
@@ -16,37 +17,58 @@
 
 typedef struct TextChunk { struct TextChunk *next; int used, cap; char *data; } TextChunk;   /* data follows it */
 
-typedef struct SdlPlatform {
+typedef struct SdlWindow {
     SDL_Window *window;
-    Uint32      wake_event;
-    SDL_Cursor *cursors[BARE_CURSOR_RESIZE_NESW + 1];
-    BareCursor  cursor;
-    char       *clipboard;
+    SDL_WindowID id;
     BareTextInputKind text_kind;   /* text input is on (and of this kind) */
-    TextChunk  *text;              /* copies of this poll's text events */
-    Uint32      file_event;        /* a dialog's answer, pushed from whatever thread SDL calls back on */
-    char       *chosen;            /* the last answer's path, freed at the next poll */
-    SDL_DialogFileFilter filters[16];
-    char        filter_text[1024]; /* what `filters` point into: SDL reads them until the dialog closes */
-    bool        frameless, start_max;
+    bool        frameless, fixed, no_focus, start_max;
+    bool        on_drag_area;      /* the last hit test said so: a move that follows is the user's */
     int       (*drag_query)(void *user, float x, float y);
     void       *drag_user;
-    void      (*live)(void *user, const BareEvent *e);
-    void       *live_user;
 #ifdef _WIN32
     BareBackdrop *backdrop;
     bool        backdrop_failed;
     int         backdrop_mode;     /* bare_window_backdrop_mode */
     int         backdrop_refresh;  /* ms */
 #endif
+    struct SdlWindow *next;
+} SdlWindow;
+
+typedef struct DialogAsk { uint64_t request; SDL_WindowID window; } DialogAsk;   /* on the heap until its answer */
+
+typedef struct SdlPlatform {
+    bool        started;
+    SdlWindow  *windows;
+    Uint32      wake_event;
+    SDL_Cursor *cursors[BARE_CURSOR_RESIZE_NESW + 1];
+    BareCursor  cursor;
+    char       *clipboard;
+    TextChunk  *text;              /* copies of this poll's text events */
+    Uint32      file_event;        /* a dialog's answer, pushed from whatever thread SDL calls back on */
+    char       *chosen;            /* the last answer's path, freed at the next poll */
+    SDL_DialogFileFilter filters[16];
+    char        filter_text[1024]; /* what `filters` point into: SDL reads them until the dialog closes */
+    void      (*live)(void *user, void *window, const BareEvent *e);
+    void       *live_user;
 } SdlPlatform;
 
 static SdlPlatform sdl;
 
+static SdlWindow *window_of(SDL_WindowID id) {
+    for (SdlWindow *w = sdl.windows; w; w = w->next) if (w->id == id) return w;
+    return NULL;
+}
+
+#ifdef _WIN32
+static HWND hwnd_of(const SdlWindow *w) {
+    return (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(w->window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+}
+#endif
+
 /* Logical pixels per window coordinate. */
-static float to_logical(void) {
-    float density = SDL_GetWindowPixelDensity(sdl.window);
-    float scale = SDL_GetWindowDisplayScale(sdl.window);
+static float to_logical(const SdlWindow *w) {
+    float density = SDL_GetWindowPixelDensity(w->window);
+    float scale = SDL_GetWindowDisplayScale(w->window);
     if (density <= 0) density = 1;
     if (scale <= 0) scale = 1;
     return density / scale;
@@ -56,12 +78,13 @@ static float to_logical(void) {
  * (SDL turns these into the system's own moves, so snapping and double-click
  * to maximise work). */
 static SDL_HitTestResult hit_test(SDL_Window *win, const SDL_Point *p, void *data) {
-    (void)data;
+    SdlWindow *me = data;
     int w = 0, h = 0;
     SDL_GetWindowSize(win, &w, &h);
-    float k = to_logical();
+    float k = to_logical(me);
     int edge = (int)(6 / k + 0.5f);
-    if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED)) {
+    me->on_drag_area = false;
+    if (!me->fixed && !(SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED)) {
         bool l = p->x < edge, r = p->x >= w - edge, t = p->y < edge, b = p->y >= h - edge;
         if (t && l) return SDL_HITTEST_RESIZE_TOPLEFT;
         if (t && r) return SDL_HITTEST_RESIZE_TOPRIGHT;
@@ -72,7 +95,8 @@ static SDL_HitTestResult hit_test(SDL_Window *win, const SDL_Point *p, void *dat
         if (l) return SDL_HITTEST_RESIZE_LEFT;
         if (r) return SDL_HITTEST_RESIZE_RIGHT;
     }
-    if (sdl.drag_query && sdl.drag_query(sdl.drag_user, p->x * k, p->y * k)) return SDL_HITTEST_DRAGGABLE;
+    me->on_drag_area = me->drag_query && me->drag_query(me->drag_user, p->x * k, p->y * k);
+    if (me->on_drag_area) return SDL_HITTEST_DRAGGABLE;
     return SDL_HITTEST_NORMAL;
 }
 
@@ -98,8 +122,8 @@ static void fit(SDL_DisplayID display, int *w, int *h) {
     if (*h > r.h) *h = r.h;
 }
 
-static bool open_window(void *self, int width, int height, const char *title, unsigned options) {
-    (void)self;
+static bool start(void) {
+    if (sdl.started) return true;
 #ifdef _WIN32
     SDL_SetWindowsMessageHook(wallpaper_leave_hook, NULL);
 #endif
@@ -109,60 +133,82 @@ static bool open_window(void *self, int width, int height, const char *title, un
     /* The click that activates the window also acts, as in native Windows and macOS apps. SDL's default drops it,
      * so a button clicked in a window behind another one needed a second click. */
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
+    /* Each window's close request arrives by itself; bare.c decides what closing the last one means. */
+    SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
         SDL_Log("bare: SDL_Init failed: %s", SDL_GetError());
         return false;
     }
-    /* Create at the requested logical size on the primary display. */
-    float content = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
-    if (content <= 0) content = 1;
-    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
-    /* No SDL_WINDOW_TRANSPARENT: SDL's GPU API refuses to claim such a window. The renderer makes it see-through
-     * after claiming it (see_through_mac.c), told by this property. */
-    if (options & BARE_WINDOW_FRAMELESS) flags |= SDL_WINDOW_BORDERLESS;
-    int w = (int)(width * content), h = (int)(height * content);
-    fit(SDL_GetPrimaryDisplay(), &w, &h);
-    sdl.window = SDL_CreateWindow(title ? title : "Bare", w, h, flags);
-    if (!sdl.window) {
-        SDL_Log("bare: SDL_CreateWindow failed: %s", SDL_GetError());
-        return false;
-    }
-    if (options & BARE_WINDOW_TRANSPARENT)
-        SDL_SetBooleanProperty(SDL_GetWindowProperties(sdl.window), BARE__SDL3_TRANSPARENT, true);
-    sdl.frameless = (options & BARE_WINDOW_FRAMELESS) != 0;
-    if (sdl.frameless) {
-        SDL_SetWindowHitTest(sdl.window, hit_test, NULL);
-#ifdef _WIN32
-        /* Windows 11 rounds and shadows a frameless window when asked. */
-        HWND hwnd = (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(sdl.window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
-        if (hwnd) {
-            int round = 2;   /* DWMWCP_ROUND */
-            DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &round, sizeof round);
-        }
-#endif
-    }
     sdl.wake_event = SDL_RegisterEvents(1);
-    sdl.start_max = (options & BARE_WINDOW_MAXIMIZED) != 0;
-    if (sdl.start_max) SDL_MaximizeWindow(sdl.window);   /* a hidden window keeps this until it shows */
+    sdl.started = true;
     return true;
 }
 
-static void show_window(void *self) { (void)self; SDL_ShowWindow(sdl.window); }
+static void *open_window(int width, int height, const char *title, unsigned options, float scale) {
+    if (!start()) return NULL;
+    SdlWindow *w = SDL_calloc(1, sizeof *w);
+    if (!w) return NULL;
+    bool placed = scale > 0;       /* the caller puts it where it goes */
+    if (!placed) scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
+    if (scale <= 0) scale = 1;
+    w->frameless = (options & BARE_WINDOW_FRAMELESS) != 0;
+    w->no_focus = (options & BARE_WINDOW_NO_FOCUS) != 0;
+    w->fixed = (options & (BARE_WINDOW_FIXED | BARE_WINDOW_NO_FOCUS)) != 0;
+    SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
+    /* No SDL_WINDOW_TRANSPARENT: SDL's GPU API refuses to claim such a window. The renderer makes it see-through
+     * itself (see_through.h), told by this property. */
+    if (!w->fixed) flags |= SDL_WINDOW_RESIZABLE;
+    if (w->frameless) flags |= SDL_WINDOW_BORDERLESS;
+    if (options & BARE_WINDOW_TOPMOST) flags |= SDL_WINDOW_ALWAYS_ON_TOP;
+    if (options & BARE_WINDOW_NO_FOCUS) flags |= SDL_WINDOW_NOT_FOCUSABLE;
+    if (options & BARE_WINDOW_NO_TASKBAR) flags |= SDL_WINDOW_UTILITY;
+    int pw = (int)(width * scale), ph = (int)(height * scale);
+    if (!placed && !w->fixed) fit(SDL_GetPrimaryDisplay(), &pw, &ph);
+    w->window = SDL_CreateWindow(title ? title : "Bare", pw, ph, flags);
+    if (!w->window) {
+        SDL_Log("bare: SDL_CreateWindow failed: %s", SDL_GetError());
+        SDL_free(w);
+        return NULL;
+    }
+    w->id = SDL_GetWindowID(w->window);
+    if (options & BARE_WINDOW_TRANSPARENT)
+        SDL_SetBooleanProperty(SDL_GetWindowProperties(w->window), BARE__SDL3_TRANSPARENT, true);
+    if (w->frameless) {
+        SDL_SetWindowHitTest(w->window, hit_test, w);
+#ifdef _WIN32
+        /* Windows 11 rounds and shadows a frameless window when asked. */
+        HWND hwnd = hwnd_of(w);
+        if (hwnd) {
+            bool square = (options & (BARE_WINDOW_SQUARE | BARE_WINDOW_TRANSPARENT)) != 0;
+            int corners = square ? 1 : 2;   /* DWMWCP_DONOTROUND, DWMWCP_ROUND */
+            DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corners, sizeof corners);
+        }
+#endif
+    }
+    w->start_max = (options & BARE_WINDOW_MAXIMIZED) != 0;
+    if (w->start_max) SDL_MaximizeWindow(w->window);   /* a hidden window keeps this until it shows */
+    w->next = sdl.windows;
+    sdl.windows = w;
+    return w;
+}
+
+static void show_window(void *self) { SDL_ShowWindow(((SdlWindow *)self)->window); }
+static void hide_window(void *self) { SDL_HideWindow(((SdlWindow *)self)->window); }
 
 /* The Beater's picture through SDL's window surface (GDI on Windows, XShm / wl_shm, or SDL's own on macOS), then
  * the surface is dropped: the GPU device claims the window next and must find it free. The picture stays on screen
  * until the first GPU frame replaces it. */
 static bool show_picture(void *self, const void *pixels, int width, int height, int pitch, bool bgra) {
-    (void)self;
+    SdlWindow *w = self;
 #ifdef _WIN32
     /* Plain GDI: an "accelerated" surface would make a D3D11 device first, the very wait this avoids. */
     SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
 #endif
-    if (sdl.start_max) {   /* it gets its size when it shows */
-        SDL_ShowWindow(sdl.window);
-        SDL_SyncWindow(sdl.window);
+    if (w->start_max) {   /* it gets its size when it shows */
+        SDL_ShowWindow(w->window);
+        SDL_SyncWindow(w->window);
     }
-    SDL_Surface *surface = SDL_GetWindowSurface(sdl.window);
+    SDL_Surface *surface = SDL_GetWindowSurface(w->window);
     bool ok = surface && surface->w == width && surface->h == height && SDL_LockSurface(surface);
     if (ok) {
         ok = SDL_ConvertPixels(width, height, bgra ? SDL_PIXELFORMAT_BGRA32 : SDL_PIXELFORMAT_RGBA32, pixels, pitch,
@@ -170,10 +216,10 @@ static bool show_picture(void *self, const void *pixels, int width, int height, 
         SDL_UnlockSurface(surface);
     }
     if (ok) {
-        SDL_ShowWindow(sdl.window);
-        SDL_UpdateWindowSurface(sdl.window);
+        SDL_ShowWindow(w->window);
+        SDL_UpdateWindowSurface(w->window);
     }
-    if (surface) SDL_DestroyWindowSurface(sdl.window);
+    if (surface) SDL_DestroyWindowSurface(w->window);
 #ifdef _WIN32
     SDL_ResetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION);
 #endif
@@ -183,9 +229,9 @@ static bool show_picture(void *self, const void *pixels, int width, int height, 
 /* A child of another process's window (a wallpaper host): no frame, the
  * host's whole client area. The host resizes it; SDL sees WM_SIZE as usual. */
 static bool set_parent(void *self, uintptr_t parent) {
-    (void)self;
+    SdlWindow *w = self;
 #ifdef _WIN32
-    HWND hwnd = (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(sdl.window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+    HWND hwnd = (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(w->window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
     HWND host = (HWND)parent;
     if (!hwnd || !IsWindow(host)) return false;
     SetWindowLongPtrW(hwnd, GWL_STYLE, WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN);
@@ -203,25 +249,33 @@ static bool set_parent(void *self, uintptr_t parent) {
 }
 
 static void close_window(void *self) {
-    (void)self;
+    SdlWindow *w = self;
 #ifdef _WIN32
-    bare__backdrop_stop(sdl.backdrop);
+    bare__backdrop_stop(w->backdrop);
 #endif
+    for (SdlWindow **at = &sdl.windows; *at; at = &(*at)->next)
+        if (*at == w) { *at = w->next; break; }
+    SDL_DestroyWindow(w->window);
+    SDL_free(w);
+}
+
+static void quit(void) {
+    while (sdl.windows) close_window(sdl.windows);
     for (int i = 0; i <= BARE_CURSOR_RESIZE_NESW; i++) {
         if (sdl.cursors[i]) SDL_DestroyCursor(sdl.cursors[i]);
     }
     SDL_free(sdl.clipboard);
+    SDL_free(sdl.chosen);
     while (sdl.text) { TextChunk *next = sdl.text->next; SDL_free(sdl.text); sdl.text = next; }
-    if (sdl.window) SDL_DestroyWindow(sdl.window);
-    SDL_Quit();
+    if (sdl.started) SDL_Quit();
     memset(&sdl, 0, sizeof sdl);
 }
 
 static void window_size(void *self, float *w, float *h, float *scale) {
-    (void)self;
+    SDL_Window *window = ((SdlWindow *)self)->window;
     int pw = 0, ph = 0;
-    SDL_GetWindowSizeInPixels(sdl.window, &pw, &ph);
-    float s = SDL_GetWindowDisplayScale(sdl.window);
+    SDL_GetWindowSizeInPixels(window, &pw, &ph);
+    float s = SDL_GetWindowDisplayScale(window);
     if (s <= 0) s = 1;
     *w = pw / s;
     *h = ph / s;
@@ -307,10 +361,17 @@ static const char *keep_text(const char *s, int *len) {
 }
 
 /* Translates one SDL event; returns false for events Bare doesn't use. */
-static bool translate(const SDL_Event *e, BareEvent *out) {
+static bool translate(const SDL_Event *e, BareEvent *out, void **window) {
     memset(out, 0, sizeof *out);
     out->time = e->common.timestamp / 1e9;
-    float k = to_logical();
+    SDL_Window *from = SDL_GetWindowFromEvent(e);
+    SdlWindow *w = from ? window_of(SDL_GetWindowID(from)) : NULL;
+    *window = w;
+    float k = w ? to_logical(w) : 1;
+    bool of_window = (e->type >= SDL_EVENT_WINDOW_FIRST && e->type <= SDL_EVENT_WINDOW_LAST) ||
+                     (e->type >= SDL_EVENT_KEY_DOWN && e->type <= SDL_EVENT_MOUSE_WHEEL) ||
+                     (e->type >= SDL_EVENT_DROP_FILE && e->type <= SDL_EVENT_DROP_POSITION);
+    if (of_window && !w) return false;   /* its window is gone already */
     switch (e->type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
@@ -319,7 +380,18 @@ static bool translate(const SDL_Event *e, BareEvent *out) {
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
         out->kind = BARE_EVENT_RESIZE;
-        window_size(NULL, &out->as.size.w, &out->as.size.h, &out->as.size.scale);
+        window_size(w, &out->as.size.w, &out->as.size.h, &out->as.size.scale);
+        return true;
+    case SDL_EVENT_WINDOW_MOVED:
+        out->kind = BARE_EVENT_DRAGGED;
+        return w->on_drag_area && (SDL_GetGlobalMouseState(NULL, NULL) & SDL_BUTTON_LMASK);
+    case SDL_EVENT_DISPLAY_ADDED:
+    case SDL_EVENT_DISPLAY_REMOVED:
+    case SDL_EVENT_DISPLAY_MOVED:
+    case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
+    case SDL_EVENT_DISPLAY_CONTENT_SCALE_CHANGED:
+    case SDL_EVENT_DISPLAY_USABLE_BOUNDS_CHANGED:
+        out->kind = BARE_EVENT_MONITORS;
         return true;
     case SDL_EVENT_WINDOW_EXPOSED:
         out->kind = BARE_EVENT_EXPOSE;
@@ -376,6 +448,11 @@ static bool translate(const SDL_Event *e, BareEvent *out) {
         out->as.text.utf8 = keep_text(e->text.text, &out->as.text.len);
         out->as.text.cursor = out->as.text.len;
         return out->as.text.len > 0;
+    case SDL_EVENT_DROP_BEGIN:
+    case SDL_EVENT_DROP_COMPLETE:
+        out->kind = BARE_EVENT_FILES_OVER;
+        out->as.over = e->type == SDL_EVENT_DROP_BEGIN;
+        return true;
     case SDL_EVENT_DROP_FILE: {
         int len = 0;
         out->kind = BARE_EVENT_FILE_DROPPED;
@@ -402,10 +479,12 @@ static bool translate(const SDL_Event *e, BareEvent *out) {
             SDL_free(sdl.chosen);
             sdl.chosen = e->user.data2;
             out->kind = BARE_EVENT_FILE_CHOSEN;
-            SDL_memcpy(&out->as.file.request, e->user.data1, sizeof(uint64_t));
+            const DialogAsk *ask = e->user.data1;
+            out->as.file.request = ask->request;
+            *window = window_of(ask->window);
             SDL_free(e->user.data1);
             out->as.file.path = sdl.chosen;
-            return true;
+            return *window != NULL;
         }
         if (e->type == sdl.wake_event) {
             out->kind = BARE_EVENT_EXPOSE;
@@ -415,8 +494,7 @@ static bool translate(const SDL_Event *e, BareEvent *out) {
     }
 }
 
-static int poll_events(void *self, BareEvent *out, int max, double wait) {
-    (void)self;
+static int poll_events(BareEvent *out, void **windows, int max, double wait) {
     int n = 0;
     for (TextChunk *c = sdl.text; c; c = c->next) c->used = 0;   /* the last batch has been handled */
     SDL_Event e;
@@ -425,12 +503,12 @@ static int poll_events(void *self, BareEvent *out, int max, double wait) {
         /* Block until something Bare cares about arrives (or the timeout). */
         while (n == 0) {
             if (!SDL_WaitEventTimeout(&e, ms)) return 0;
-            if (translate(&e, &out[n])) n++;
+            if (translate(&e, &out[n], &windows[n])) n++;
             if (ms >= 0) break;
         }
     }
     while (n < max && SDL_PollEvent(&e)) {
-        if (translate(&e, &out[n])) n++;
+        if (translate(&e, &out[n], &windows[n])) n++;
     }
     return n;
 }
@@ -458,7 +536,7 @@ static void set_cursor(void *self, BareCursor cursor) {
     sdl.cursor = cursor;
 }
 
-static void set_title(void *self, const char *title) { (void)self; SDL_SetWindowTitle(sdl.window, title); }
+static void set_title(void *self, const char *title) { SDL_SetWindowTitle(((SdlWindow *)self)->window, title); }
 
 static const char *clipboard_get(void *self) {
     (void)self;
@@ -470,71 +548,72 @@ static const char *clipboard_get(void *self) {
 static void clipboard_set(void *self, const char *text) { (void)self; SDL_SetClipboardText(text); }
 
 static void start_text_input(void *self, BareTextInputKind kind, BareRect caret) {
-    (void)self;
-    if (kind != sdl.text_kind) {
-        if (sdl.text_kind) SDL_StopTextInput(sdl.window);
+    SdlWindow *w = self;
+    if (kind != w->text_kind) {
+        if (w->text_kind) SDL_StopTextInput(w->window);
         SDL_PropertiesID props = SDL_CreateProperties();
         SDL_SetNumberProperty(props, SDL_PROP_TEXTINPUT_TYPE_NUMBER,
                               kind == BARE_TEXT_INPUT_PASSWORD ? SDL_TEXTINPUT_TYPE_TEXT_PASSWORD_HIDDEN
                                                                 : SDL_TEXTINPUT_TYPE_TEXT);
         SDL_SetBooleanProperty(props, SDL_PROP_TEXTINPUT_MULTILINE_BOOLEAN, kind == BARE_TEXT_INPUT_MULTILINE);
-        SDL_StartTextInputWithProperties(sdl.window, props);
+        SDL_StartTextInputWithProperties(w->window, props);
         SDL_DestroyProperties(props);
-        sdl.text_kind = kind;
+        w->text_kind = kind;
     }
-    float k = to_logical();   /* logical -> window coordinates */
+    float k = to_logical(w);   /* logical -> window coordinates */
     SDL_Rect r = { (int)(caret.x / k), (int)(caret.y / k), (int)(caret.w / k) + 1, (int)(caret.h / k) + 1 };
-    SDL_SetTextInputArea(sdl.window, &r, 0);
+    SDL_SetTextInputArea(w->window, &r, 0);
 }
 
 static void stop_text_input(void *self) {
-    (void)self;
-    if (sdl.text_kind) SDL_StopTextInput(sdl.window);
-    sdl.text_kind = BARE_TEXT_INPUT_NONE;
+    SdlWindow *w = self;
+    if (w->text_kind) SDL_StopTextInput(w->window);
+    w->text_kind = BARE_TEXT_INPUT_NONE;
 }
 
 static void *native(void *self, BareNativeKind what) {
-    (void)self;
+    SdlWindow *w = self;
 #ifdef _WIN32
     if (what == BARE_NATIVE_HWND)
-        return sdl.window ? SDL_GetPointerProperty(SDL_GetWindowProperties(sdl.window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL)
+        return w->window ? SDL_GetPointerProperty(SDL_GetWindowProperties(w->window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL)
                           : NULL;
 #endif
-    return what == BARE_NATIVE_SDL_WINDOW ? sdl.window : NULL;
+    return what == BARE_NATIVE_SDL_WINDOW ? w->window : NULL;
 }
 
-static void minimize(void *self) { (void)self; SDL_MinimizeWindow(sdl.window); }
+static void minimize(void *self) { SdlWindow *w = self; SDL_MinimizeWindow(w->window); }
 
 static bool maximized(void *self) {
-    (void)self;
-    return (SDL_GetWindowFlags(sdl.window) & SDL_WINDOW_MAXIMIZED) != 0;
+    SdlWindow *w = self;
+    return (SDL_GetWindowFlags(w->window) & SDL_WINDOW_MAXIMIZED) != 0;
 }
 
 static void set_size(void *self, int width, int height, bool max) {
-    (void)self;
-    SDL_DisplayID display = SDL_GetDisplayForWindow(sdl.window);
+    SDL_Window *window = ((SdlWindow *)self)->window;
+    SDL_DisplayID display = SDL_GetDisplayForWindow(window);
     float content = SDL_GetDisplayContentScale(display);
     if (content <= 0) content = 1;
     int w = (int)(width * content), h = (int)(height * content), ow = 0, oh = 0;
     fit(display, &w, &h);
-    SDL_GetWindowSize(sdl.window, &ow, &oh);
+    SDL_GetWindowSize(window, &ow, &oh);
     if (w != ow || h != oh) {
-        SDL_SetWindowSize(sdl.window, w, h);
-        SDL_SetWindowPosition(sdl.window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+        SDL_SetWindowSize(window, w, h);
+        SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
     }
-    if (max) SDL_MaximizeWindow(sdl.window);
-    SDL_SyncWindow(sdl.window);
+    if (max) SDL_MaximizeWindow(window);
+    SDL_SyncWindow(window);
 }
 
 static void maximize(void *self) {
-    if (maximized(self)) SDL_RestoreWindow(sdl.window);
-    else SDL_MaximizeWindow(sdl.window);
+    SdlWindow *w = self;
+    if (maximized(self)) SDL_RestoreWindow(w->window);
+    else SDL_MaximizeWindow(w->window);
 }
 
 static void set_min_size(void *self, int width, int height) {
-    (void)self;
-    float k = to_logical();
-    SDL_SetWindowMinimumSize(sdl.window, (int)(width / k), (int)(height / k));
+    SdlWindow *w = self;
+    float k = to_logical(w);
+    SDL_SetWindowMinimumSize(w->window, (int)(width / k), (int)(height / k));
 }
 
 /* SDL sends EXPOSED with data1 = 1 from a timer while Windows runs its modal
@@ -542,21 +621,22 @@ static void set_min_size(void *self, int width, int height) {
 static bool SDLCALL live_watch(void *user, SDL_Event *e) {
     (void)user;
     if (!sdl.live) return true;
+    SdlWindow *w = e->type >= SDL_EVENT_WINDOW_FIRST && e->type <= SDL_EVENT_WINDOW_LAST ? window_of(e->window.windowID) : NULL;
+    if (!w) return true;
     BareEvent out;
     memset(&out, 0, sizeof out);
     if (e->type == SDL_EVENT_WINDOW_EXPOSED && e->window.data1 == 1) {
         out.kind = BARE_EVENT_EXPOSE;
-        sdl.live(sdl.live_user, &out);
+        sdl.live(sdl.live_user, w, &out);
     } else if (e->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
         out.kind = BARE_EVENT_RESIZE;
-        window_size(NULL, &out.as.size.w, &out.as.size.h, &out.as.size.scale);
-        sdl.live(sdl.live_user, &out);
+        window_size(w, &out.as.size.w, &out.as.size.h, &out.as.size.scale);
+        sdl.live(sdl.live_user, w, &out);
     }
     return true;
 }
 
-static void set_live(void *self, void (*live)(void *user, const BareEvent *e), void *user) {
-    (void)self;
+static void set_live(void (*live)(void *user, void *window, const BareEvent *e), void *user) {
     if (live && !sdl.live) SDL_AddEventWatch(live_watch, NULL);
     else if (!live && sdl.live) SDL_RemoveEventWatch(live_watch, NULL);
     sdl.live = live;
@@ -564,9 +644,9 @@ static void set_live(void *self, void (*live)(void *user, const BareEvent *e), v
 }
 
 static void set_drag_query(void *self, int (*query)(void *user, float x, float y), void *user) {
-    (void)self;
-    sdl.drag_query = query;
-    sdl.drag_user = user;
+    SdlWindow *w = self;
+    w->drag_query = query;
+    w->drag_user = user;
 }
 
 #ifdef _WIN32
@@ -574,17 +654,17 @@ static void backdrop_wake(void *user) { wake(user); }
 #endif
 
 static const void *backdrop(void *self, int *width, int *height) {
-    (void)self;
+    SdlWindow *w = self;
 #ifdef _WIN32
-    if (sdl.backdrop_mode == 2) return NULL;   /* off */
-    if (!sdl.backdrop && !sdl.backdrop_failed) {
-        void *hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(sdl.window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
-        sdl.backdrop = bare__backdrop_start(hwnd, backdrop_wake, &sdl);
-        sdl.backdrop_failed = !sdl.backdrop;
-        bare__backdrop_live(sdl.backdrop, sdl.backdrop_mode == 1);
-        bare__backdrop_refresh(sdl.backdrop, sdl.backdrop_refresh);
+    if (w->backdrop_mode == 2) return NULL;   /* off */
+    if (!w->backdrop && !w->backdrop_failed) {
+        void *hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(w->window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+        w->backdrop = bare__backdrop_start(hwnd, backdrop_wake, w);
+        w->backdrop_failed = !w->backdrop;
+        bare__backdrop_live(w->backdrop, w->backdrop_mode == 1);
+        bare__backdrop_refresh(w->backdrop, w->backdrop_refresh);
     }
-    return bare__backdrop_take(sdl.backdrop, width, height);
+    return bare__backdrop_take(w->backdrop, width, height);
 #else
     (void)width; (void)height;
     return NULL;
@@ -592,18 +672,18 @@ static const void *backdrop(void *self, int *width, int *height) {
 }
 
 static void backdrop_mode(void *self, int mode, int refresh_ms) {
-    (void)self;
+    SdlWindow *w = self;
 #ifdef _WIN32
-    if (sdl.backdrop_mode == mode && sdl.backdrop_refresh == refresh_ms) return;
-    sdl.backdrop_mode = mode;
-    sdl.backdrop_refresh = refresh_ms;
+    if (w->backdrop_mode == mode && w->backdrop_refresh == refresh_ms) return;
+    w->backdrop_mode = mode;
+    w->backdrop_refresh = refresh_ms;
     if (mode == 2) {   /* off: the thread goes and the window can be captured again; the next call starts over */
-        bare__backdrop_stop(sdl.backdrop);
-        sdl.backdrop = NULL;
+        bare__backdrop_stop(w->backdrop);
+        w->backdrop = NULL;
         return;
     }
-    bare__backdrop_live(sdl.backdrop, mode == 1);   /* a backdrop not started yet takes them when it starts */
-    bare__backdrop_refresh(sdl.backdrop, refresh_ms);
+    bare__backdrop_live(w->backdrop, mode == 1);   /* a backdrop not started yet takes them when it starts */
+    bare__backdrop_refresh(w->backdrop, refresh_ms);
 #else
     (void)mode; (void)refresh_ms;
 #endif
@@ -615,7 +695,7 @@ static void dialog_done(void *user, const char *const *files, int filter) {
     SDL_Event e;
     SDL_zero(e);
     e.type = sdl.file_event;
-    e.user.data1 = user;   /* the request id, on the heap */
+    e.user.data1 = user;   /* a DialogAsk */
     e.user.data2 = files && files[0] ? SDL_strdup(files[0]) : NULL;
     if (!SDL_PushEvent(&e)) {
         SDL_free(e.user.data1);
@@ -624,11 +704,11 @@ static void dialog_done(void *user, const char *const *files, int filter) {
 }
 
 static void file_dialog(void *self, uint64_t request, int kind, const char *filters, const char *path) {
-    (void)self;
+    SdlWindow *w = self;
     if (!sdl.file_event) sdl.file_event = SDL_RegisterEvents(1);
-    uint64_t *id = SDL_malloc(sizeof *id);
+    DialogAsk *id = SDL_malloc(sizeof *id);
     if (!sdl.file_event || !id) { SDL_free(id); return; }
-    *id = request;
+    *id = (DialogAsk){ request, w->id };
     /* "Name:ext;ext|Name:ext" -> SDL's filters, kept until the dialog closes */
     int n = 0;
     SDL_strlcpy(sdl.filter_text, filters ? filters : "", sizeof sdl.filter_text);
@@ -645,18 +725,101 @@ static void file_dialog(void *self, uint64_t request, int kind, const char *filt
         if (!end) break;
         s = end + 1;
     }
-    if (kind == 1) SDL_ShowSaveFileDialog(dialog_done, id, sdl.window, n ? sdl.filters : NULL, n, path);
-    else if (kind == 2) SDL_ShowOpenFolderDialog(dialog_done, id, sdl.window, path, false);
-    else SDL_ShowOpenFileDialog(dialog_done, id, sdl.window, n ? sdl.filters : NULL, n, path, false);
+    if (kind == 1) SDL_ShowSaveFileDialog(dialog_done, id, w->window, n ? sdl.filters : NULL, n, path);
+    else if (kind == 2) SDL_ShowOpenFolderDialog(dialog_done, id, w->window, path, false);
+    else SDL_ShowOpenFileDialog(dialog_done, id, w->window, n ? sdl.filters : NULL, n, path, false);
+}
+
+/* The same number for a display every time: its device path on Windows, else its name. */
+static uint32_t monitor_id(SDL_DisplayID d) {
+    const char *name = SDL_GetDisplayName(d);
+#ifdef _WIN32
+    HMONITOR mon = SDL_GetPointerProperty(SDL_GetDisplayProperties(d), SDL_PROP_DISPLAY_WINDOWS_HMONITOR_POINTER, NULL);
+    MONITORINFOEXA info;
+    DISPLAY_DEVICEA dev;
+    memset(&info, 0, sizeof info);
+    memset(&dev, 0, sizeof dev);
+    info.cbSize = sizeof info;
+    dev.cb = sizeof dev;
+    if (mon && GetMonitorInfoA(mon, (MONITORINFO *)&info) &&
+        EnumDisplayDevicesA(info.szDevice, 0, &dev, 1 /* EDD_GET_DEVICE_INTERFACE_NAME */) && dev.DeviceID[0])
+        name = dev.DeviceID;
+#endif
+    uint32_t h = 2166136261u;
+    for (const char *c = name ? name : ""; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+    return h ? h : 1;
+}
+
+static int monitors(BareMonitorInfo *out, int max) {
+    if (!start()) return 0;
+    int count = 0, n = 0;
+    SDL_DisplayID *ids = SDL_GetDisplays(&count), primary = SDL_GetPrimaryDisplay();
+    for (int i = 0; ids && i < count && n < max; i++) {
+        SDL_Rect r, u;
+        if (!SDL_GetDisplayBounds(ids[i], &r)) continue;
+        if (!SDL_GetDisplayUsableBounds(ids[i], &u)) u = r;
+        const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(ids[i]);
+        float scale = SDL_GetDisplayContentScale(ids[i]);
+        out[n++] = (BareMonitorInfo){ monitor_id(ids[i]), r.x, r.y, r.w, r.h, u.x, u.y, u.w, u.h, scale > 0 ? scale : 1,
+                                      mode ? mode->refresh_rate : 0, ids[i] == primary };
+    }
+    SDL_free(ids);
+    return n;
+}
+
+static void window_rect(void *self, int *x, int *y, int *w, int *h) {
+    SDL_GetWindowPosition(((SdlWindow *)self)->window, x, y);
+    SDL_GetWindowSize(((SdlWindow *)self)->window, w, h);
+}
+
+static void set_window_rect(void *self, int x, int y, int w, int h) {
+    SDL_Window *win = ((SdlWindow *)self)->window;
+    int ox, oy, ow, oh;
+    window_rect(self, &ox, &oy, &ow, &oh);
+    if (x != ox || y != oy) SDL_SetWindowPosition(win, x, y);
+    /* Moving to a display of another scale can resize the window, so the size comes second, and is asked for again. */
+    SDL_GetWindowSize(win, &ow, &oh);
+    if (w != ow || h != oh) SDL_SetWindowSize(win, w, h);
+}
+
+static void focus(void *self) {
+    SdlWindow *w = self;
+    if (!w->no_focus) SDL_RaiseWindow(w->window);
+}
+
+static void click_through(void *self, bool on) {
+#ifdef _WIN32
+    HWND hwnd = hwnd_of(self);
+    if (!hwnd) return;
+    LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    bool layered = (ex & WS_EX_LAYERED) != 0;
+    /* Only a layered window lets the mouse through to other programs. One that wasn't stays fully solid. */
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, on ? ex | WS_EX_TRANSPARENT | WS_EX_LAYERED : ex & ~(LONG_PTR)WS_EX_TRANSPARENT);
+    if (on && !layered) SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+#else
+    (void)self; (void)on;
+#endif
+}
+
+#ifdef _WIN32
+static bool blur(void *self, const BareBlurBox *boxes, int n) { return bare__window_blur(hwnd_of(self), boxes, n); }
+#endif
+
+static void pace(void) {
+#ifdef _WIN32
+    if (SUCCEEDED(DwmFlush())) return;
+#endif
+    SDL_Delay(8);
 }
 
 BarePlatform bare__sdl3_platform(void) {
     BarePlatform p = {
-        .self = &sdl,
         .open_window = open_window,
         .show_window = show_window,
         .show_picture = show_picture,
+        .hide_window = hide_window,
         .close_window = close_window,
+        .quit = quit,
         .poll_events = poll_events,
         .wake = wake,
         .window_size = window_size,
@@ -679,6 +842,15 @@ BarePlatform bare__sdl3_platform(void) {
         .set_parent = set_parent,
         .backdrop = backdrop,
         .backdrop_mode = backdrop_mode,
+        .monitors = monitors,
+        .rect = window_rect,
+        .set_rect = set_window_rect,
+        .focus = focus,
+        .click_through = click_through,
+        .pace = pace,
+#ifdef _WIN32
+        .blur = blur,
+#endif
         .run = NULL,
     };
     return p;

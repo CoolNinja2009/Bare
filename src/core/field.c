@@ -158,7 +158,7 @@ static int show(BareContext *ctx, BareEditCtx *e, const BareInput *in, const Bar
     st.id = text_id;
     bool placeholder = e->len == 0 && comp == 0 && in->placeholder && *in->placeholder;
     if (placeholder) {   /* an element of its own: swapping it for the text never animates between them */
-        st.color = ctx->theme.muted;
+        st.color = ctx->shared->theme.muted;
         st.id = bare__hash_str(text_id, "placeholder");
     }
 
@@ -210,7 +210,7 @@ static int show(BareContext *ctx, BareEditCtx *e, const BareInput *in, const Bar
     }
     d->caret_on = on && !e->read_only;
     d->caret_color = in->caret;
-    d->sel_color = or_default(in->selection, ctx->theme.selection);
+    d->sel_color = or_default(in->selection, ctx->shared->theme.selection);
     if (placeholder) {
         d->caret = 0;
         return ti;
@@ -247,7 +247,7 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
 
     /* The text style: the theme's body unless given, then the call's overrides. */
     BareTextStyle st;
-    bare__style_text(ctx, in->text_style ? in->text_style : &ctx->theme.body, &st, file, line);
+    bare__style_text(ctx, in->text_style ? in->text_style : &ctx->shared->theme.body, &st, file, line);
     if (in->size > 0) st.size = in->size;
     if (in->font) st.font = in->font;
     if (in->color.a) st.color = in->color;
@@ -257,7 +257,7 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
     BareBox box;
     memset(&box, 0, sizeof box);
     box.id = in->id;
-    box.style = in->style ? in->style : &ctx->theme.input;
+    box.style = in->style ? in->style : &ctx->shared->theme.input;
     box.width = in->width;
     box.height = in->height;
     box.focusable = true;

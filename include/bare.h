@@ -392,6 +392,15 @@ BareFont  bare_font_from_memory(const void *data, int size);      /* data must o
  *     BareFont serif = bare_font_load("Serif.ttf");
  *     bare_font_add_face(serif, bare_font_load("Serif-Bold.ttf"), BARE_BOLD, false); */
 void      bare_font_add_face(BareFont family, BareFont face, int weight, bool italic);
+/* The font of everything that names none, in all windows (0: Inter again). Where it can't be read, Inter stands in. */
+void      bare_font_set_default(BareFont font);
+/* A font whose file is opened when a text first needs it; until then it costs nothing. Text in it that can't be read
+ * is drawn in the default font. */
+BareFont  bare_font_later(const char *path);
+/* Characters a font lacks are taken from these, first one first, in all texts, fields and windows (CSS: the rest of
+ * the font-family list). The weight is matched in the fallback's own family. Up to 16.
+ *     bare_font_add_fallback(bare_font_later("C:/Windows/Fonts/msyh.ttc")); */
+void      bare_font_add_fallback(BareFont font);
 BareImage bare_image_load(const char *path);                      /* PNG, JPEG, BMP, GIF, TGA; 0 on failure */
 BareImage bare_image_from_pixels(int width, int height, const void *rgba8);  /* pixels are copied */
 /* Text into memory, as canvas 2D's fillText (for atlases and canvases): one line
@@ -939,6 +948,7 @@ typedef struct BareState {
     bool submitted;             /* bare_input: Enter in a single-line field (this frame) */
     BareRect rect;              /* where it was last frame, logical pixels */
     BareVec2 scroll;            /* scroll boxes: how far the content is scrolled this frame */
+    BareId id;                  /* its id, also of a box that was given none */
 } BareState;
 
 /* Leaf box. Returns its state. */
@@ -1406,6 +1416,24 @@ typedef struct BareWindowOptions {
      * cache folder, so apps that show private things (a password manager, a chat) turn it off here. BARE_BEATER=0
      * turns it off for any app. */
     bool no_snapshot;
+    /* Overlays: bars, popups, launchers. */
+    bool topmost;               /* above ordinary windows */
+    bool no_focus;              /* never becomes the active window; clicks still work */
+    bool no_taskbar;            /* no taskbar button, not in Alt+Tab */
+    bool click_through;         /* the mouse goes to what's underneath */
+    bool hidden;                /* starts hidden: bare_window_show */
+    bool square;                /* frameless without Windows 11's round corners and shadow (.transparent implies it) */
+    bool fixed;                 /* the edges don't resize it (.no_focus implies it) */
+    /* Where it goes: `anchor` on the monitor's work area, moved by x, y (logical pixels, + = right and down). It stays
+     * there when its size, the work area, the scale or the monitors change, until bare_window_place or the user moves
+     * it. With no monitor, anchor, x or y the system places the window. */
+    uint32_t monitor;           /* a BareMonitor.id; 0 = the primary, also while that monitor is away */
+    BareAnchor anchor;
+    float x, y;
+    bool over_taskbar;          /* anchored to the whole monitor, not its work area */
+    /* With .transparent: .glass boxes bend the real desktop behind the window. The window is left out of screenshots
+     * while it looks, as with bare_window_backdrop, whose modes apply. Windows only. */
+    bool desktop_glass;
     /* The window stays hidden, without a start picture, until bare_window_start(). For a process that gets ready before the
      * user asks for it: frames before that call draw as usual, so shaders and glyphs are ready, and nobody sees them. */
     bool prepared;
@@ -1421,7 +1449,7 @@ void  bare_window_minimize(void);
 void  bare_window_maximize(void);       /* toggles between maximised and restored */
 bool  bare_window_maximized(void);
 /* A new size in the middle of the display, no larger than its work area. Before the window shows, so nobody sees it move. */
-void  bare_window_resize(int width, int height, bool maximized);
+void  bare_window_set_size(int width, int height, bool maximized);
 void  bare_window_close(void);          /* as the close button: bare_frame returns false */
 /* A close guard, for an app with work that is not saved: while it is on, the
  * close button (and Alt+F4) does not close the window. bare_window_close_asked
@@ -1471,6 +1499,64 @@ typedef enum BareBackdropMode { BARE_BACKDROP_RESTING, BARE_BACKDROP_LIVE, BARE_
 BareImage bare_window_backdrop(void);
 void      bare_window_backdrop_mode(BareBackdropMode mode, float refresh_seconds);
 
+/* Blurs what is behind the window inside these rounded rectangles (logical pixels, window coordinates), done by the
+ * system: it stays live, costs next to nothing, and shows in screenshots. Call it each frame with the boxes of that frame;
+ * n = 0 ends it. For a box that moves or changes size give its .id: a rect from bare_this() is last frame's, so the blur
+ * would trail behind it. Needs .transparent. False where unsupported (Windows 11 only, so far). The strength is the system's. */
+typedef struct BareBlurBox {
+    BareRect rect;
+    float    radius;
+    float    opacity;   /* 0 = default 1; BARE_ZERO for none */
+    BareId   id;        /* not 0: this box, where this frame draws it; rect is ignored, and no blur if it isn't there */
+} BareBlurBox;
+bool bare_window_blur(const BareBlurBox *boxes, int n);
+
+/* More windows, sharing images, fonts, shaders and the theme with the first:
+ *
+ *     BareWindow bar = bare_window_new(.width = 900, .height = 48, .title = "Bar", .frameless = true,
+ *                                      .transparent = true, .topmost = true, .no_focus = true,
+ *                                      .no_taskbar = true, .anchor = BARE_TOP, .y = 8);
+ *     while (bare_frame()) {
+ *         main_ui();                          // the main window, as always
+ *         if (bare_use(bar)) bar_ui();        // from here on, calls go to the bar
+ *     }
+ *
+ * bare_use ends the frame of the window before it, so the main window's UI comes before the first bare_use. It is
+ * false when the window is hidden, closed or has nothing new to show; its last picture stays. A program without a main
+ * window (no bare_window) runs until bare_quit_loop. bare_window_* calls without a BareWindow, bare_mouse, bare_key_*,
+ * bare_background, bare_title and bare_continuous act on the current window.
+ *
+ * On Windows a .transparent window is copied to the desktop each frame it changes, which costs by its area: make
+ * overlays the size of their content. Clicks go through its fully clear pixels. */
+typedef uint32_t BareWindow;            /* 0 = none */
+#define bare_window_new(...) bare_window_new_(&(BareWindowOptions){ __VA_ARGS__ })
+BareWindow bare_window_new_(const BareWindowOptions *options);   /* 0 if it couldn't be made */
+bool  bare_use(BareWindow w);
+void  bare_window_free(BareWindow w);                  /* closes it; its handle is never valid again */
+bool  bare_window_open(BareWindow w);                  /* false once closed, by the app or the user */
+void  bare_window_show(BareWindow w, bool on);         /* a .no_focus window shows without taking the keyboard */
+bool  bare_window_shown(BareWindow w);
+void  bare_window_focus(BareWindow w);                 /* asks for the keyboard; the system may refuse */
+bool  bare_window_focused(BareWindow w);
+void  bare_window_resize(BareWindow w, float width, float height);   /* logical pixels; it stays on its anchor */
+void  bare_window_anchor(BareWindow w, uint32_t monitor, BareAnchor anchor, float x, float y);   /* as the options */
+/* The desktop's own coordinates for the position (physical pixels on Windows, where monitors of different scale make
+ * logical ones ambiguous), logical pixels for the size. */
+void  bare_window_place(BareWindow w, BareRect r);
+BareRect bare_window_rect(BareWindow w);
+void  bare_window_click_through(BareWindow w, bool on);
+void *bare_window_native(BareWindow w);                /* Windows: the HWND, for what Bare has no call for; else NULL */
+void  bare_quit_loop(void);                            /* bare_frame returns false from the next call on */
+
+typedef struct BareMonitor {
+    uint32_t id;                /* the same each time this display is connected */
+    BareRect area, work;        /* the desktop's coordinates; work: without the taskbar */
+    float    scale, refresh;    /* physical per logical pixel; Hz (0 = unknown) */
+    bool     primary;
+} BareMonitor;
+int   bare_monitors(BareMonitor *out, int max);        /* how many it wrote */
+bool  bare_monitors_changed(void);                     /* for one frame after displays, scales or work areas change */
+
 /* Ends the previous frame (layout, animate, draw) and starts the next one.
  * Returns false when the window is closed. When nothing is animating and no
  * input arrives it sleeps, so an idle app uses no CPU (see bare_continuous). */
@@ -1510,10 +1596,13 @@ const char *bare_file_chosen(BareId id);
  * the frame after the drop (NULL otherwise). Several at once arrive a frame
  * apart. */
 const char *bare_file_dropped(void);
+/* Files are being dragged over the window right now: show where they would go. */
+bool bare_files_over(void);
 float bare_pixel_scale(void);          /* physical pixels per logical pixel (devicePixelRatio) */
 void  bare_continuous(bool on);         /* redraw every frame even when idle (games, video) */
 void  bare_wake(void);                  /* thread-safe: ask for a frame (e.g. data arrived) */
-void  bare_wake_in(float seconds);      /* a frame this many seconds from now (a timed fade); idle until then */
+void  bare_wake_in(float seconds);      /* a frame this many seconds from now (a timed fade); idle until then.
+                                         * Outside a window's frame: the next bare_frame returns by then */
 
 double bare_time(void);                 /* seconds since bare_window */
 float  bare_dt(void);                   /* seconds since the previous frame */

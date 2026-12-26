@@ -160,6 +160,7 @@ BareState bare__state_of(BareContext *ctx, int index) {
     memset(&s, 0, sizeof s);
     if (index < 0) return s;
     const BareElem *e = &ctx->elems[index];
+    s.id = e->id;
     s.hovered = bare__chain_has(&ctx->hover, e->id);
     s.pressed = bare__chain_has(&ctx->press[BARE__PRESS_LEFT], e->id);
     s.clicked = bare__chain_has(&ctx->clicked[BARE__PRESS_LEFT], e->id);

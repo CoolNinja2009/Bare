@@ -254,7 +254,10 @@ typedef enum BareEventKind {
     BARE_EVENT_TEXT,           /* typed text (UTF-8), after the layout, dead keys and IME did their work */
     BARE_EVENT_COMPOSITION,    /* the IME's text being composed (empty: composition over); replaces the last one */
     BARE_EVENT_FILE_CHOSEN,    /* a file dialog's answer (BarePlatform.file_dialog) */
-    BARE_EVENT_FILE_DROPPED    /* a file dropped on the window: as.file.path (request 0) */
+    BARE_EVENT_FILE_DROPPED,   /* a file dropped on the window: as.file.path (request 0) */
+    BARE_EVENT_FILES_OVER,     /* dragged files came over the window (as.over) or left it, or were dropped (not) */
+    BARE_EVENT_DRAGGED,        /* the user moved the window */
+    BARE_EVENT_MONITORS        /* displays, their scale or their work areas changed */
 } BareEventKind;
 
 enum { BARE_MOUSE_LEFT = 1, BARE_MOUSE_MIDDLE = 2, BARE_MOUSE_RIGHT = 3, BARE_MOUSE_BACK = 4, BARE_MOUSE_FORWARD = 5 };
@@ -276,6 +279,7 @@ typedef struct BareEvent {
         struct { float w, h, scale; } size;
         struct { uint64_t request; const char *path; } file;   /* path NULL: cancelled; valid until the next poll */
         bool focused;
+        bool over;
     } as;
 } BareEvent;
 
@@ -317,9 +321,16 @@ typedef struct BareConfig {
     BareAllocator allocator;       /* zero = libc */
     size_t frame_arena_block;      /* zero = 256 KB */
     const BareFontBackend *fonts;  /* NULL = stb_truetype */
+    /* Read-only views of files for bare_font_later (only the pages in use take memory). NULL: files are read whole. */
+    const void *(*map_file)(const char *path, size_t *size);
+    void        (*unmap_file)(const void *data, size_t size);
 } BareConfig;
 
 BareContext *bare_ctx_create(const BareConfig *config);   /* config may be NULL */
+/* A context for another window of the same app: images, canvases, shaders, buffers, fonts, the glyph atlas, the theme
+ * and the key bindings are the same as `with`'s, and live until the last of the contexts is destroyed. One of them at
+ * a time may be between bare_ctx_begin and the renderer having drawn bare_ctx_end's list. NULL without memory. */
+BareContext *bare_ctx_create_shared(BareContext *with);
 void         bare_ctx_destroy(BareContext *ctx);
 
 /* The public bare_* element calls act on the current context. */
@@ -331,6 +342,10 @@ void bare_ctx_begin(BareContext *ctx, float width, float height, float scale, do
 /* Ends the frame and returns its draw list (valid until the next begin).
  * *still_animating (optional) tells the caller whether to keep drawing. */
 const BareDrawList *bare_ctx_end(BareContext *ctx, bool *still_animating);
+
+/* Whether the last frame asked for another because of input (a click, a key, the hover moving), not because something
+ * is animating: the app may have changed what its other windows show. */
+bool bare_ctx_follow_up(const BareContext *ctx);
 
 /* Feeds one input event; call between bare_ctx_end and the next
  * bare_ctx_begin. Element states in the next frame reflect it, hit-tested
@@ -349,6 +364,11 @@ bool bare_ctx_window_drag(const BareContext *ctx, BareVec2 p);
  * timed to change then (a scrollbar fading out). Negative: no such time.
  * Valid after bare_ctx_end. */
 double bare_ctx_wake_time(const BareContext *ctx);
+/* For a context that has no frames of its own: sets its clock, which bare_wake_in counts from, and forgets the wake time. */
+void bare_ctx_tick(BareContext *ctx, double time);
+
+/* Where the last frame drew this box, logical pixels. False if it wasn't in it. Valid after bare_ctx_end. */
+bool bare_ctx_rect(const BareContext *ctx, BareId id, BareRect *out);
 
 void bare_ctx_set_clear(BareContext *ctx, BareColor color);
 

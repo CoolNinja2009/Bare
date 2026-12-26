@@ -12,8 +12,8 @@
 #define MAX_GROUPS 65535   /* what every API guarantees per dimension */
 
 static const BareBufferRec *buffer_rec(const BareContext *ctx, BareBuffer id) {
-    if (!ctx || id == 0 || id > (uint32_t)ctx->buffer_count) return NULL;
-    const BareBufferRec *r = &ctx->buffers[id - 1];
+    if (!ctx || id == 0 || id > (uint32_t)ctx->shared->buffer_count) return NULL;
+    const BareBufferRec *r = &ctx->shared->buffers[id - 1];
     return r->alive ? r : NULL;
 }
 
@@ -28,23 +28,23 @@ BareBuffer bare_buffer(int size, const void *data) {
         return 0;
     }
     int index;
-    if (ctx->buffer_count > 0 && ctx->buffer_free > 0) {
-        index = ctx->buffer_free - 1;
-        ctx->buffer_free = ctx->buffers[index].next_free;
+    if (ctx->shared->buffer_count > 0 && ctx->shared->buffer_free > 0) {
+        index = ctx->shared->buffer_free - 1;
+        ctx->shared->buffer_free = ctx->shared->buffers[index].next_free;
     } else {
-        if (!bare__grow(&ctx->alloc, (void **)&ctx->buffers, &ctx->buffer_cap, ctx->buffer_count + 1,
-                        sizeof *ctx->buffers))
+        if (!bare__grow(&ctx->alloc, (void **)&ctx->shared->buffers, &ctx->shared->buffer_cap, ctx->shared->buffer_count + 1,
+                        sizeof *ctx->shared->buffers))
             return 0;
-        index = ctx->buffer_count++;
+        index = ctx->shared->buffer_count++;
     }
     intptr_t at = bare__gpu_data(ctx, data, size);
     BareGpuOp *op = at >= 0 ? bare__gpu_op(ctx, BARE_GPU_BUFFER_CREATE) : NULL;
     if (!op) {   /* out of memory, logged: the id goes back */
-        ctx->buffers[index] = (BareBufferRec){ .next_free = ctx->buffer_free };
-        ctx->buffer_free = index + 1;
+        ctx->shared->buffers[index] = (BareBufferRec){ .next_free = ctx->shared->buffer_free };
+        ctx->shared->buffer_free = index + 1;
         return 0;
     }
-    ctx->buffers[index] = (BareBufferRec){ .size = size, .alive = true };
+    ctx->shared->buffers[index] = (BareBufferRec){ .size = size, .alive = true };
     op->as.buffer = (BareGpuBuffer){ .id = (uint32_t)(index + 1), .size = size, .data = (const void *)at };
     return (BareBuffer)(index + 1);
 }
@@ -76,10 +76,10 @@ void bare_buffer_free(BareBuffer buffer) {
     }
     BareGpuOp *op = bare__gpu_op(ctx, BARE_GPU_BUFFER_DESTROY);
     if (op) op->as.buffer.id = buffer;
-    BareBufferRec *r = &ctx->buffers[buffer - 1];
+    BareBufferRec *r = &ctx->shared->buffers[buffer - 1];
     r->alive = false;
-    r->next_free = ctx->buffer_free;
-    ctx->buffer_free = (int)buffer;
+    r->next_free = ctx->shared->buffer_free;
+    ctx->shared->buffer_free = (int)buffer;
 }
 
 /* Copies the app's array (gaps allowed only at the end), checking each entry;

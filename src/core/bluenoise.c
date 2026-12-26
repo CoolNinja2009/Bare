@@ -115,12 +115,12 @@ BareImage bare_blue_noise(void) {
         bare__log(NULL, "bare_blue_noise called before bare_window");
         return 0;
     }
-    if (ctx->blue_noise && bare__image(ctx, ctx->blue_noise)) return ctx->blue_noise;
+    if (ctx->shared->blue_noise && bare__image(ctx, ctx->shared->blue_noise)) return ctx->shared->blue_noise;
     uint8_t *px = bare__alloc(&ctx->alloc, BN_N * 4);
     if (!px) return 0;
-    ctx->blue_noise = 0;
+    ctx->shared->blue_noise = 0;
     if (bare__blue_noise(&ctx->alloc, px))
-        ctx->blue_noise = bare_texture(.width = BN_SIZE, .height = BN_SIZE, .rgba8 = px, .nearest = true, .repeat = true);
+        ctx->shared->blue_noise = bare_texture(.width = BN_SIZE, .height = BN_SIZE, .rgba8 = px, .nearest = true, .repeat = true);
     bare__free(&ctx->alloc, px, BN_N * 4);
-    return ctx->blue_noise;
+    return ctx->shared->blue_noise;
 }

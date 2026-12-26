@@ -18,9 +18,10 @@ How to build UIs with Bare, for people who know HTML and CSS. Everything here wo
 11. [Movement](#11-movement)
 12. [Liquid glass](#12-liquid-glass)
 13. [Canvases and your own shaders](#13-canvases-and-your-own-shaders)
-14. [CSS to Bare cheat sheet](#14-css-to-bare-cheat-sheet)
-15. [Debugging](#15-debugging)
-16. [What's next](#16-whats-next)
+14. [Several windows](#14-several-windows)
+15. [CSS to Bare cheat sheet](#15-css-to-bare-cheat-sheet)
+16. [Debugging](#16-debugging)
+17. [What's next](#17-whats-next)
 
 ---
 
@@ -269,6 +270,11 @@ sharp at 150% and 200%. `BARE_MONO` is the built-in monospaced font (JetBrains M
 **Weights and italics** come from a font's family: the built-in Inter has regular, semibold, bold, italic and bold
 italic, and `.weight` picks the nearest one the way CSS does. Give a font you loaded more faces with
 `bare_font_add_face(family, face, BARE_BOLD, false)`.
+
+**Other scripts.** Characters a font lacks come from the fallback fonts, as with CSS's `font-family` list:
+`bare_font_add_fallback(bare_font_later("C:/Windows/Fonts/msyh.ttc"))` adds Chinese to every text and field.
+`bare_font_later` opens the file only when a text needs it, and maps it, so only the glyphs in use take memory.
+Lines break between Chinese, Japanese and Korean characters.
 
 **Mixed styles in one paragraph** (HTML's `<b>`, `<a>` and `<span>`): spans wrap together as one flow.
 
@@ -660,6 +666,8 @@ Files dragged from the desktop onto the window arrive the same way, one a frame:
 const char *dropped = bare_file_dropped();
 if (dropped) open_file(dropped);
 ```
+
+While they are still being dragged over the window `bare_files_over()` is true, so you can show where they would go.
 
 ### Music, soundtracks and video frames
 
@@ -1111,7 +1119,182 @@ bare_denoise_write(o);
 
 `examples/fluid/` is the full showcase: a GPU fluid simulation in 14 passes (Screen+'s Fluids wallpaper), and `bench/` measures it against the same simulation running in Edge.
 
-## 14. CSS to Bare cheat sheet
+## 14. Several windows
+
+`bare_window` opens the main window. `bare_window_new` opens another one and gives you its handle; `bare_use(handle)`
+starts that window's frame, and everything after it goes there:
+
+```c
+/* a second window */
+#include "bare.h"
+
+int main(void) {
+    float size = 24;
+    BareWindow tools = 0;                                   /* 0: no window */
+    bare_window(800, 500, "Main");
+    while (bare_frame()) {
+        bare_column(.padding = 24, .gap = 16) {             /* the main window first */
+            bare_text("Hello", .size = size);
+            if (bare_button("Tools").clicked && !bare_window_open(tools))
+                tools = bare_window_new(.width = 300, .height = 120, .title = "Tools");
+        }
+        if (bare_use(tools))                                /* from here on, the tools window */
+            bare_column(.padding = 24) bare_slider(&size, 10, 80, .width = 240);
+    }
+    bare_quit();
+}
+```
+
+- **One window's frame is open at a time.** `bare_use` ends the one before it, so the main window's UI comes before the
+  first `bare_use`, and each window gets one `bare_use` a frame.
+- **Always write it as `if (bare_use(w))`.** It's false when the window is hidden, closed or has nothing new to show;
+  its last picture stays on screen. The main window's code runs every frame.
+- **Images, fonts, shaders and the theme are shared:** load once, use in every window. Hover, focus, scrolling and
+  animations are each window's own.
+- **Calls without a handle act on the current window:** `bare_window_size`, `bare_background`, `bare_title`, `bare_mouse`,
+  `bare_continuous`, `bare_window_minimize`... Before the loop that is the window opened last.
+- **Closing.** Closing the main window ends the loop. Another window just goes: `bare_window_open(w)` turns false, and
+  the handle is never valid again. `bare_window_free(w)` closes it from code; call it after the window's UI, not inside
+  one of its containers. `bare_window_show(w, false)` only hides it, which is quicker to undo.
+- **No main window** is fine too: make them all with `bare_window_new` and end the loop with `bare_quit_loop()`. It's
+  also the way to a handle for every window, because the main window has none.
+
+Up to 64 windows can be open. Idle is still free: a window is redrawn for input, its own animations and its own
+`bare_wake_in`, and the app sleeps between.
+
+### An overlay bar
+
+A see-through strip at the top of the screen, above other windows, that takes clicks but never the keyboard:
+
+```c
+/* an overlay bar */
+#include "bare.h"
+
+int main(void) {
+    BareWindow bar = bare_window_new(.width = 420, .height = 64, .title = "Bar", .frameless = true,
+                                     .transparent = true, .topmost = true, .no_focus = true, .no_taskbar = true,
+                                     .anchor = BARE_TOP, .y = 8);
+    if (!bar) return 1;
+    while (bare_frame()) {
+        if (bare_use(bar))
+            bare_row(.width = BARE_GROW, .height = BARE_GROW, .radius = 32, .pad = { 0, 16, 0, 24 }, .gap = 12,
+                     .align = BARE_CENTER, .color = BARE_RGBA(20, 22, 28, 220)) {
+                bare_text("Always on top", .color = BARE_WHITE);
+                bare_box(.width = BARE_GROW);
+                if (bare_button("Quit").clicked) bare_quit_loop();
+            }
+    }
+    bare_quit();
+}
+```
+
+- `.anchor` puts the window at one of nine points of the monitor's work area, moved by `.x` and `.y`. It stays there when
+  its size, the taskbar, the scale or the monitors change, until `bare_window_place` or a drag by its `.window_drag` area.
+  `.over_taskbar` anchors to the whole monitor. Top left is the default anchor, so on its own it leaves the place to
+  the system: add an `.x`, a `.y` or a `.monitor`. The anchor places the content: a system title bar sits outside it.
+- `bare_window_resize(w, width, height)` keeps the anchor, `bare_window_anchor` changes it. An anchored window goes back
+  to its size when the user resizes it, so give it `.fixed` (`.no_focus` implies it).
+- `.click_through` (and `bare_window_click_through`) lets the mouse through all of it (Windows). A see-through window lets
+  clicks through its fully clear pixels anyway; a soft shadow still catches them.
+- See-through windows work on Windows. There every frame they draw is copied through the CPU, so the cost follows their area:
+  **make overlays the size of their content**, not of the screen. On Linux they are opaque. macOS has code for them that
+  hasn't been run on a Mac yet.
+- A `bare_window_new` window with `.transparent` starts fully clear; the main one needs a clear `bare_background`.
+
+**Desktop glass (Windows):** with `.transparent` and `.desktop_glass`, `.glass` boxes bend the real desktop behind the
+window and everything around them stays clear. Nothing to draw first, unlike `bare_window_backdrop` (section 12), which
+returns 0 in such a window. `bare_window_backdrop_mode` works the same, and so does the price: the window is missing
+from screenshots while it looks.
+
+**Blur behind boxes (Windows 11):** in a `.transparent` window, `bare_window_blur(boxes, n)` has the system blur what is
+behind `n` rounded rectangles. Call it each frame, and draw your tint over the same rectangles. For a box that moves, set
+the blur box's `.id` (`bare_this().id` inside it) instead of `.rect`: it then goes where this frame draws the box. It is live, costs next to
+nothing and shows in screenshots; use it instead of glass when a plain blur will do. The strength is the system's, and an
+`.opacity` of 0 means 1, as everywhere (`BARE_ZERO` for none). It returns false elsewhere: draw a more solid colour then.
+
+### A popup
+
+Make it hidden once and show it when it's needed. This one opens under its button and goes when you pick something or
+click elsewhere:
+
+```c
+/* a popup */
+#include "bare.h"
+
+int main(void) {
+    BareWindow win = bare_window_new(.width = 640, .height = 420, .title = "Notes");
+    BareWindow menu = bare_window_new(.width = 200, .height = 100, .title = "Menu", .frameless = true, .hidden = true,
+                                      .topmost = true, .no_taskbar = true, .fixed = true);
+    bool had_focus = false;
+    while (bare_frame()) {
+        if (!bare_window_open(win)) bare_quit_loop();       /* no main window: the app says when it's over */
+        bool focused = bare_window_focused(menu);
+        if (had_focus && !focused) bare_window_show(menu, false);
+        had_focus = focused;
+        if (bare_use(win)) {
+            BareState b = bare_button("Menu");
+            if (b.clicked) {
+                BareRect at = bare_window_rect(win);
+                float k = bare_pixel_scale();               /* positions are physical pixels, sizes logical */
+                bare_window_place(menu, (BareRect){ at.x + b.rect.x * k, at.y + (b.rect.y + b.rect.h + 4) * k, 200, 100 });
+                bare_window_show(menu, true);
+            }
+        }
+        if (bare_use(menu))
+            bare_column(.width = BARE_GROW, .padding = 8, .gap = 4) {
+                if (bare_list_item("New note", false).clicked) bare_window_show(menu, false);
+                if (bare_list_item("Close", false).clicked) bare_quit_loop();
+            }
+    }
+    bare_quit();
+}
+```
+
+Showing a window gives it the keyboard unless it is `.no_focus`; `bare_window_focus(w)` asks for it later, and the
+system may refuse. A window appears once its first new frame is drawn, never with an old picture.
+
+### Monitors
+
+`bare_monitors` lists the displays, also before any window is open. A badge on each of them, made again when they change:
+
+```c
+/* one window on every monitor */
+#include "bare.h"
+
+static BareMonitor m[8];
+static BareWindow badge[8];
+static int n;
+
+static void make(void) {
+    for (int i = 0; i < n; i++) bare_window_free(badge[i]);
+    n = bare_monitors(m, 8);
+    for (int i = 0; i < n; i++)
+        badge[i] = bare_window_new(.width = 260, .height = 60, .title = "Badge", .frameless = true, .no_focus = true,
+                                   .no_taskbar = true, .monitor = m[i].id, .anchor = BARE_BOTTOM_RIGHT, .x = -12, .y = -12);
+}
+
+int main(void) {
+    make();
+    while (bare_frame()) {
+        if (bare_monitors_changed()) make();
+        for (int i = 0; i < n; i++)
+            if (bare_use(badge[i]))
+                bare_row(.padding = 20) bare_textf("%.0f x %.0f, %.0f%%, %.0f Hz", (double)m[i].area.w, (double)m[i].area.h,
+                                                   (double)m[i].scale * 100, (double)m[i].refresh);
+    }
+    bare_quit();
+}
+```
+
+`.area` is the whole display and `.work` leaves out the taskbar, both in the desktop's coordinates (physical pixels on
+Windows). `.id` is the same each time a display is connected, so it can go in a settings file. A window whose monitor
+is away sits on the primary and goes back when the monitor does.
+
+For what Bare has no call for, `bare_window_native(w)` is the window's `HWND` on Windows (NULL elsewhere). `bare_rt` has one
+window only: there a second `bare_window_new` logs and returns 0. On Linux the screen reader bridge serves one window.
+`examples/windows.c` has a main window, a bar, a popup and as many more as you ask for (`--many 8`, `--glass`).
+
+## 15. CSS to Bare cheat sheet
 
 | CSS / HTML / JS | Bare |
 |---|---|
@@ -1170,11 +1353,13 @@ bare_denoise_write(o);
 | `<b>`, `<i>`, `<span>`, `font-weight`, `text-shadow` | `bare_paragraph` + `bare_span`, `.weight`, `.italic`, `.shadow` |
 | CodeMirror / Monaco | `bare_editor(doc, ...)` on a `BareDoc` |
 | `<input type=file>` | `bare_file_dialog` + `bare_file_chosen` |
-| dropping files on the page | `bare_file_dropped()` |
+| dropping files on the page, `dragover` | `bare_file_dropped()`, `bare_files_over()` |
+| `window.open()`, `w.close()` | `bare_window_new(...)` + `if (bare_use(w))`, `bare_window_free(w)` |
+| `window.screen`, `getScreenDetails()` | `bare_monitors(list, max)` |
 | `<audio>`, `currentTime` | `bare_sound_load`, `bare_sound_play_at`, `bare_sound_position` |
 | `<video>` into a canvas + `getImageData` | `bare_video_load` + `bare_video_pixels` |
 
-## 15. Debugging
+## 16. Debugging
 
 - **Mistakes are logged, not crashes:** unclosed containers and duplicate IDs print a message with the file and line
   to stderr.
@@ -1198,15 +1383,17 @@ bare_denoise_write(o);
   Remove-Item Env:BARE_RECORD, Env:BARE_RECORD_SECONDS
   ```
 
+- With several windows, `BARE_CAPTURE`, `BARE_RECORD` and `BARE_EVENTS` are about the first one opened;
+  `BARE_WINDOW=title` picks another by its title.
 - `SDL_GPU_DRIVER=vulkan` or `direct3d12` picks the GPU API (both draw the same pixels); `BARE_GPU_DEBUG=1` turns on
   the GPU validation layer.
 - **Headless testing:** `#include "bare/bare_core.h"` gives a context with no window or GPU
   (`bare_ctx_create`, `bare_ctx_begin`, `bare_ctx_end`), which returns the list of draw commands. Bare's own tests in
   `tests/` work this way; your app's layout can be tested the same way.
 
-## 16. What's next
+## 17. What's next
 
 Bare is being built one milestone at a time ([ROADMAP](ROADMAP.md)): next a second backend and the browser (M9), then
 the rest of what CSS has (M10: gradients, per-corner radii, rotation, filters, flex-wrap...). The examples in
 `examples/` grow with it: `hello.c`, `shapes.c`, `glass.c`, `layout.c`, `buttons.c`, `cards.c`, `text.c`,
-`scroll.c`, `styles.c`, `editor.c`, `widgets.c`, `code.c`, `write/`, `glass_motion/`, `fluid/` and `draw/` today.
+`scroll.c`, `styles.c`, `editor.c`, `widgets.c`, `code.c`, `windows.c`, `write/`, `glass_motion/`, `fluid/` and `draw/` today.
