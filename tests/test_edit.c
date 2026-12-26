@@ -440,12 +440,13 @@ TEST(dragging_selects) {
 
 static char b1[16], b2[16];
 static BareState s1, s2, sbox, sbutton;
-static bool app_saw_z, app_held_w;
+static bool app_saw_z, app_held_w, enter_moves;
 
 static void form(void) {
     begin();
     bare_column(.gap = 10) {
         s1 = bare_input(b1, sizeof b1, .id = BARE_ID("one"), .style = &plain, .size = 10, .font = font);
+        if (enter_moves && s1.submitted) bare_focus(BARE_ID("two"));
         sbox = bare_box(.id = BARE_ID("plainbox"), .width = 100, .height = 20);
         s2 = bare_input(b2, sizeof b2, .id = BARE_ID("two"), .style = &plain, .size = 10, .font = font);
         sbutton = bare_box(.id = BARE_ID("btn"), .width = 50, .height = 20, .focusable = true,
@@ -517,6 +518,28 @@ TEST(keys_go_to_the_focused_field_not_the_app) {
     key(BARE_KEY_F5, 0);
     form();
     CHECK(bare_focused() == BARE_ID("one"));
+}
+
+TEST(a_key_goes_to_one_field_only) {
+    fresh();
+    b1[0] = b2[0] = 0;
+    form();
+    bare_focus(BARE_ID("one"));
+    form();
+    type("a");
+    key(BARE_KEY_ENTER, 0);
+    enter_moves = true;           /* the app opens another field on Enter, in the same frame */
+    form();
+    enter_moves = false;
+    CHECK(s1.submitted && !s2.submitted);
+    CHECK(bare_focused() == BARE_ID("two"));
+    CHECK(strcmp(b1, "a") == 0 && b2[0] == 0);
+    form();
+    CHECK(!s2.submitted);
+    type("b");
+    key(BARE_KEY_ENTER, 0);
+    form();
+    CHECK(s2.submitted && strcmp(b2, "b") == 0);
 }
 
 TEST(text_after_a_tab_goes_to_the_next_field) {
@@ -766,6 +789,7 @@ int main(void) {
     RUN(tab_walks_the_focusable_elements_in_order);
     RUN(clicking_elsewhere_or_escape_blurs);
     RUN(keys_go_to_the_focused_field_not_the_app);
+    RUN(a_key_goes_to_one_field_only);
     RUN(text_after_a_tab_goes_to_the_next_field);
     RUN(keep_tab_gives_tab_to_the_app);
     RUN(tab_into_a_field_selects_its_text);

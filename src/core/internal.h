@@ -531,6 +531,7 @@ struct BareContext {
     BareKeyEv    *in;      int in_count, in_cap;       /* the keyboard queue */
     char         *in_text; int in_text_len, in_text_cap;
     int           in_take;           /* entries the focused field takes this frame */
+    int           in_used;           /* the first of them that no field took yet: a key goes to one field only */
     const char *(*clip_get)(void *user);
     void        (*clip_set)(void *user, const char *text);
     void         *clip_user;

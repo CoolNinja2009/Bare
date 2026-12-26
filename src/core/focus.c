@@ -196,6 +196,7 @@ void bare__focus_begin(BareContext *ctx) {
     int take = 0;
     while (take < ctx->in_count && !moves_focus(ctx, &ctx->in[take])) take++;
     ctx->in_take = take;
+    ctx->in_used = 0;
 }
 
 /* What the focused field took is gone; what's left waits for the next frame. */

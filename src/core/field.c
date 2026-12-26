@@ -122,8 +122,8 @@ static void mouse(BareContext *ctx, BareEditCtx *e, BareId id, bool was_focused)
 }
 
 static void keys(BareContext *ctx, BareEditCtx *e) {
-    for (int i = 0; i < ctx->in_take; i++) {
-        const BareKeyEv *k = &ctx->in[i];
+    while (ctx->in_used < ctx->in_take) {
+        const BareKeyEv *k = &ctx->in[ctx->in_used++];
         if (k->kind == BARE__IN_TEXT) {
             if (!e->read_only) bare__edit_type(e, ctx->in_text + k->text, k->len);
         } else if (k->kind == BARE__IN_COMPOSE) {

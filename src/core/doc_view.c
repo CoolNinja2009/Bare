@@ -340,8 +340,8 @@ static void act(View *w, BareDocCmd *c, BareEditAction a, bool extend) {
 
 static void keys(View *w, BareDocCmd *c) {
     BareContext *ctx = w->ctx;
-    for (int i = 0; i < ctx->in_take; i++) {
-        const BareKeyEv *k = &ctx->in[i];
+    while (ctx->in_used < ctx->in_take) {
+        const BareKeyEv *k = &ctx->in[ctx->in_used++];
         if (k->kind == BARE__IN_TEXT) {
             w->v->comp_len = 0;
             bare__doc_type(c, ctx->in_text + k->text, k->len);
