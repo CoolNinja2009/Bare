@@ -17,6 +17,7 @@
 #include "backend/dxbc.h"
 #include <SDL3/SDL.h>
 #include "see_through.h"
+#include "soft.h"
 #include <string.h>
 
 void bare__d3d12_warm_start(void);     /* d3d12_warm.c */
@@ -276,10 +277,8 @@ static bool ensure_xfer(SDL_GPUTransferBuffer **buf, Uint32 *cap, Uint32 need, S
     return *buf != NULL;
 }
 
-static bool init(void *self, const BarePlatform *platform) {
-    (void)self;
-    gpu.window = platform->native(platform->self, BARE_NATIVE_SDL_WINDOW);
-    if (!gpu.window) return false;
+/* The device. It needs no window, so it can be made on a thread (init_early). */
+static bool init_device(void) {
     bool debug = SDL_getenv("BARE_GPU_DEBUG") != NULL;
     bare__d3d12_warm_wait();   /* the device SDL is about to create is alive already (d3d12_warm.c) */
     gpu.device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL | SDL_GPU_SHADERFORMAT_DXBC |
@@ -289,6 +288,10 @@ static bool init(void *self, const BarePlatform *platform) {
         SDL_Log("bare: SDL_CreateGPUDevice failed: %s", SDL_GetError());
         return false;
     }
+    return true;
+}
+
+static bool claim_window(void) {
     if (!SDL_ClaimWindowForGPUDevice(gpu.device, gpu.window)) {
         SDL_Log("bare: SDL_ClaimWindowForGPUDevice failed: %s", SDL_GetError());
         return false;
@@ -296,13 +299,21 @@ static bool init(void *self, const BarePlatform *platform) {
     if (SDL_GetBooleanProperty(SDL_GetWindowProperties(gpu.window), BARE__SDL3_TRANSPARENT, false) &&
         !bare__sdl3_see_through(gpu.window))
         SDL_Log("bare: transparent windows aren't supported here; the window is opaque");
-    gpu.format =SDL_GetGPUSwapchainTextureFormat(gpu.device, gpu.window);
+    gpu.format = SDL_GetGPUSwapchainTextureFormat(gpu.device, gpu.window);
+    return true;
+}
+
+static bool init_window_pipelines(void) {
     ShaderCode bare_v = CODE(bare_vert, 1, 0), bare_f = CODE(bare_frag, 0, 1);
     ShaderCode glass_v = CODE(glass_vert, 1, 0), glass_f = CODE(glass_frag, 1, 1);
     gpu.pipeline = make_pipeline(bare_v, bare_f, true);
     gpu.glass_pipeline = make_pipeline(glass_v, glass_f, false);
-    if (!gpu.pipeline || !gpu.glass_pipeline) return false;
+    return gpu.pipeline && gpu.glass_pipeline;
+}
 
+/* All that needs the device and gpu.format. */
+static bool init_rest(void) {
+    if (!init_window_pipelines()) return false;
     SDL_GPUSamplerCreateInfo si;
     SDL_zero(si);
     si.min_filter = SDL_GPU_FILTER_LINEAR;
@@ -365,10 +376,114 @@ static bool init(void *self, const BarePlatform *platform) {
     return true;
 }
 
+static bool init(void *self, const BarePlatform *platform) {
+    (void)self;
+    gpu.window = platform->native(platform->self, BARE_NATIVE_SDL_WINDOW);
+    return gpu.window && init_device() && claim_window() && init_rest();
+}
+
+/* ---- the first frames on the CPU (soft.c) --------------------------------- */
+
+static struct {
+    BareSoft           *soft;       /* not NULL: frames come from the CPU */
+    const BarePlatform *platform;
+    SDL_Thread         *thread;
+    SDL_AtomicInt       done;       /* the thread has the device, or it failed */
+    bool                ok, never;  /* never: no GPU comes, soft stays */
+    const uint32_t     *pixels;     /* the last frame */
+    int                 w, h;
+    Uint64              shown;
+} early;
+
+static int SDLCALL early_thread(void *arg) {
+    (void)arg;
+    gpu.format = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;   /* what a window has on Windows. early_change looks again */
+    early.ok = init_device() && init_rest();
+    SDL_SetAtomicInt(&early.done, 1);
+    early.platform->wake(early.platform->self);
+    return 0;
+}
+
+static bool init_early(void *self, const BarePlatform *platform) {
+#ifdef _WIN32
+    const char *soft = SDL_getenv("BARE_SOFT");
+    memset(&early, 0, sizeof early);
+    early.never = soft && !SDL_strcmp(soft, "only");
+    gpu.window = platform->native(platform->self, BARE_NATIVE_SDL_WINDOW);
+    early.platform = platform;
+    early.soft = gpu.window ? bare__soft_new() : NULL;
+    if (early.soft && early.never) return true;
+    if (early.soft) early.thread = SDL_CreateThread(early_thread, "bare gpu", NULL);
+    if (early.thread) return true;
+    bare__soft_free(early.soft);
+    early.soft = NULL;
+#endif
+    return init(self, platform);
+}
+
+static bool pending(void *self) {
+    (void)self;
+    return early.soft && !early.never && SDL_GetAtomicInt(&early.done);
+}
+
+static void run_ops(SDL_GPUCommandBuffer *cmd, const BareDrawList *list);
+static void apply_uploads(SDL_GPUCopyPass *copy, const BareDrawList *list);
+
+/* From the CPU to the GPU: the window, and all resources of the frames so far. Waits when the device is not ready. */
+static void early_change(void) {
+    SDL_WaitThread(early.thread, NULL);
+    early.thread = NULL;
+    SDL_GPUTextureFormat had = gpu.format;
+    bool ok = early.ok && claim_window();
+    if (ok && gpu.format != had) {
+        SDL_ReleaseGPUGraphicsPipeline(gpu.device, gpu.pipeline);
+        SDL_ReleaseGPUGraphicsPipeline(gpu.device, gpu.glass_pipeline);
+        ok = init_window_pipelines();
+    }
+    SDL_GPUCommandBuffer *cmd = ok ? SDL_AcquireGPUCommandBuffer(gpu.device) : NULL;
+    if (!cmd) {
+        SDL_Log("bare: no GPU; the window stays on the CPU, without canvases");
+        early.never = true;
+        bare__soft_forget(early.soft);
+        return;
+    }
+    BareDrawList all = bare__soft_replay(early.soft);
+    run_ops(cmd, &all);
+    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+    apply_uploads(copy, &all);
+    SDL_EndGPUCopyPass(copy);
+    SDL_SubmitGPUCommandBuffer(cmd);
+    bare__soft_free(early.soft);
+    early.soft = NULL;
+    early.pixels = NULL;
+}
+
+static void early_render(const BareDrawList *list) {
+    Uint64 now = SDL_GetTicksNS(), frame = 16000000;
+    if (early.shown && now - early.shown < frame) SDL_DelayNS(frame - (now - early.shown));   /* no vsync here */
+    early.shown = SDL_GetTicksNS();
+    early.pixels = bare__soft_frame(early.soft, list);
+    early.w = list->width, early.h = list->height;
+    if (!early.pixels) return;
+    early.platform->show_picture(early.platform->self, early.pixels, early.w, early.h, early.w * 4, true);
+    const char *capture = early.never ? SDL_getenv("BARE_CAPTURE") : NULL;
+    SDL_Surface *s = capture && *capture ? SDL_CreateSurfaceFrom(early.w, early.h, SDL_PIXELFORMAT_BGRX32, (void *)early.pixels, early.w * 4) : NULL;
+    if (s) SDL_SaveBMP(s, capture);
+    SDL_DestroySurface(s);
+    if (early.never) {
+        bare__soft_forget(early.soft);
+        for (int i = 0; i < list->op_count; i++)
+            if (list->ops[i].kind == BARE_GPU_READ) list->ops[i].as.read.done(list->ops[i].as.read.user, &(BarePixels){ 0 });
+    }
+}
+
 static void destroy_shader(Uint32 id);
 
 static void shutdown_renderer(void *self) {
     (void)self;
+    if (early.thread) SDL_WaitThread(early.thread, NULL);
+    bare__soft_free(early.soft);
+    memset(&early, 0, sizeof early);
     if (!gpu.device) return;
     SDL_WaitForGPUIdle(gpu.device);
     for (Uint32 i = 0; i < gpu.texture_cap; i++) {
@@ -738,6 +853,10 @@ static void read_frames(void *self, BareFrameSink sink, void *user) {
 /* The scene texture still holds the last frame (it's blitted to the swap chain, not drawn into it). */
 static void last_frame(void *self, BareFrameSink sink, void *user) {
     (void)self;
+    if (early.soft) {
+        if (sink && early.pixels) sink(user, early.pixels, early.w, early.h, early.w * 4, true);
+        return;
+    }
     Uint32 w = gpu.scene_w, h = gpu.scene_h;
     if (!sink || !gpu.scene || !w || !h ||
         !ensure_xfer(&gpu.capture_xfer, &gpu.capture_cap, w * h * 4, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD))
@@ -1444,6 +1563,8 @@ static void finish(SDL_GPUCommandBuffer *cmd, bool capture, Uint32 sw, Uint32 sh
 
 static void render(void *self, const BareDrawList *list) {
     (void)self;
+    if (early.soft && !early.never && (SDL_GetAtomicInt(&early.done) || !bare__soft_can(early.soft, list))) early_change();
+    if (early.soft) { early_render(list); return; }
     build(list);
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
     if (!cmd) {   /* reads still get their answer */
@@ -1531,6 +1652,6 @@ static void render(void *self, const BareDrawList *list) {
 BareRenderer bare__sdl3gpu_renderer(void) {
     bare__d3d12_warm_start();
     BareRenderer r = { .self = &gpu, .init = init, .render = render, .shutdown = shutdown_renderer,
-                       .read_frames = read_frames, .last_frame = last_frame };
+                       .read_frames = read_frames, .last_frame = last_frame, .init_early = init_early, .pending = pending };
     return r;
 }

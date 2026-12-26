@@ -102,6 +102,11 @@ typedef struct BareRenderer {
     /* Reads back the last frame rendered and hands it to `sink` once (waits for the GPU). For the Beater's
      * snapshot at quit. NULL if the renderer can't. */
     void (*last_frame)(void *self, BareFrameSink sink, void *user);
+    /* In place of init, for a window that must have its first frame at once: returns before the GPU is ready. Until then
+     * render draws on the CPU and shows the result with BarePlatform.show_picture. NULL if the renderer can't. */
+    bool (*init_early)(void *self, const BarePlatform *platform);
+    /* After init_early: the GPU became ready and waits for the next render. The platform's wake comes with it. */
+    bool (*pending)(void *self);
 } BareRenderer;
 
 #ifdef __cplusplus

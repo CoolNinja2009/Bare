@@ -174,11 +174,21 @@ static bool window_early(int width, int height, const char *title, unsigned flag
     return true;
 }
 
+/* The first frames can come from the CPU while the driver starts (src/backend/sdl3/soft.c). Not for runs that must be the same
+ * every time. BARE_SOFT=0 turns it off. BARE_SOFT=only never uses the GPU, also in captures: to compare the two. */
+static bool first_frames_on_cpu(unsigned flags, uintptr_t parent) {
+    const char *soft = getenv("BARE_SOFT");
+    if (soft && !strcmp(soft, "only")) return true;
+    return !(soft && !strcmp(soft, "0")) && !app.prepared && !(flags & BARE_WINDOW_TRANSPARENT) && !parent && app.platform.show_picture &&
+           !getenv("BARE_CAPTURE") && !getenv("BARE_RECORD") && !getenv("BARE_FIXED_DT") && !getenv("BARE_EVENTS");
+}
+
 static bool window_open(int width, int height, const char *title, unsigned flags, uintptr_t parent) {
     if (app.open) return true;
     if (!window_early(width, height, title, flags, parent)) return false;
     app.early = false;
-    if (!app.renderer.init(app.renderer.self, &app.platform)) {
+    bool soon = app.renderer.init_early && first_frames_on_cpu(flags, parent);
+    if (!(soon ? app.renderer.init_early : app.renderer.init)(app.renderer.self, &app.platform)) {
         app.platform.close_window(app.platform.self);
         return false;
     }
@@ -585,6 +595,7 @@ bool bare_frame(void) {
 
     /* Sleep until something happens unless a redraw is already needed. In
      * capture mode never block: there's no user to wake us. */
+    if (app.renderer.pending && app.renderer.pending(app.renderer.self)) app.dirty = true;
     bool scripted = app.script && app.frames <= app.script_last;   /* the frame after the last, for its key-ups */
     double wait = (app.dirty || app.capture_frames || app.record_path || scripted) ? 0.0 : -1.0;
     double wake = bare_ctx_wake_time(app.ctx);   /* something timed, like a scrollbar fading out */
