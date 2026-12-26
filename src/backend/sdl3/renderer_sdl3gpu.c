@@ -302,7 +302,7 @@ static struct {
     SDL_Thread         *thread;
     SDL_AtomicInt       done;       /* the thread has the device, or it failed */
     bool                ok, never;  /* never: no GPU comes, soft stays */
-    bool                pane;       /* BarePlatform.picture_pane is on */
+    GpuTarget          *pane;       /* the window with BarePlatform.picture_pane on. The GPU can have the window before its first frame shows */
     const uint32_t     *pixels;     /* the last frame */
     int                 w, h;
     Uint64              shown;
@@ -363,6 +363,7 @@ static void remove_window(void *self) {
     for (GpuTarget **at = &gpu.targets; *at; at = &(*at)->next)
         if (*at == t) { *at = t->next; break; }
     if (early.target == t) early.target = NULL;
+    if (early.pane == t) early.pane = NULL;
     if (gpu.t == t) gpu.t = NULL;
     if (gpu.capture_target == t) gpu.capture_target = NULL;
     SDL_free(t);
@@ -699,7 +700,7 @@ static bool to_cpu(void) {
     early.pixels = NULL;
     SDL_SetAtomicInt(&early.done, 0);
     cpu.stuck = false;
-    if (early.platform.picture_pane) early.platform.picture_pane(early.platform.self, early.pane = true);
+    if (early.platform.picture_pane) early.platform.picture_pane(early.platform.self, true), early.pane = t;
     return true;
 }
 
@@ -1923,7 +1924,7 @@ static bool render(void *self, const BareDrawList *list, unsigned flags) {
                    ensure_xfer(&gpu.capture_xfer, &gpu.capture_cap, sw * sh * 4, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD);
     if (capture) download_scene(cmd, gpu.capture_xfer, sw, sh);
     finish(cmd, capture, sw, sh);
-    if (early.pane && t == early.target) early.platform.picture_pane(early.platform.self, early.pane = false);   /* the GPU's frame is there */
+    if (early.pane == t) early.platform.picture_pane(early.platform.self, false), early.pane = NULL;   /* the GPU's frame is there */
     return true;
 }
 
