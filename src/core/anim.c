@@ -6,6 +6,9 @@
  * position and size), and the moved values are written back into the element
  * before transforms, hit testing and emit see it.
  *
+ * When the window gets a new size, places and sizes go to their targets at once:
+ * the window's edge doesn't glide, so nothing in it should trail behind.
+ *
  * Elements that never asked for animation have no channels: they're drawn at
  * their targets, relative to their parent's animated position so a moving
  * parent still carries them. */
@@ -243,7 +246,7 @@ static void apply(BareElem *e, const BareElem *p, const float *v) {
 }
 
 /* Steps one element's channels; returns its active bits. */
-static uint64_t animate_set(BareAnimSet *s, BareElem *e, const BareElem *p, float dt) {
+static uint64_t animate_set(BareAnimSet *s, BareElem *e, const BareElem *p, float dt, bool resized) {
     float t[BARE__CH_COUNT];
     targets_of(e, p, t);
     BareChannel *ch = s->ch;
@@ -287,7 +290,7 @@ static uint64_t animate_set(BareAnimSet *s, BareElem *e, const BareElem *p, floa
         const BareAnim *a = c <= BARE__CH_H ? &lay : &look;
         BareChannel *k = &ch[c];
         uint64_t bit = 1ull << c;
-        if (a->kind == BARE_ANIM_NONE) {
+        if (a->kind == BARE_ANIM_NONE || (resized && c <= BARE__CH_H && t[c] != k->target)) {
             k->value = k->target = k->from = t[c];
             k->velocity = 0;
             s->active &= ~bit;
@@ -336,7 +339,7 @@ void bare__animate(BareContext *ctx) {
         BareAnimSet *s = n ? set_of(ctx, n) : NULL;
         uint64_t active = 0;
         if (s) {
-            active = animate_set(s, e, p, dt);
+            active = animate_set(s, e, p, dt, ctx->resized);
         } else if (p) {   /* carried along by its parent */
             e->rect.x = p->rect.x + (e->target.x - p->target.x);
             e->rect.y = p->rect.y + (e->target.y - p->target.y);

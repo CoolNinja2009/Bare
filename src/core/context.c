@@ -90,6 +90,7 @@ void bare_ctx_begin(BareContext *ctx, float width, float height, float scale, do
         bare_ctx_end(ctx, NULL);
     }
     bare__arena_reset(&ctx->frame);
+    ctx->resized = width != ctx->width || height != ctx->height;
     ctx->width = width;
     ctx->height = height;
     ctx->scale = scale > 0 ? scale : 1.0f;

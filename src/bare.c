@@ -61,6 +61,7 @@ static struct {
     BareImage     backdrop;           /* bare_window_backdrop's image */
     int           backdrop_w, backdrop_h;
     bool          no_snapshot;        /* BareWindowOptions.no_snapshot */
+    bool          prepared;           /* BareWindowOptions.prepared */
     char          beater_path[1024];  /* the Beater's snapshot; empty = off */
 #ifdef BARE_SCREEN_READER
     BareUia      *uia;                /* screen readers (UI Automation, AT-SPI) */
@@ -140,6 +141,7 @@ static void beater_show(const char *title, unsigned flags, uintptr_t parent) {
         app.beater_path[0] = 0;
         return;
     }
+    if (app.prepared) return;   /* the picture of the last frame is still saved at the end */
     int w = 0, h = 0;
     bool bgra = false;
     void *pixels = bare__beater_load(app.beater_path, &w, &h, &bgra);
@@ -225,12 +227,24 @@ void bare_prepare(void) {
 
 bool bare_window_with_(const BareWindowOptions *o) {
     unsigned flags = (o->transparent ? BARE_WINDOW_TRANSPARENT : 0) | (o->frameless ? BARE_WINDOW_FRAMELESS : 0);
-    if (!app.open) app.zoom = o->zoom > 0 ? o->zoom : 1, app.no_snapshot = o->no_snapshot;
+    if (!app.open) app.zoom = o->zoom > 0 ? o->zoom : 1, app.no_snapshot = o->no_snapshot, app.prepared = o->prepared;
     if (!window_open(o->width > 0 ? o->width : 1280, o->height > 0 ? o->height : 800, o->title, flags, o->parent)) return false;
     if ((o->min_width > 0 || o->min_height > 0) && app.platform.set_min_size)
         app.platform.set_min_size(app.platform.self, (int)(o->min_width * app.zoom + 0.5f),
                                   (int)(o->min_height * app.zoom + 0.5f));
     return true;
+}
+
+static void end_frame(void);
+
+void bare_window_start(void) {
+    if (!app.open || !app.prepared) return;
+    if (app.in_frame) end_frame();
+    app.prepared = false;
+    app.dirty = true;
+    app.start = app.platform.time(app.platform.self) - app.time;
+    app.platform.window_size(app.platform.self, &app.width, &app.height, &app.scale);   /* the display can be different now */
+    app.width /= app.zoom, app.height /= app.zoom, app.scale *= app.zoom;
 }
 
 void bare_window_minimize(void) { if (app.open && app.platform.minimize) app.platform.minimize(app.platform.self); }
@@ -379,7 +393,7 @@ static void end_frame(void) {
         app.text_input = ti;
         app.text_rect = caret;
     }
-    if (!app.shown) {
+    if (!app.shown && !app.prepared) {
         app.platform.show_window(app.platform.self);   /* no blank flash before the first frame */
         app.shown = true;
     }

@@ -485,6 +485,7 @@ struct BareContext {
     BareDrawList  list;
 
     float         width, height, scale;
+    bool          resized;          /* the window has a new size in this frame: places and sizes go there at once */
     double        time;
     uint64_t      frame_index;
     bool          in_frame;

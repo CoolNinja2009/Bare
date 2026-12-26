@@ -1405,9 +1405,13 @@ typedef struct BareWindowOptions {
      * cache folder, so apps that show private things (a password manager, a chat) turn it off here. BARE_BEATER=0
      * turns it off for any app. */
     bool no_snapshot;
+    /* The window stays hidden, without a start picture, until bare_window_start(). For a process that gets ready before the
+     * user asks for it: frames before that call draw as usual, so shaders and glyphs are ready, and nobody sees them. */
+    bool prepared;
 } BareWindowOptions;
 #define bare_window_with(...) bare_window_with_(&(BareWindowOptions){ __VA_ARGS__ })
 bool  bare_window_with_(const BareWindowOptions *options);
+void bare_window_start(void);     /* a window opened with .prepared: its next frame shows it. bare_time() did not run while it waited */
 void  bare_window_minimize(void);
 void  bare_window_maximize(void);       /* toggles between maximised and restored */
 bool  bare_window_maximized(void);
