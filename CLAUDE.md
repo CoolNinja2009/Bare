@@ -161,6 +161,11 @@ then update `bench/README.md` and the **Optimizations** list below. Keep `docs/G
 
 ## Current status
 
+**2026-12-26: a window that the CPU draws (branch `cpu-window`).** `bare_window_cpu(true)` draws with `soft.c` and closes the GPU
+device, or makes none when it is called before the window opens. A canvas wakes the device for 4 seconds. Windows ignores GDI in a
+window that had a flip swap chain, so after a live change the pictures go to a child window (`picture_pane` of the platform).
+`bare_set_corner_limit` limits the corner radius. Limits: Windows only; the call does nothing on other systems.
+
 **2026-12-26: fast start (branch `fast-start`, ARCHITECTURE §15).** `soft.c` draws the first frames on the CPU while a
 thread makes the GPU device (`init_early`, `pending`), with the row work shared between threads. `bare_window_early`,
 `.prepared` + `bare_window_start`, `.maximized` and `bare_window_set_size`. Tests: `test_soft.c`. `BARE_SOFT=0|only`.
