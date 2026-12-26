@@ -49,6 +49,33 @@ static int char_class(const BareText *t, int g) {
     return CH_OTHER;
 }
 
+/* Chinese, Japanese and Korean have no spaces between words: a line may break before or after any of their characters
+ * (not before a closing mark, nor after an opening one). */
+static bool wide_char(uint32_t c) {
+    return (c >= 0x2E80 && c <= 0xA4CF) || (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0xF900 && c <= 0xFAFF) ||
+           (c >= 0xFE30 && c <= 0xFE4F) || (c >= 0xFF01 && c <= 0xFFE6) || (c >= 0x20000 && c <= 0x3FFFF);
+}
+
+static bool one_of(uint32_t c, const char *set) {
+    for (int i = 0, n = (int)strlen(set); i < n;)
+        if (bare__utf8_decode(set, n, &i) == c) return true;
+    return false;
+}
+
+static bool break_before(const BareText *t, int g) {
+    if (g <= 0) return false;
+    int a = (int)t->glyphs[g - 1].cluster, b = (int)t->glyphs[g].cluster;
+    if ((unsigned char)t->str[a] < 0xE2 && (unsigned char)t->str[b] < 0xE2) return false;
+    uint32_t before = bare__utf8_decode(t->str, t->len, &a), after = bare__utf8_decode(t->str, t->len, &b);
+    if (after <= ' ' || before <= ' ' || !(wide_char(before) || wide_char(after))) return false;
+    return !one_of(after, "\xE3\x80\x81\xE3\x80\x82\xE3\x80\x89\xE3\x80\x8B\xE3\x80\x8D\xE3\x80\x8F\xE3\x80\x91\xE3\x80\x95"   /* 、。〉》」』】〕 */
+                          "\xEF\xBC\x8C\xEF\xBC\x8E\xEF\xBC\x9A\xEF\xBC\x9B\xEF\xBC\x81\xEF\xBC\x9F\xEF\xBC\x89\xEF\xBC\xBD\xEF\xBD\x9D"   /* ，．：；！？）］｝ */
+                          "\xEF\xBC\x85\xE3\x83\xBC\xE3\x80\x85\xE2\x80\xA6\xE2\x80\x9D\xE2\x80\x99"                          /* ％ー々…”’ */
+                          ",.:;!?)]}%") &&
+           !one_of(before, "\xE3\x80\x88\xE3\x80\x8A\xE3\x80\x8C\xE3\x80\x8E\xE3\x80\x90\xE3\x80\x94"                         /* 〈《「『【〔 */
+                           "\xEF\xBC\x88\xEF\xBC\xBB\xEF\xBD\x9B\xE2\x80\x9C\xE2\x80\x98([{");                                     /* （［｛“‘ */
+}
+
 static float align_t(BareAlign al) {
     return al == BARE_CENTER ? 0.5f : al == BARE_END ? 1.0f : 0.0f;
 }
@@ -135,6 +162,21 @@ static void tab_stops(BareContext *ctx, BareText *t, int tab_size) {
     }
 }
 
+/* Glyph g is missing in `face`: from a fallback, if one has it. `end`: where its run ends. */
+static void other_face(BareContext *ctx, BareText *t, int g, BareFont face, float size, int end) {
+    int at = (int)t->glyphs[g].cluster;
+    BareShapedGlyph found = t->glyphs[g];
+    BareFont from = bare__font_fallback(ctx, face, size, t->str + at, end - at, &found);
+    if (!from) return;
+    if (!t->gface) {
+        t->gface = bare__arena_alloc(&ctx->frame, sizeof *t->gface * (size_t)t->len, 16);
+        if (!t->gface) return;
+        memset(t->gface, 0, sizeof *t->gface * (size_t)t->len);
+    }
+    t->glyphs[g] = found;
+    t->gface[g] = from;
+}
+
 BareText *bare__text_runs(BareContext *ctx, const char *str, int len, const BareTextStyle *style,
                           const BareSpanIn *spans, int span_count) {
     BareText *t = bare__arena_alloc(&ctx->frame, sizeof *t, 16);
@@ -197,6 +239,7 @@ BareText *bare__text_runs(BareContext *ctx, const char *str, int len, const Bare
                  * and hit tests (which walk the advances) agree with what's drawn. */
                 for (int g = t->glyph_count; g < t->glyph_count + n; g++) {
                     t->glyphs[g].cluster += (uint32_t)a;
+                    if (t->glyphs[g].glyph == 0 && ctx->shared->fallback_count) other_face(ctx, t, g, f, runs[i].size, b);
                     if (runs[i].spacing != 0 && copy[t->glyphs[g].cluster] != '\n')
                         t->glyphs[g].advance += runs[i].spacing;
                     if (t->grun) t->grun[g] = (uint16_t)i;
@@ -220,6 +263,7 @@ BareText *bare__text_runs(BareContext *ctx, const char *str, int len, const Bare
             line += adv;
             word = 0;
         } else {
+            if (break_before(t, g)) word = 0;
             line += adv;
             word += adv;
             ink = line;
@@ -278,7 +322,7 @@ static void cut_line(BareText *t, BareTextLine *l, float width, bool always) {
     if (t->word_ellipsis && end < l->first + l->count) {
         int boundary = end;
         while (boundary > l->first && char_class(t, boundary - 1) != CH_SPACE &&
-               char_class(t, boundary - 1) != CH_HYPHEN) boundary--;
+               char_class(t, boundary - 1) != CH_HYPHEN && !break_before(t, boundary)) boundary--;
         if (boundary > l->first) {
             end = boundary;
             while (end > l->first && char_class(t, end - 1) == CH_SPACE) end--;
@@ -321,8 +365,8 @@ static void line_metrics(BareText *t) {
     t->height = t->line_count ? y : t->line_height;
 }
 
-/* Greedy line breaking: at spaces (which hang off the end of a line) and
- * after hyphens; a word wider than the line breaks where it overflows. */
+/* Greedy line breaking: at spaces (which hang off the end of a line), after
+ * hyphens and between Chinese characters; a word wider than the line breaks where it overflows. */
 void bare__text_wrap(BareContext *ctx, BareText *t, float width) {
     int n = t->glyph_count;
     t->line_count = 0;
@@ -347,6 +391,7 @@ void bare__text_wrap(BareContext *ctx, BareText *t, float width) {
             x += adv;
             continue;
         }
+        if (g > start && break_before(t, g)) brk = g;
         bool skipped_word = false;
         while (x + adv > limit && g > start) {
             if (brk > start) {
@@ -421,7 +466,8 @@ typedef struct Pen {
     int *seg_at; BareColorF *seg_color; int seg_count;
 } Pen;
 
-static void put_glyph(Pen *p, const BareShapedGlyph *sg, int run, bool blank, BareColorF color) {
+/* `other`: the glyph's fallback face + 1, or 0. */
+static void put_glyph(Pen *p, const BareShapedGlyph *sg, int run, BareFont other, bool blank, BareColorF color) {
     BareContext *ctx = p->ctx;
     float x = p->x + sg->x_offset * p->k;
     p->x += sg->advance * p->k;
@@ -434,7 +480,14 @@ static void put_glyph(Pen *p, const BareShapedGlyph *sg, int run, bool blank, Ba
         if (sub == SUBPIXELS) { sub = 0; x += 1; }
     }
     float px = p->t->runs[run].size * ctx->scale;   /* rasterized at physical size */
-    const BareGlyphSlot *s = bare__glyph_get(ctx, p->handles[run], p->faces[run], sg->glyph, px, sub);
+    void *handle = p->handles[run];
+    BareFont face = p->faces[run];
+    if (other) {
+        face = other - 1;
+        handle = bare__font_handle(ctx, &face);
+        if (!handle) return;
+    }
+    const BareGlyphSlot *s = bare__glyph_get(ctx, handle, face, sg->glyph, px, sub);
     if (!s) { ctx->text_redraw = ctx->text_redraw || ctx->shared->atlas_full; return; }
     if (s->w <= 0 || s->h <= 0) return;
     if (p->seg_count == 0 || !same_color(p->seg_color[p->seg_count - 1], color)) {
@@ -556,14 +609,14 @@ void bare__text_emit(BareContext *ctx, const BareText *t, BareRect r, float vsca
             for (int g = line->first; g < line->first + line->count; g++) {   /* spaces and controls draw nothing */
                 int run = run_of(t, g);
                 BareColorF c = t->runs[run].color.a ? color_f(t->runs[run].color, opacity) : color;
-                put_glyph(&p, &t->glyphs[g], run, (unsigned char)t->str[t->glyphs[g].cluster] <= ' ', c);
+                put_glyph(&p, &t->glyphs[g], run, t->gface ? t->gface[g] : 0, (unsigned char)t->str[t->glyphs[g].cluster] <= ' ', c);
             }
             if (line->cut && ell_font) {
                 void *h0 = p.handles[0];
                 BareFont f0 = p.faces[0];
                 p.handles[0] = ell_font;
                 p.faces[0] = ell_face;
-                for (int g = 0; g < t->ell_count; g++) put_glyph(&p, &t->ell[g], 0, false, color);
+                for (int g = 0; g < t->ell_count; g++) put_glyph(&p, &t->ell[g], 0, 0, false, color);
                 p.handles[0] = h0;
                 p.faces[0] = f0;
             }

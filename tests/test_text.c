@@ -6,16 +6,19 @@
 #include "bare.h"
 #include "bare/bare_core.h"
 #include "internal.h"
+#include <stdlib.h>
 #include <string.h>
 
 /* ---- a fake font: every character is 0.5 em wide; glyphs are solid boxes ---- */
 
 static int fake_rasters;
 static unsigned char fake_pixels[256 * 256];
+static char latin_only[1];                  /* the handle of a font without anything above U+00FF ("LATN") */
 static float fake_glyph_scale = 1.0f;   /* bigger glyph boxes to fill the atlas */
 
 static void *fake_load(const BareAllocator *a, const void *data, int size) {
     (void)a;
+    if (size >= 4 && memcmp(data, "LATN", 4) == 0) return latin_only;
     return size >= 4 && memcmp(data, "FAKE", 4) == 0 ? (void *)fake_pixels : NULL;
 }
 static void fake_metrics(void *f, float px, float *ascent, float *descent, float *gap) {
@@ -25,12 +28,11 @@ static void fake_metrics(void *f, float px, float *ascent, float *descent, float
     *gap = 0;
 }
 static int fake_shape(void *f, float px, const char *s, int len, BareShapedGlyph *out, int cap) {
-    (void)f;
     int n = 0, i = 0;
     while (i < len && n < cap) {
         int at = i;
         uint32_t cp = bare__utf8_decode(s, len, &i);
-        out[n] = (BareShapedGlyph){ cp, cp == '\n' ? 0 : 0.5f * px, 0, 0, (uint32_t)at };
+        out[n] = (BareShapedGlyph){ f == latin_only && cp > 0xFF ? 0 : cp, cp == '\n' ? 0 : (cp > 0x2E80 && f != latin_only ? 1 : 0.5f) * px, 0, 0, (uint32_t)at };
         n++;
     }
     return n;
@@ -749,6 +751,100 @@ TEST(text_shadow_draws_first_moved_and_blurred) {
     CHECK_NEAR(sh->color.a, 128 / 255.0f, 1e-3);
 }
 
+/* ---- fallback fonts ------------------------------------------------------------ */
+
+static int mapped, unmapped;
+static const void *fake_map(const char *path, size_t *size) {
+    if (strcmp(path, "cjk") != 0) return NULL;
+    mapped++;
+    *size = 4;
+    return "FAKE";
+}
+static void fake_unmap(const void *data, size_t size) { (void)data; (void)size; unmapped++; }
+
+/* A context whose `fake` font has Latin only. */
+static void fresh_latin(void) {
+    if (ctx) bare_ctx_destroy(ctx);
+    BareConfig cfg;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.fonts = &fake_backend;
+    cfg.map_file = fake_map;
+    cfg.unmap_file = fake_unmap;
+    ctx = bare_ctx_create(&cfg);
+    bare_ctx_set_log(ctx, capture_log, NULL);
+    bare_ctx_make_current(ctx);
+    fake = bare_font_from_memory("LATN", 4);
+    mapped = unmapped = log_count = 0;
+}
+
+TEST(fallback_font_loads_on_the_first_missing_character) {
+    fresh_latin();
+    BareFont gone = bare_font_later("nothing"), cjk = bare_font_later("cjk");
+    CHECK(cjk != 0);
+    bare_font_add_fallback(gone);
+    bare_font_add_fallback(cjk);
+    begin(1);
+    BareText *t = wrap("abc", 100, false);
+    CHECK(t->gface == NULL && mapped == 0);
+    t = wrap("a\xE4\xB8\xAD" "b\n", 100, false);   /* a 中 b */
+    CHECK(mapped == 1 && log_count == 1);               /* the missing file is told once */
+    CHECK(t->glyph_count == 4);
+    CHECK(t->gface && t->gface[0] == 0 && t->gface[1] == cjk + 1 && t->gface[2] == 0 && t->gface[3] == 0);
+    CHECK(t->glyphs[1].glyph == 0x4E2D && t->glyphs[1].cluster == 1);
+    CHECK_NEAR(t->lines[0].width, 20, 0.01f);            /* the fallback's own width */
+    CHECK_NEAR(t->lines[0].h, 13, 0.01f);                /* and the line's height as it was */
+    t = wrap("\xE4\xB8\xAD", 100, false);
+    CHECK(mapped == 1 && log_count == 1);
+    bare_ctx_end(ctx, NULL);
+    int n = 0;
+    unsigned char *px = bare_text_pixels("\xE4\xB8\xAD", fake, 10, &n, NULL, NULL, NULL, NULL);
+    CHECK(px != NULL && n > 0);
+    free(px);
+    bare_ctx_destroy(ctx);
+    ctx = NULL;
+    CHECK(unmapped == 1);
+}
+
+TEST(fallback_draws_with_its_own_face_and_weight) {
+    fresh_latin();
+    BareFont cjk = bare_font_later("cjk"), bold = bare_font_later("cjk");
+    bare_font_add_face(cjk, bold, BARE_BOLD, false);
+    bare_font_add_fallback(cjk);
+    begin(1);
+    BareTextStyle st = { .font = fake, .size = 10, .weight = BARE_BOLD };
+    BareText *t = bare__text_new(ctx, "\xE4\xB8\xAD", 3, &st);
+    CHECK(t->gface && t->gface[0] == cjk + 1);           /* `fake` has no bold, so nothing says bold here */
+    bare_font_add_face(fake, bare_font_from_memory("LATN", 4), BARE_BOLD, false);
+    t = bare__text_new(ctx, "\xE4\xB8\xAD", 3, &st);
+    CHECK(t->gface && t->gface[0] == bold + 1);
+    bare_text("\xE4\xB8\xAD", .font = fake, .size = 10);
+    const BareDrawList *l = bare_ctx_end(ctx, NULL);
+    int glyphs = 0;
+    for (int i = 0; i < l->cmd_count; i++)
+        if (l->cmds[i].kind == BARE_CMD_TEXT) glyphs += l->cmds[i].as.text.count;
+    CHECK(glyphs == 1);
+}
+
+TEST(chinese_wraps_between_characters) {
+    fresh_latin();
+    bare_font_add_fallback(bare_font_later("cjk"));
+    begin(1);
+    /* 中中中。中 at three characters a line: the full stop doesn't start a line */
+    const char *z = "\xE4\xB8\xAD";
+    char s[64];
+    snprintf(s, sizeof s, "%s%s%s\xE3\x80\x82%s", z, z, z, z);
+    BareText *t = wrap(s, 30, false);
+    CHECK(t->line_count == 2);
+    CHECK(t->lines[0].count == 2);
+    CHECK(t->lines[1].count == 3);
+    CHECK_NEAR(t->min_word, 20, 0.01f);
+    snprintf(s, sizeof s, "ab cd%s%s", z, z);            /* the line fills up before the Chinese part breaks */
+    t = wrap(s, 36, false);
+    CHECK(t->line_count == 2);
+    CHECK(t->lines[0].count == 6);
+    bare_ctx_end(ctx, NULL);
+}
+
 int main(void) {
     RUN(utf8_valid_sequences);
     RUN(utf8_invalid_bytes_become_replacement_characters);
@@ -791,6 +887,9 @@ int main(void) {
     RUN(weight_and_italic_pick_the_family_face);
     RUN(spans_make_runs_in_one_flow);
     RUN(text_shadow_draws_first_moved_and_blurred);
+    RUN(fallback_font_loads_on_the_first_missing_character);
+    RUN(fallback_draws_with_its_own_face_and_weight);
+    RUN(chinese_wraps_between_characters);
     if (ctx) bare_ctx_destroy(ctx);
     return test_report();
 }

@@ -321,6 +321,9 @@ typedef struct BareConfig {
     BareAllocator allocator;       /* zero = libc */
     size_t frame_arena_block;      /* zero = 256 KB */
     const BareFontBackend *fonts;  /* NULL = stb_truetype */
+    /* Read-only views of files for bare_font_later (only the pages in use take memory). NULL: files are read whole. */
+    const void *(*map_file)(const char *path, size_t *size);
+    void        (*unmap_file)(const void *data, size_t size);
 } BareConfig;
 
 BareContext *bare_ctx_create(const BareConfig *config);   /* config may be NULL */

@@ -394,6 +394,13 @@ BareFont  bare_font_from_memory(const void *data, int size);      /* data must o
 void      bare_font_add_face(BareFont family, BareFont face, int weight, bool italic);
 /* The font of everything that names none, in all windows (0: Inter again). Where it can't be read, Inter stands in. */
 void      bare_font_set_default(BareFont font);
+/* A font whose file is opened when a text first needs it; until then it costs nothing. Text in it that can't be read
+ * is drawn in the default font. */
+BareFont  bare_font_later(const char *path);
+/* Characters a font lacks are taken from these, first one first, in all texts, fields and windows (CSS: the rest of
+ * the font-family list). The weight is matched in the fallback's own family. Up to 16.
+ *     bare_font_add_fallback(bare_font_later("C:/Windows/Fonts/msyh.ttc")); */
+void      bare_font_add_fallback(BareFont font);
 BareImage bare_image_load(const char *path);                      /* PNG, JPEG, BMP, GIF, TGA; 0 on failure */
 BareImage bare_image_from_pixels(int width, int height, const void *rgba8);  /* pixels are copied */
 /* Text into memory, as canvas 2D's fillText (for atlases and canvases): one line

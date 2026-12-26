@@ -5,7 +5,8 @@
  * face the family has (CSS font matching). The built-in faces have fixed ids:
  * 0 is Inter Regular (the default), 1 JetBrains Mono (BARE_MONO), then Inter's
  * SemiBold, Bold, Italic and Bold Italic and the mono's Bold. They load on
- * first use.
+ * first use. A character its face lacks (glyph 0) comes from the fallbacks,
+ * at the same weight and size on the same baseline.
  *
  * Glyphs are rasterized at physical size (sharp at any DPI) with three
  * horizontal sub-pixel positions, cached by (face, glyph, size, position) and
@@ -73,6 +74,49 @@ static void *load_builtin(BareContext *ctx, BareFont id) {
     return f->handle;
 }
 
+static void *read_file(BareContext *ctx, const char *path, size_t *size) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return NULL;
+    long n = -1;
+    void *data = NULL;
+    if (fseek(fp, 0, SEEK_END) == 0) n = ftell(fp);
+    if (n > 0 && n < (64L << 20) && fseek(fp, 0, SEEK_SET) == 0) {
+        data = bare__alloc(&ctx->alloc, (size_t)n);
+        if (data && fread(data, 1, (size_t)n, fp) != (size_t)n) {
+            bare__free(&ctx->alloc, data, (size_t)n);
+            data = NULL;
+        }
+    }
+    fclose(fp);
+    *size = data ? (size_t)n : 0;
+    return data;
+}
+
+/* A bare_font_later font on its first use; tried once. */
+static void *load_later(BareContext *ctx, BareFontRec *f) {
+    const void *data;
+    size_t size = 0;
+    if (ctx->shared->map_file) data = f->mapped = ctx->shared->map_file(f->path, &size);
+    else data = f->owned = read_file(ctx, f->path, &size);
+    if (f->mapped) f->mapped_size = size;
+    else f->owned_size = size;
+    if (data && size < (size_t)1 << 30) f->handle = bare__font_backend(ctx)->load(&ctx->alloc, data, (int)size);
+    if (!f->handle) {
+        f->failed = true;
+        bare__log(ctx, "bare_font_later: can't read \"%s\"", f->path);
+    }
+    bare__free(&ctx->alloc, f->path, f->path_size);
+    f->path = NULL;
+    return f->handle;
+}
+
+/* This face alone, loaded on first use; NULL when it can't be read. */
+static void *face_handle(BareContext *ctx, BareFont f) {
+    BareFontRec *r = &ctx->shared->fonts[f];
+    if (r->handle || r->failed) return r->handle;
+    return r->path ? load_later(ctx, r) : f < BARE__FONT_BUILTIN ? load_builtin(ctx, f) : NULL;
+}
+
 /* The backend's handle for a face, loading a built-in one on first use. A
  * face that can't load stands in with its family's root, then the default. */
 void *bare__font_handle(BareContext *ctx, BareFont *id) {
@@ -80,12 +124,10 @@ void *bare__font_handle(BareContext *ctx, BareFont *id) {
     BareFont f = *id ? *id : ctx->shared->font_default;
     for (int tries = 0; tries < 3; tries++) {
         if (f >= (BareFont)ctx->shared->font_count || !ctx->shared->fonts[f].alive) f = 0;
-        BareFontRec *r = &ctx->shared->fonts[f];
-        void *h = r->handle;
-        if (!h && !r->failed && f < BARE__FONT_BUILTIN) h = load_builtin(ctx, f);
+        void *h = face_handle(ctx, f);
         if (h) { *id = f; return h; }
         if (f == 0) break;
-        f = r->family != f ? r->family : 0;
+        f = ctx->shared->fonts[f].family != f ? ctx->shared->fonts[f].family : 0;
     }
     *id = 0;
     return NULL;
@@ -153,21 +195,67 @@ BareFont bare_font_from_memory(const void *data, int size) {
 BareFont bare_font_load(const char *path) {
     BareContext *ctx = bare_ctx_current();
     if (!ctx) { bare__log(NULL, "bare_font_load called before bare_window"); return 0; }
-    FILE *fp = path ? fopen(path, "rb") : NULL;
-    if (!fp) { bare__log(ctx, "bare_font_load: can't open \"%s\"", path ? path : "(null)"); return 0; }
-    long size = -1;
-    if (fseek(fp, 0, SEEK_END) == 0) size = ftell(fp);
-    void *data = NULL;
-    if (size > 0 && size < (64L << 20) && fseek(fp, 0, SEEK_SET) == 0) {
-        data = bare__alloc(&ctx->alloc, (size_t)size);
-        if (data && fread(data, 1, (size_t)size, fp) != (size_t)size) {
-            bare__free(&ctx->alloc, data, (size_t)size);
-            data = NULL;
-        }
+    size_t size = 0;
+    void *data = path ? read_file(ctx, path, &size) : NULL;
+    if (!data) { bare__log(ctx, "bare_font_load: can't read \"%s\"", path ? path : "(null)"); return 0; }
+    return add_font(ctx, data, (int)size, data, size, path);
+}
+
+BareFont bare_font_later(const char *path) {
+    BareContext *ctx = bare_ctx_current();
+    if (!ctx) { bare__log(NULL, "bare_font_later called before bare_window"); return 0; }
+    if (!path || !path[0] || !fonts_reserve(ctx)) return 0;
+    size_t n = strlen(path) + 1;
+    char *copy = bare__alloc(&ctx->alloc, n);
+    if (!copy || !bare__grow(&ctx->alloc, (void **)&ctx->shared->fonts, &ctx->shared->font_cap, ctx->shared->font_count + 1,
+                             sizeof *ctx->shared->fonts)) {
+        bare__free(&ctx->alloc, copy, n);
+        return 0;
     }
-    fclose(fp);
-    if (!data) { bare__log(ctx, "bare_font_load: can't read \"%s\"", path); return 0; }
-    return add_font(ctx, data, (int)size, data, (size_t)size, path);
+    memcpy(copy, path, n);
+    BareFont id = (BareFont)ctx->shared->font_count++;
+    BareFontRec *f = &ctx->shared->fonts[id];
+    memset(f, 0, sizeof *f);
+    f->path = copy;
+    f->path_size = n;
+    f->alive = true;
+    f->family = id;
+    f->weight = 400;
+    return id;
+}
+
+/* ---- fallback -------------------------------------------------------------------- */
+
+void bare_font_add_fallback(BareFont font) {
+    BareContext *ctx = bare_ctx_current();
+    if (!ctx || !fonts_reserve(ctx)) { bare__log(NULL, "bare_font_add_fallback called before bare_window"); return; }
+    if (font >= (BareFont)ctx->shared->font_count || !ctx->shared->fonts[font].alive || font == 0) return;
+    if (ctx->shared->fallback_count == BARE__FALLBACKS) {
+        bare__log(ctx, "bare_font_add_fallback: %d fonts at most", BARE__FALLBACKS);
+        return;
+    }
+    ctx->shared->fallbacks[ctx->shared->fallback_count++] = font;
+}
+
+BareFont bare__font_fallback(BareContext *ctx, BareFont face, float px, const char *str, int len, BareShapedGlyph *g) {
+    if ((unsigned char)str[0] < 0x20 || len <= 0) return 0;   /* line breaks and tabs have no glyph anywhere */
+    int end = 0;
+    bare__utf8_decode(str, len, &end);
+    int weight = ctx->shared->fonts[face].weight;
+    bool italic = ctx->shared->fonts[face].italic;
+    for (int i = 0; i < ctx->shared->fallback_count; i++) {
+        BareFont want = ctx->shared->fallbacks[i], f = bare__font_face(ctx, want, weight, italic);
+        if (f == face) continue;
+        void *h = face_handle(ctx, f);
+        if (!h && f != want) h = face_handle(ctx, f = want);
+        if (!h) continue;
+        BareShapedGlyph one;
+        if (bare__font_backend(ctx)->shape(h, px, str, end, &one, 1) != 1 || one.glyph == 0) continue;
+        one.cluster = g->cluster;
+        *g = one;
+        return f + 1;
+    }
+    return 0;
 }
 
 void bare_font_set_default(BareFont font) {
@@ -212,6 +300,14 @@ unsigned char *bare_text_pixels(const char *text, BareFont font, float size, int
     BareShapedGlyph *g = malloc((size_t)len * sizeof *g);
     if (!g) return NULL;
     int n = fb->shape(h, size, text, len, g, len);
+    BareFont *from = NULL;                          /* as BareText.gface */
+    for (int i = 0; i < n && ctx->shared->fallback_count; i++) {
+        if (g[i].glyph) continue;
+        BareFont got = bare__font_fallback(ctx, font, size, text + g[i].cluster, len - (int)g[i].cluster, &g[i]);
+        if (got && !from) from = calloc((size_t)n, sizeof *from);
+        if (from) from[i] = got;
+        else if (got) g[i].glyph = 0;
+    }
     int x0 = 1 << 30, y0 = 1 << 30, x1 = -(1 << 30), y1 = -(1 << 30);
     float pen = 0;
     for (int pass = 0; pass < 2; pass++) {
@@ -226,7 +322,9 @@ unsigned char *bare_text_pixels(const char *text, BareFont font, float size, int
         for (int i = 0; i < n; i++) {
             float fx = floorf(pen);
             BareGlyphBitmap bm;
-            if (fb->rasterize(h, g[i].glyph, size, pen - fx, &bm) && bm.width > 0) {
+            BareFont own = from && from[i] ? from[i] - 1 : font;
+            void *gh = own == font ? h : bare__font_handle(ctx, &own);
+            if (fb->rasterize(gh, g[i].glyph, size, pen - fx, &bm) && bm.width > 0) {
                 int gx = (int)fx + bm.left + (int)lroundf(g[i].x_offset), gy = bm.top + (int)lroundf(g[i].y_offset);
                 if (pass == 0) {
                     if (gx < x0) x0 = gx;
@@ -248,6 +346,7 @@ unsigned char *bare_text_pixels(const char *text, BareFont font, float size, int
         }
         if (pass == 1) {
             free(g);
+            free(from);
             if (width) *width = w;
             if (height) *height = hh;
             if (x) *x = x0;
@@ -257,6 +356,7 @@ unsigned char *bare_text_pixels(const char *text, BareFont font, float size, int
         }
     }
     free(g);
+    free(from);
     if (advance) *advance = pen;
     return NULL;
 }
@@ -446,6 +546,8 @@ void bare__fonts_free(BareContext *ctx) {
         BareFontRec *f = &ctx->shared->fonts[i];
         if (f->handle) fb->unload(f->handle);
         bare__free(&ctx->alloc, f->owned, f->owned_size);
+        bare__free(&ctx->alloc, f->path, f->path_size);
+        if (f->mapped) ctx->shared->unmap_file(f->mapped, f->mapped_size);
     }
     bare__free(&ctx->alloc, ctx->shared->fonts, sizeof *ctx->shared->fonts * (size_t)ctx->shared->font_cap);
     bare__free(&ctx->alloc, ctx->shared->glyphs, sizeof *ctx->shared->glyphs * (size_t)ctx->shared->glyph_cap);

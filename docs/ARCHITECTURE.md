@@ -660,6 +660,9 @@ never needs a shader compiler; the `bare_shaders` CMake target regenerates them 
 - **Default font**: a Latin subset of Inter 4.1 Regular (SIL OFL), 36 KB, embedded at build time by
   `cmake/embed_file.cmake`, so `bare_text` works with no setup. `-DBARE_DEFAULT_FONT=OFF` drops it for size-critical
   builds (then text needs `bare_font_load`). `assets/fonts/README.md` has the subsetting recipe.
+- **Fallback**: a shaped glyph 0 is looked up again in the fonts of `bare_font_add_fallback`, at the run's weight, and
+  `BareText.gface` (allocated only then) keeps its face. Line metrics stay the run's own. Text without missing glyphs
+  pays one comparison per glyph.
 - **Font backend interface** (in `bare_core.h`, chosen with `BareConfig.fonts`), shaped so FreeType + HarfBuzz can
   replace stb_truetype without touching layout or emit:
 

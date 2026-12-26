@@ -133,6 +133,7 @@ if(BARE_BACKEND STREQUAL "SDL3")
         add_library(${name} STATIC
             src/bare.c
             src/place.c
+            src/filemap.c
             src/beater.c
             src/backend/sdl3/platform_sdl3.c
             src/backend/sdl3/sound_sdl3.c

@@ -3,6 +3,7 @@
 #include "bare/bare_backend.h"
 #include "backend/record.h"
 #include "beater.h"
+#include "filemap.h"
 #include "place.h"
 #include "backend/uia.h"
 #ifdef _WIN32
@@ -266,7 +267,11 @@ static void drop_window(Win *w) {
 /* The first window also starts the platform, the GPU device and what windows share. */
 static bool app_start(const BarePlatform *platform, void **target) {
     if (!(*target = app.renderer.init(platform))) return false;
-    if (!(app.root = bare_ctx_create(NULL))) return false;
+    BareConfig config;
+    memset(&config, 0, sizeof config);
+    config.map_file = bare__file_map;
+    config.unmap_file = bare__file_unmap;
+    if (!(app.root = bare_ctx_create(&config))) return false;
     app.start = app.platform.time(NULL);
     const char *capture = getenv("BARE_CAPTURE");
     /* BARE_CAPTURE: save frame BARE_CAPTURE_FRAMES (default 2) to a .bmp and quit. */

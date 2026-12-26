@@ -40,6 +40,10 @@ static BareContext *create(const BareConfig *config, BareShared *shared) {
         memset(shared, 0, sizeof *shared);
         shared->alloc = alloc;
         shared->font_backend = fonts;
+        if (config && config->map_file && config->unmap_file) {
+            shared->map_file = config->map_file;
+            shared->unmap_file = config->unmap_file;
+        }
         shared->theme = *bare_theme_dark();
 #ifdef __APPLE__
         shared->mac_keys = true;

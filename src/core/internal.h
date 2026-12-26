@@ -164,6 +164,7 @@ typedef struct BareText {
     BareShapedGlyph  ell[3]; int ell_count; /* the ellipsis (U+2026, or "..." if the font lacks it) */
     float            ell_w;
     BareShapedGlyph *glyphs; int glyph_count;
+    BareFont        *gface;                 /* each glyph's fallback face + 1, 0 = its run's; NULL: no fallback used */
     float            max_line;              /* widest line without wrapping */
     float            min_word;              /* widest run that can't be broken at a space or hyphen */
     BareTextLine    *lines;  int line_count;
@@ -174,6 +175,8 @@ typedef struct BareText {
 typedef struct BareFontRec {
     void   *handle;                         /* the backend's; NULL until loaded */
     void   *owned;  size_t owned_size;      /* file data read by bare_font_load */
+    const void *mapped; size_t mapped_size; /* file data from map_file */
+    char   *path;   size_t path_size;       /* bare_font_later: not opened yet */
     bool    alive, failed;
     BareFont family;                        /* the family's first face (itself for a root) */
     int16_t weight;                         /* 100..900 */
@@ -183,6 +186,7 @@ typedef struct BareFontRec {
 /* Built-in faces: 0 Inter Regular, 1 JetBrains Mono, Inter SemiBold, Bold,
  * Italic, Bold Italic, mono Bold. Loaded faces come after them. */
 #define BARE__FONT_BUILTIN 7
+#define BARE__FALLBACKS 16
 #ifdef BARE_HAS_DEFAULT_FONT
 extern const unsigned char bare__font_mono_data[], bare__font_mono_bold_data[], bare__font_sans_semibold_data[],
     bare__font_sans_bold_data[], bare__font_sans_italic_data[], bare__font_sans_bold_italic_data[];
@@ -202,6 +206,9 @@ uint32_t bare__utf8_decode(const char *s, int len, int *i);   /* advances *i; U+
 const BareFontBackend *bare__font_backend(const BareContext *ctx);
 void *bare__font_handle(BareContext *ctx, BareFont *id);       /* *id becomes the face that stood in; NULL: none */
 BareFont bare__font_face(BareContext *ctx, BareFont font, int weight, bool italic);   /* nearest face in the family */
+/* For a glyph 0 of `face`: shapes the character at str with the first fallback that has it. Returns that face + 1, or 0
+ * with *g unchanged. */
+BareFont bare__font_fallback(BareContext *ctx, BareFont face, float px, const char *str, int len, BareShapedGlyph *g);
 const BareGlyphSlot *bare__glyph_get(BareContext *ctx, void *font, BareFont id, uint32_t glyph, float px, int sub);
 BareText *bare__text_new(BareContext *ctx, const char *str, int len, const BareTextStyle *style);
 BareText *bare__text_runs(BareContext *ctx, const char *str, int len, const BareTextStyle *style,
@@ -422,6 +429,9 @@ typedef struct BareShared {
     const BareFontBackend *font_backend;
     BareFontRec   *fonts;   int font_count, font_cap;     /* [0] = the default font */
     BareFont font_default;          /* stands for font 0; 0 = the built-in one */
+    BareFont fallbacks[BARE__FALLBACKS]; int fallback_count;
+    const void *(*map_file)(const char *path, size_t *size);
+    void        (*unmap_file)(const void *data, size_t size);
     BareGlyphSlot *glyphs;  int glyph_cap, glyph_used;   /* open addressing by key */
     unsigned char *atlas;   int atlas_w, atlas_h;         /* R8 copy of the GPU atlas */
     uint32_t       atlas_id;                              /* texture id (an image id), 0 until used */

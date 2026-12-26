@@ -271,6 +271,11 @@ sharp at 150% and 200%. `BARE_MONO` is the built-in monospaced font (JetBrains M
 italic, and `.weight` picks the nearest one the way CSS does. Give a font you loaded more faces with
 `bare_font_add_face(family, face, BARE_BOLD, false)`.
 
+**Other scripts.** Characters a font lacks come from the fallback fonts, as with CSS's `font-family` list:
+`bare_font_add_fallback(bare_font_later("C:/Windows/Fonts/msyh.ttc"))` adds Chinese to every text and field.
+`bare_font_later` opens the file only when a text needs it, and maps it, so only the glyphs in use take memory.
+Lines break between Chinese, Japanese and Korean characters.
+
 **Mixed styles in one paragraph** (HTML's `<b>`, `<a>` and `<span>`): spans wrap together as one flow.
 
 ```c
