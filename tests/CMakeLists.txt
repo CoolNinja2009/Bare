@@ -73,3 +73,10 @@ endif()
 bare_add_shaders(test_spirv OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/generated/probe_shaders.h
                  SOURCES shaders/rt_probe.glsl shaders/compute_probe.glsl)
 add_test(NAME spirv COMMAND test_spirv)
+
+# The CPU renderer of the first frames, without a window or GPU.
+add_executable(test_soft test_soft.c ${PROJECT_SOURCE_DIR}/src/backend/sdl3/soft.c)
+target_include_directories(test_soft PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(test_soft PRIVATE ${BARE_SDL3_TARGET})
+target_compile_options(test_soft PRIVATE ${BARE_WARNINGS})
+add_test(NAME soft COMMAND test_soft)
