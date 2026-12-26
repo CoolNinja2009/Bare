@@ -100,6 +100,9 @@ typedef struct BarePlatform {
      * top first), drawn without the GPU, before the renderer claims the window. False, and the window stays
      * hidden, if the picture isn't the window's size or the platform can't. NULL if unsupported. */
     bool   (*show_picture)(void *self, const void *pixels, int width, int height, int pitch, bool bgra);
+    /* The GPU showed frames in this window, and show_picture shows the next ones: from here on they need a place of their own,
+     * because Windows ignores GDI in a window that had a flip model swap chain. False: the GPU's frames show again. NULL if unsupported. */
+    void   (*picture_pane)(void *self, bool on);
     int    (*monitors)(BareMonitorInfo *out, int max);
     /* The window's content, position and size, in the desktop's units. */
     void   (*rect)(void *self, int *x, int *y, int *w, int *h);

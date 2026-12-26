@@ -30,6 +30,7 @@ typedef struct SdlWindow {
     bool        backdrop_failed;
     int         backdrop_mode;     /* bare_window_backdrop_mode */
     int         backdrop_refresh;  /* ms */
+    HWND        pane;              /* picture_pane: a child as large as the window, which the mouse does not see */
 #endif
     struct SdlWindow *next;
 } SdlWindow;
@@ -198,6 +199,37 @@ static void hide_window(void *self) { SDL_HideWindow(((SdlWindow *)self)->window
 /* The Beater's picture through SDL's window surface (GDI on Windows, XShm / wl_shm, or SDL's own on macOS), then
  * the surface is dropped: the GPU device claims the window next and must find it free. The picture stays on screen
  * until the first GPU frame replaces it. */
+#ifdef _WIN32
+static LRESULT CALLBACK pane_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCHITTEST) return HTTRANSPARENT;      /* the window under it gets the mouse */
+    if (msg == WM_ERASEBKGND) return 1;
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+#endif
+
+static void picture_pane(void *self, bool on) {
+#ifdef _WIN32
+    SdlWindow *w = self;
+    HWND hwnd = hwnd_of(w);
+    if (!on || !hwnd) {
+        if (w->pane) DestroyWindow(w->pane);
+        w->pane = NULL;
+        return;
+    }
+    if (w->pane) return;
+    WNDCLASSW wc = { .lpfnWndProc = pane_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"BarePicture" };
+    RegisterClassW(&wc);      /* from the second time on it is there */
+    RECT rc;
+    GetClientRect(hwnd, &rc);
+    w->pane = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY, wc.lpszClassName, NULL, WS_CHILD | WS_CLIPSIBLINGS, 0, 0, rc.right, rc.bottom,
+                              hwnd, NULL, wc.hInstance, NULL);
+    /* below the other children (a preview of the system, a player), and shown by the first picture */
+    if (w->pane) SetWindowPos(w->pane, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+#else
+    (void)self, (void)on;
+#endif
+}
+
 static bool show_picture(void *self, const void *pixels, int width, int height, int pitch, bool bgra) {
     SdlWindow *w = self;
 #ifdef _WIN32
@@ -207,6 +239,12 @@ static bool show_picture(void *self, const void *pixels, int width, int height, 
         if (!GetClientRect(hwnd, &rc) || rc.right != width || rc.bottom != height) return false;
         SDL_ShowWindow(w->window);
         BITMAPINFO info = { .bmiHeader = { .biSize = sizeof(BITMAPINFOHEADER), .biWidth = width, .biHeight = -height, .biPlanes = 1, .biBitCount = 32 } };
+        if (w->pane) {
+            RECT pc;
+            hwnd = w->pane;
+            if (GetClientRect(hwnd, &pc) && (pc.right != width || pc.bottom != height))
+                SetWindowPos(hwnd, NULL, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+        }
         HDC dc = GetDC(hwnd);
         bool done = dc && SetDIBitsToDevice(dc, 0, 0, (DWORD)width, (DWORD)height, 0, 0, 0, (UINT)height, pixels, &info, DIB_RGB_COLORS) > 0;
         if (dc) ReleaseDC(hwnd, dc);
@@ -828,6 +866,7 @@ BarePlatform bare__sdl3_platform(void) {
         .open_window = open_window,
         .show_window = show_window,
         .show_picture = show_picture,
+        .picture_pane = picture_pane,
         .hide_window = hide_window,
         .close_window = close_window,
         .quit = quit,
