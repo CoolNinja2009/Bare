@@ -28,7 +28,7 @@ typedef struct SdlPlatform {
     char       *chosen;            /* the last answer's path, freed at the next poll */
     SDL_DialogFileFilter filters[16];
     char        filter_text[1024]; /* what `filters` point into: SDL reads them until the dialog closes */
-    bool        frameless;
+    bool        frameless, start_max;
     int       (*drag_query)(void *user, float x, float y);
     void       *drag_user;
     void      (*live)(void *user, const BareEvent *e);
@@ -90,6 +90,14 @@ static bool SDLCALL wallpaper_leave_hook(void *user, MSG *msg) {
 }
 #endif
 
+/* A size that fits on the display: a window from a larger display must not leave its title bar outside. */
+static void fit(SDL_DisplayID display, int *w, int *h) {
+    SDL_Rect r;
+    if (!SDL_GetDisplayUsableBounds(display, &r) || r.w <= 0 || r.h <= 0) return;
+    if (*w > r.w) *w = r.w;
+    if (*h > r.h) *h = r.h;
+}
+
 static bool open_window(void *self, int width, int height, const char *title, unsigned options) {
     (void)self;
 #ifdef _WIN32
@@ -112,7 +120,9 @@ static bool open_window(void *self, int width, int height, const char *title, un
     /* No SDL_WINDOW_TRANSPARENT: SDL's GPU API refuses to claim such a window. The renderer makes it see-through
      * after claiming it (see_through_mac.c), told by this property. */
     if (options & BARE_WINDOW_FRAMELESS) flags |= SDL_WINDOW_BORDERLESS;
-    sdl.window = SDL_CreateWindow(title ? title : "Bare", (int)(width * content), (int)(height * content), flags);
+    int w = (int)(width * content), h = (int)(height * content);
+    fit(SDL_GetPrimaryDisplay(), &w, &h);
+    sdl.window = SDL_CreateWindow(title ? title : "Bare", w, h, flags);
     if (!sdl.window) {
         SDL_Log("bare: SDL_CreateWindow failed: %s", SDL_GetError());
         return false;
@@ -132,6 +142,8 @@ static bool open_window(void *self, int width, int height, const char *title, un
 #endif
     }
     sdl.wake_event = SDL_RegisterEvents(1);
+    sdl.start_max = (options & BARE_WINDOW_MAXIMIZED) != 0;
+    if (sdl.start_max) SDL_MaximizeWindow(sdl.window);   /* a hidden window keeps this until it shows */
     return true;
 }
 
@@ -146,6 +158,10 @@ static bool show_picture(void *self, const void *pixels, int width, int height, 
     /* Plain GDI: an "accelerated" surface would make a D3D11 device first, the very wait this avoids. */
     SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
 #endif
+    if (sdl.start_max) {   /* it gets its size when it shows */
+        SDL_ShowWindow(sdl.window);
+        SDL_SyncWindow(sdl.window);
+    }
     SDL_Surface *surface = SDL_GetWindowSurface(sdl.window);
     bool ok = surface && surface->w == width && surface->h == height && SDL_LockSurface(surface);
     if (ok) {
@@ -494,6 +510,22 @@ static bool maximized(void *self) {
     return (SDL_GetWindowFlags(sdl.window) & SDL_WINDOW_MAXIMIZED) != 0;
 }
 
+static void set_size(void *self, int width, int height, bool max) {
+    (void)self;
+    SDL_DisplayID display = SDL_GetDisplayForWindow(sdl.window);
+    float content = SDL_GetDisplayContentScale(display);
+    if (content <= 0) content = 1;
+    int w = (int)(width * content), h = (int)(height * content), ow = 0, oh = 0;
+    fit(display, &w, &h);
+    SDL_GetWindowSize(sdl.window, &ow, &oh);
+    if (w != ow || h != oh) {
+        SDL_SetWindowSize(sdl.window, w, h);
+        SDL_SetWindowPosition(sdl.window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+    }
+    if (max) SDL_MaximizeWindow(sdl.window);
+    SDL_SyncWindow(sdl.window);
+}
+
 static void maximize(void *self) {
     if (maximized(self)) SDL_RestoreWindow(sdl.window);
     else SDL_MaximizeWindow(sdl.window);
@@ -640,6 +672,7 @@ BarePlatform bare__sdl3_platform(void) {
         .minimize = minimize,
         .maximize = maximize,
         .maximized = maximized,
+        .set_size = set_size,
         .set_min_size = set_min_size,
         .set_drag_query = set_drag_query,
         .set_live = set_live,

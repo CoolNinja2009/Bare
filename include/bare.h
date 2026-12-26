@@ -1395,6 +1395,7 @@ typedef struct BareWindowOptions {
     bool transparent;           /* alpha-composited (see bare_window_transparent) */
     bool frameless;
     int min_width, min_height;  /* logical pixels (0 = no limit) */
+    bool maximized;             /* opens maximized; width and height are the size after Restore */
     float zoom;                 /* everything this much bigger (0 = 1): 0.8 is the same layout in a window 80% the size */
     /* Another program's window to live inside (Windows: an HWND), filling it
      * and following its size; no title bar, never in the taskbar. A live
@@ -1411,10 +1412,16 @@ typedef struct BareWindowOptions {
 } BareWindowOptions;
 #define bare_window_with(...) bare_window_with_(&(BareWindowOptions){ __VA_ARGS__ })
 bool  bare_window_with_(const BareWindowOptions *options);
+/* The first part of bare_window_with, with the same options: the window and its start picture, without a wait for the GPU. For an app
+ * with setup of its own between the two calls. Between them, only calls that need no window work. */
+#define bare_window_early(...) bare_window_early_(&(BareWindowOptions){ __VA_ARGS__ })
+bool  bare_window_early_(const BareWindowOptions *options);
 void bare_window_start(void);     /* a window opened with .prepared: its next frame shows it. bare_time() did not run while it waited */
 void  bare_window_minimize(void);
 void  bare_window_maximize(void);       /* toggles between maximised and restored */
 bool  bare_window_maximized(void);
+/* A new size in the middle of the display, no larger than its work area. Before the window shows, so nobody sees it move. */
+void  bare_window_resize(int width, int height, bool maximized);
 void  bare_window_close(void);          /* as the close button: bare_frame returns false */
 /* A close guard, for an app with work that is not saved: while it is on, the
  * close button (and Alt+F4) does not close the window. bare_window_close_asked

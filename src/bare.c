@@ -62,6 +62,7 @@ static struct {
     int           backdrop_w, backdrop_h;
     bool          no_snapshot;        /* BareWindowOptions.no_snapshot */
     bool          prepared;           /* BareWindowOptions.prepared */
+    bool          early;              /* the window is there, the renderer is not */
     char          beater_path[1024];  /* the Beater's snapshot; empty = off */
 #ifdef BARE_SCREEN_READER
     BareUia      *uia;                /* screen readers (UI Automation, AT-SPI) */
@@ -154,8 +155,9 @@ static void beater_sink(void *user, const void *pixels, int width, int height, i
     bare__beater_save(app.beater_path, pixels, width, height, pitch, bgra);
 }
 
-static bool window_open(int width, int height, const char *title, unsigned flags, uintptr_t parent) {
-    if (app.open) return true;
+/* The window itself, with its start picture. It does not wait for the GPU. */
+static bool window_early(int width, int height, const char *title, unsigned flags, uintptr_t parent) {
+    if (app.open || app.early) return true;
     if (!(app.zoom > 0)) app.zoom = 1;
     app.platform = bare__sdl3_platform();
     app.renderer = bare__renderer();
@@ -168,6 +170,14 @@ static bool window_open(int width, int height, const char *title, unsigned flags
         return false;
     }
     beater_show(title, flags, parent);   /* while the GPU device is still being made */
+    app.early = true;
+    return true;
+}
+
+static bool window_open(int width, int height, const char *title, unsigned flags, uintptr_t parent) {
+    if (app.open) return true;
+    if (!window_early(width, height, title, flags, parent)) return false;
+    app.early = false;
     if (!app.renderer.init(app.renderer.self, &app.platform)) {
         app.platform.close_window(app.platform.self);
         return false;
@@ -225,10 +235,11 @@ void bare_prepare(void) {
     if (!app.open) (void)bare__renderer();   /* the renderer starts its device thread when it is made */
 }
 
-bool bare_window_with_(const BareWindowOptions *o) {
-    unsigned flags = (o->transparent ? BARE_WINDOW_TRANSPARENT : 0) | (o->frameless ? BARE_WINDOW_FRAMELESS : 0);
-    if (!app.open) app.zoom = o->zoom > 0 ? o->zoom : 1, app.no_snapshot = o->no_snapshot, app.prepared = o->prepared;
-    if (!window_open(o->width > 0 ? o->width : 1280, o->height > 0 ? o->height : 800, o->title, flags, o->parent)) return false;
+static bool window_with(const BareWindowOptions *o, bool (*open)(int, int, const char *, unsigned, uintptr_t)) {
+    unsigned flags = (o->transparent ? BARE_WINDOW_TRANSPARENT : 0) | (o->frameless ? BARE_WINDOW_FRAMELESS : 0) |
+                     (o->maximized ? BARE_WINDOW_MAXIMIZED : 0);
+    if (!app.open && !app.early) app.zoom = o->zoom > 0 ? o->zoom : 1, app.no_snapshot = o->no_snapshot, app.prepared = o->prepared;
+    if (!open(o->width > 0 ? o->width : 1280, o->height > 0 ? o->height : 800, o->title, flags, o->parent)) return false;
     if ((o->min_width > 0 || o->min_height > 0) && app.platform.set_min_size)
         app.platform.set_min_size(app.platform.self, (int)(o->min_width * app.zoom + 0.5f),
                                   (int)(o->min_height * app.zoom + 0.5f));
@@ -251,6 +262,16 @@ void bare_window_minimize(void) { if (app.open && app.platform.minimize) app.pla
 void bare_window_maximize(void) { if (app.open && app.platform.maximize) app.platform.maximize(app.platform.self); }
 bool bare_window_maximized(void) {
     return app.open && app.platform.maximized && app.platform.maximized(app.platform.self);
+}
+bool bare_window_with_(const BareWindowOptions *o) { return window_with(o, window_open); }
+bool bare_window_early_(const BareWindowOptions *o) { return window_with(o, window_early); }
+
+void bare_window_resize(int width, int height, bool maximized) {
+    if (!app.open || !app.platform.set_size || width <= 0 || height <= 0) return;
+    app.platform.set_size(app.platform.self, (int)(width * app.zoom + 0.5f), (int)(height * app.zoom + 0.5f), maximized);
+    app.platform.window_size(app.platform.self, &app.width, &app.height, &app.scale);
+    app.width /= app.zoom, app.height /= app.zoom, app.scale *= app.zoom;
+    app.dirty = true;
 }
 bool bare_ray_tracing(void) {
     return app.open && app.renderer.ray_tracing && app.renderer.ray_tracing(app.renderer.self);

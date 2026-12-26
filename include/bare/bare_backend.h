@@ -18,7 +18,7 @@ typedef enum BareNativeKind {
     BARE_NATIVE_HWND = 2          /* Windows: the window's HWND */
 } BareNativeKind;
 
-enum { BARE_WINDOW_TRANSPARENT = 1, BARE_WINDOW_FRAMELESS = 2 };
+enum { BARE_WINDOW_TRANSPARENT = 1, BARE_WINDOW_FRAMELESS = 2, BARE_WINDOW_MAXIMIZED = 4 };
 
 typedef struct BarePlatform {
     void *self;
@@ -53,6 +53,7 @@ typedef struct BarePlatform {
     void   (*minimize)(void *self);
     void   (*maximize)(void *self);                          /* toggles maximised / restored */
     bool   (*maximized)(void *self);
+    void   (*set_size)(void *self, int width, int height, bool maximized);   /* logical pixels, in the middle of the display */
     void   (*set_min_size)(void *self, int width, int height);   /* logical pixels */
     /* Frameless windows: the platform asks what's at a point of the window
      * (logical pixels) when the mouse is there: 1 = an area that moves the
