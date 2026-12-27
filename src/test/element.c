@@ -66,7 +66,7 @@ static bool role_behind(BareRead *r, BareCommandKind kind, const char *from, con
     while (number < to && digit(*number)) number++;
     if (r->tok.kind == BARE_TOK_WORD && number == to && kind == BARE_CMD_EXPECT) {   /* 3 list-item */
         char text[sizeof r->repair[0].text];
-        if (to - from < 10) {
+        if (to - from < 10 && !bare__is_word(&r->before, "in")) {   /* in 0 list: count would be of the first element, not of this one */
             snprintf(text, sizeof text, "%scount %.*s", before, (int)(to - from), from);
             bare__read_repair(r, from, to, text);
         }

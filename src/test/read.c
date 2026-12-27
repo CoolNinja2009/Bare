@@ -103,8 +103,16 @@ const char *bare__find_state(const char *s, const char *end) {
     return NULL;
 }
 
+/* 0 as count takes it: 00 and -0 too. With what may be around it: '0' and "0," lose that in a repair. */
+static bool zero(const char *s, const char *to) {
+    while (s < to && !alnum(*s)) s++;
+    while (to > s && !alnum(to[-1])) to--;
+    for (const char *c = s; c < to; c++) if (*c != '0') return false;
+    return s < to;
+}
+
 bool bare__must_be_gone(const BareRead *r) {
-    bool quoted = false;
+    bool quoted = false, counts = false, none = false;
     for (const char *s = r->begin; s < r->end;) {
         if (*s == '"') quoted = !quoted;
         if (space(*s) || *s == '"') { s++; continue; }
@@ -118,8 +126,10 @@ bool bare__must_be_gone(const BareRead *r) {
         if (is && (!strcmp(is, "gone") || !strcmp(is, "absent"))) return true;
         BareWant want = bare__want_of(&t);                         /* also in quotes: a repair may take them off */
         if (want == BARE_WANT_GONE || want == BARE_WANT_ABSENT || (!h && !quoted && bare__negates(t.from, t.to))) return true;
+        counts = counts || want == BARE_WANT_COUNT || (is && !strcmp(is, "count"));
+        none = none || zero(t.from, t.to);
     }
-    return false;
+    return counts && none;   /* count 0 passes with nothing there too. Wherever the two are: a repair may bring them together */
 }
 
 /* ---- errors ----------------------------------------------------------------- */

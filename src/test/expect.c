@@ -117,6 +117,9 @@ static bool state_first(BareRead *r) {
             on = bare__read_next(&ahead);
         }
     }
+    /* count list "x" 1: the lists, or what is in the list? */
+    if (want == BARE_WANT_COUNT && state.to == t.to && on && ahead.tok.kind != BARE_TOK_END)
+        return bare__read_wrong(r, "count goes after the element that is counted, and its number after it"), true;
     if (h && !h->right[0]) {
         bare__read_wrong(r, "leave out \"%s\"", bare__shown(what, state.from, state.to));
         bare__read_cut(r, state.from, state.to);

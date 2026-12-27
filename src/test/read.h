@@ -58,7 +58,8 @@ BareWant    bare__want_of(const BareToken *t);     /* 0: none */
 int         bare__role_of(const BareToken *t);      /* 0: a box, -1: none */
 /* The first word of s, outside double quotes, that is a state, a misspelled one or means one ("hidden", "visible"). NULL: none. */
 const char *bare__find_state(const char *s, const char *end);
-/* The command says that something isn't there. Then a name, role or ID that a repair guesses wrong would pass, so it guesses none. */
+/* The command says that something isn't there: gone, absent, count 0, or what means them. Then a name, role or ID that a repair guesses
+ * wrong would pass, so it guesses none. */
 bool        bare__must_be_gone(const BareRead *r);
 const char *bare__trim(const char *s, const char *end);     /* end without the spaces before it */
 

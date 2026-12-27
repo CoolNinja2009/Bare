@@ -306,9 +306,11 @@ static bool unknown_command(BareRead *r) {
             char text[sizeof r->repair[0].text];
             bare__read_replace(r, t.from, t.to, "click");
             if (r->end - t.to > 150) return false;
-            snprintf(text, sizeof text, "expect%.*s checked", (int)(r->end - t.to), t.to);
+            /* check on checkbox "x": that on goes with check. An expect loses no other on, which may be a state */
+            const char *rest = on && bare__is_word(&ahead.tok, "on") ? ahead.tok.to : t.to;
+            snprintf(text, sizeof text, "expect%.*s checked", (int)(r->end - rest), rest);
             bare__read_replace(r, t.from, r->end, text);
-            if (r->repairs == 2) r->repair[1].means_to = t.to;
+            if (r->repairs == 2) r->repair[1].means_to = rest;
             return false;
         }
         BareHint only = *h;
