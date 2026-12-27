@@ -23,6 +23,7 @@ typedef struct BareSeen {
     bool        password;
     bool        text;               /* a bare_text, not a box */
     bool        field;              /* a bare_input or bare_editor: .label names it, not .a11y.label */
+    bool        own;                /* a part Bare made, like a scrollbar */
     float       now, min, max;
     const char *file; int line;     /* where the app declared it */
     int         hit;                /* index in ctx->hits */

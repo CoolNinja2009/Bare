@@ -293,6 +293,15 @@ bool bare_is_file(const char *path) {
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+bool bare_current_folder(char *out, int cap) {
+    DWORD n = GetCurrentDirectoryW(0, NULL);
+    wchar_t *path = n ? malloc(n * sizeof *path) : NULL;
+    DWORD got = path ? GetCurrentDirectoryW(n, path) : 0;
+    bool ok = got && got < n && WideCharToMultiByte(CP_UTF8, 0, path, -1, out, cap, NULL, NULL) > 0;
+    free(path);
+    return ok;
+}
+
 bool bare_make_folder(char *out, int cap) {
     wchar_t temp[MAX_PATH + 2], full[MAX_PATH + 2], path[MAX_PATH + 64];
     DWORD n = GetTempPathW(MAX_PATH + 2, temp), m = n ? GetFullPathNameW(temp, MAX_PATH + 2, full, NULL) : 0;

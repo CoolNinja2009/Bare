@@ -2,22 +2,28 @@
  *
  *     BARE_TEST          the script file; anything in it also means headless (headless.h)
  *     BARE_TEST_REPORT   the report file; without it nothing here does anything
- *     BARE_TEST_OPTIONS  size=760x560;scale=1.5;gpu;all;time   any of them
+ *     BARE_TEST_OPTIONS  size=760x560;scale=1.5;gpu;tree;all;numbered;time   any of them. tree: it is for bare tree, all: with every box,
+ *                        numbered: the commands have no lines of a file
+ *     BARE_TEST_PICTURE  how the full path of a failure's picture starts. After it come the line, or the command's number, and .png
  *
  * The report is UTF-8, each line flushed when written, so what is there survives a crash:
  *
  *     begin              the app's first frame is due
  *     start N LINE TEXT  command N of the script, from 1: its line and how it was written
  *     ok N
- *     fail N             and indented lines that say why. The script ends there
+ *     fail N             and indented lines that say why. The script ends there. 0: the app itself, not a command
  *     note TEXT
  *     tree               and indented lines
  *     mark NAME SECONDS  on bare__clock
  *     done               nothing comes after it, and the app ends */
 #pragma once
 
+struct BareContext;
+struct BareTarget;
+
 void bare__test_start(void);   /* from bare.c, before the first headless window: reads the environment and sets the driver */
 void bare__test_quit(void);    /* from bare_quit */
+void bare__test_watch(struct BareContext *root);   /* from bare.c, before there are others: what Bare says about the app is for the report too */
 
 /* For the commands (act.c). One line of the report, whatever is in it: control characters are escaped. */
 void bare__test_line(const char *fmt, ...)
@@ -25,9 +31,12 @@ void bare__test_line(const char *fmt, ...)
     __attribute__((format(printf, 1, 2)))
 #endif
     ;
-/* The running command failed: the only place that writes one. More lines can follow it. */
+/* The running command failed: the only place that writes one. More lines can follow it, and when the command has returned run.c adds
+ * the command before it, what is near and the picture. */
 void bare__test_fail(const char *fmt, ...)
 #if defined(__GNUC__)
     __attribute__((format(printf, 1, 2)))
 #endif
     ;
+/* After bare__test_fail: the target t found nothing, or element `but` of the plain bare__inspect list, and the like of it may help. */
+void bare__test_near(const struct BareTarget *t, int but);

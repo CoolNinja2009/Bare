@@ -47,11 +47,11 @@ static const BareAllocator *stbi_alloc(void) {
 
 BareImage bare_image_load(const char *path) {
     BareContext *ctx = bare_ctx_current();
-    if (!ctx) { bare__log(NULL, "bare_image_load called before bare_window"); return 0; }
+    if (!ctx) { bare__mistake(NULL, "bare_image_load called before bare_window"); return 0; }
     int w = 0, h = 0, n = 0;
     unsigned char *pixels = path ? stbi_load(path, &w, &h, &n, 4) : NULL;
     if (!pixels) {
-        bare__log(ctx, "bare_image_load: can't load \"%s\" (%s)", path ? path : "(null)",
+        bare__mistake(ctx, "bare_image_load: can't load \"%s\" (%s)", path ? path : "(null)",
                   path ? stbi_failure_reason() : "no path");
         return 0;
     }
@@ -62,11 +62,11 @@ BareImage bare_image_load(const char *path) {
 
 BareImage bare_image_from_memory(const void *data, int size) {
     BareContext *ctx = bare_ctx_current();
-    if (!ctx) { bare__log(NULL, "bare_image_from_memory called before bare_window"); return 0; }
+    if (!ctx) { bare__mistake(NULL, "bare_image_from_memory called before bare_window"); return 0; }
     int w = 0, h = 0, n = 0;
     unsigned char *pixels = data && size > 0 ? stbi_load_from_memory(data, size, &w, &h, &n, 4) : NULL;
     if (!pixels) {
-        bare__log(ctx, "bare_image_from_memory: can't decode %d bytes (%s)", size, data ? stbi_failure_reason() : "no data");
+        bare__mistake(ctx, "bare_image_from_memory: can't decode %d bytes (%s)", size, data ? stbi_failure_reason() : "no data");
         return 0;
     }
     int turn = bare__jpeg_orientation(data, (size_t)size);

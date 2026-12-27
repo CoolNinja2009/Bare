@@ -177,6 +177,8 @@ bool bare_is_file(const char *path) {
     return !stat(path, &st) && S_ISREG(st.st_mode);
 }
 
+bool bare_current_folder(char *out, int cap) { return getcwd(out, (size_t)cap) != NULL; }
+
 bool bare_make_folder(char *out, int cap) {
     const char *temp = getenv("TMPDIR");
     if (!temp || *temp != '/') temp = "/tmp";   /* a relative one would mean another place once the app changes its folder */

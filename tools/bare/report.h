@@ -14,6 +14,7 @@ BareReport bare_report_parse(char *text);          /* takes text, from malloc */
 void       bare_report_free(BareReport *r);
 bool       bare_report_done(void *path);           /* for BareSpawn.over */
 /* To stdout. script: how the user named it, a file or "-c", which has no lines. */
-void       bare_report_print(const BareReport *r, const char *script);      /* its failures and notes */
+void       bare_report_print(const BareReport *r, const char *script, bool only_tree);  /* its failures, notes and trees. only_tree: for
+                                                                                         * bare tree, where the tree is the answer */
 void       bare_report_running(const BareReport *r, const char *script);    /* the command that has no result, if there is one */
 void       bare_print_tail(const char *path);      /* the last 20 lines of the app's own output, to stdout */

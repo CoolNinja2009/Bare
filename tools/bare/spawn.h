@@ -40,6 +40,7 @@ void bare_release_stop(void);
 char **bare_arguments(int *argc, char **argv);        /* main's, in UTF-8; never freed */
 FILE  *bare_open(const char *path, const char *mode);
 bool   bare_is_file(const char *path);
+bool   bare_current_folder(char *out, int cap);       /* its full path; false: it isn't known or doesn't fit */
 bool   bare_make_folder(char *out, int cap);          /* a new, empty temporary folder; its full path */
 void   bare_delete_file(const char *path);            /* also when it isn't there */
 bool   bare_delete_folder(const char *path);          /* only when it is empty */

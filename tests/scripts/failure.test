@@ -1,0 +1,3 @@
+# the field is still empty, so the button stays disabled
+click checkbox "News"
+expect button "Save" enabled

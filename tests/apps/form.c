@@ -14,6 +14,34 @@ static void clicks(const char *name, BareState s) {
     if (s.right_clicked) say("%s right clicked%s", name, held());
 }
 
+/* One of each state that expect can ask for. It takes no room from the rest. */
+static void states(void) {
+    static bool deleted[3];
+    static float gone_at = -10, late_at = -1;
+    static char secret[32] = "hunter2";
+    float now = (float)bare_time();
+    bare_column(.position = BARE_ABSOLUTE, .x = 664, .y = 130, .width = 120, .gap = 4) {
+        for (int i = 0; i < 3; i++) {
+            if (deleted[i]) continue;
+            bare_row(.id = BARE_IDI("todo", i), .gap = 4) {
+                bare_textf("Todo %d", i);
+                if (bare_button("Delete").clicked) deleted[i] = true, gone_at = now;
+            }
+        }
+        if (now < gone_at + 1) bare_text("Deleted", .size = 14), bare_wake_in(gone_at + 1 - now);
+        if (bare_button("Later").clicked) late_at = now + 2;
+        if (late_at > now) bare_wake_in(late_at - now);
+        else if (late_at >= 0) bare_text("Arrived", .size = 14);
+        bare_input(secret, sizeof secret, .label = "Secret", .password = true, .width = BARE_GROW);
+        bare_list_item("Chosen", true, .width = BARE_GROW);
+        bare_list_item("Other", false, .width = BARE_GROW);
+        bare_box(.width = 100, .height = 10, .a11y = { .role = BARE_ROLE_CHECKBOX, .label = "Some", .mixed = true });
+        bare_box(.width = 100, .height = 10, .a11y = { .role = BARE_ROLE_PROGRESS, .label = "Copying", .now = 2.5f, .max = 10 });
+        bare_button("Dim", .a11y.disabled = true);
+        bare_text("Faint", .opacity = BARE_ZERO);
+    }
+}
+
 int main(int argc, char **argv) {
     log_open(argc, argv);
     if (!bare_window(800, 700, "Form")) return 1;
@@ -76,6 +104,7 @@ int main(int argc, char **argv) {
                     if (bare_button(label, .id = BARE_IDI("few", i)).clicked) say("few %d", i);
                 }
             }
+            states();
         }
     }
     bare_quit();

@@ -124,7 +124,7 @@ add_test(NAME place COMMAND test_place)
 # The bare tool on small apps of its own (tests/apps). They go beside the tests, not into bin, which CI packs. The dummy driver is
 # there in case an app ever got past BARE_TEST.
 if(TARGET bare_cli)
-    foreach(name plain crash hang early noisy launch form tricky lively)
+    foreach(name plain crash hang early noisy launch form tricky lively loader mistake)
         add_executable(app_${name} apps/${name}.c)
         set_target_properties(app_${name} PROPERTIES OUTPUT_NAME ${name} RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/apps)
         target_link_libraries(app_${name} PRIVATE bare)
@@ -191,7 +191,7 @@ if(TARGET bare_cli)
     set(never APP=no/such/app)
     file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/empty.test "\n# nothing yet\n")
     file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/wrong.test "click #a\n\nclik #b\n")
-    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/later.test "click #a\nexpect #b\n")
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/later.test "click #a\nclose\n")
     cli_test(script_empty 2 ${never} SCRIPT=${CMAKE_CURRENT_BINARY_DIR}/empty.test "MATCH=empty.test: no commands")
     cli_test(script_wrong 2 ${never} SCRIPT=${CMAKE_CURRENT_BINARY_DIR}/wrong.test "MATCH=wrong.test:3: unknown command")
     cli_test(script_later 2 ${never} SCRIPT=${CMAKE_CURRENT_BINARY_DIR}/later.test "MATCH=later.test:2: .*not supported yet")
@@ -322,4 +322,110 @@ if(TARGET bare_cli)
     cli_test(never_still 1 ${tricky} "ARGS=--\;endless" "DO=click button \"Runner\"" SAW= "MATCH=never stops moving")
     cli_test(ends_during_a_command 1 ${tricky} "ARGS=--\;quit" "DO=click button \"End\"" "SAW=End clicked" "MATCH=before the script was done.*during -c  click button \"End\"")
     cli_test(crashes_during_a_command 2 ${tricky} "ARGS=--\;crash" "DO=click button \"End\"" "SAW=End clicked" "MATCH=crashed.*during -c  click button \"End\"")
+
+    # What the app shows. A check that isn't true takes 5 real seconds.
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/states.test [=[
+expect button "Save" disabled
+expect #name value ""
+type "Ada" in #name
+expect edit "Name" focused
+expect button "Save" enabled
+expect #name value "Ada"
+expect #name contains "da"
+expect checkbox "News" unchecked
+click checkbox "News"
+expect checkbox "News" checked
+expect list-item "Chosen" selected
+expect slider "Volume" value "0"
+click slider "Volume"
+expect slider "Volume" value "50"
+expect progress "Copying" value "2.5"
+expect button "Delete" count 3
+expect button "Delete" in #todo[1]
+expect #todo[1] contains "Todo 1"
+expect list-item "Row 3" in #rows
+expect #rows contains "Row 3"
+]=])
+    cli_test(states 0 ${form} SCRIPT=${CMAKE_CURRENT_BINARY_DIR}/states.test PICTURE=none)
+    cli_test(waits_for_a_timer 0 ${form} "DO=click button \"Later\"\; expect text \"Arrived\"")
+    cli_test(gone_after_delete 0 ${form} "DO=click button \"Delete\" in #todo[1]\; expect #todo[1] gone\; expect text \"Deleted\"\; expect text \"Deleted\" gone\; expect button \"Delete\" count 2"
+        "NOT_MATCH=never there")
+    cli_test(gone_needs_a_sighting 1 ${form} "DO=expect text \"Deletd\" gone"
+        "MATCH=\n  was never there: is the target right. For something that should never appear, use absent\n")
+    cli_test(gone_but_still_there 1 ${form} "DO=expect #todo[0] gone" "MATCH=\n  it is still there\n  found    box #todo.0.")
+    cli_test(gone_but_scrolled_away 1 ${form} "DO=expect #few[12] gone" "MATCH=still there, only out of sight\n  found    button \"Few 12\" #few.12.")
+    cli_test(absent 0 ${form} "DO=expect text \"Error\" absent\; expect link count 0"
+        "MATCH=note it was never there in this test.*: expect text \"Error\" absent.*: expect link count 0")
+    cli_test(absent_after_it_was_there 0 ${form} "DO=click button \"Delete\" in #todo[1]\; expect #todo[1] absent" "NOT_MATCH=never there")
+    cli_test(absent_but_there 1 ${form} "DO=expect button \"Save\" absent" "MATCH=\n  it is there\n  found    button \"Save\" #save disabled")
+    cli_test(absent_with_a_long_list 0 ${form} "DO=expect #row[4000] absent\; expect #row[4001] absent" "MATCH=note a long list has only the rows in view"
+        "NOT_MATCH=in view.*in view")
+    cli_test(absent_when_transparent 0 ${form} "DO=expect text \"Faint\" absent")
+    function(not_so name expect)   # expect fails on form, and says these things in this order
+        list(JOIN ARGN ".*" says)
+        string(REPLACE "[" "." says "${says}")
+        string(REPLACE "]" "." says "${says}")
+        cli_test(not_${name} 1 ${form} "DO=expect ${expect}" "MATCH=FAIL -c  expect .*${says}.*\n  picture  bare-test/cmd-1.png\n" PICTURE=bare-test/cmd-1.png)
+    endfunction()
+    not_so(visible "text \"Saved\"" "\n  no element matches\n" "near     text")
+    not_so(visible_scrolled "button \"Few 12\"" "\n  it is out of sight. A hover of it" "found    button \"Few 12\"")
+    not_so(visible_transparent "text \"Faint\"" "\n  it is fully transparent\n" "found    text \"Faint\"")
+    not_so(visible_twice "button \"Delete\"" "\n  3 elements match" "match    button \"Delete\" " "   ! one of 3: write button \"Delete\" in box #todo[0]\n")
+    not_so(named_so "text \"Plus\"" "no element matches\n  instead  button \"Plus\" #plus" "write button and that name")
+    not_so(in_nothing "button \"Delete\" in #todo[7]" "no element matches what follows in\n" "near     box #todo[")
+    not_so(in_there "button \"Plus\" in #todo[1]" "no element matches in there, only elsewhere\n  found    button \"Plus\"")
+    not_so(checked "checkbox \"News\" checked" "\n  found    checkbox \"News\" unchecked")
+    not_so(checked_mixed "checkbox \"Some\" checked" "\n  found    checkbox \"Some\" mixed")
+    not_so(unchecked_mixed "checkbox \"Some\" unchecked" "\n  found    checkbox \"Some\" mixed")
+    not_so(checked_text "text \"Todo 0\" checked" "\n  it isn't checked. If it can be" "found    text \"Todo 0\"")
+    not_so(unchecked_text "text \"Todo 0\" unchecked" "\n  only a checkbox and a radio can be unchecked" "found    text \"Todo 0\"")
+    not_so(selected "list-item \"Other\" selected" "\n  it isn't selected\n  found    list-item \"Other\"")
+    not_so(selected_button "#plus selected" "\n  it isn't selected. Items")
+    not_so(focused "#name focused" "\n  it doesn't have the focus\n  found    edit \"Name\"" "focus    nothing has it")
+    not_so(enabled "#save enabled" "\n  found    button \"Save\" #save disabled")
+    not_so(enabled_text "text \"Todo 0\" enabled" "\n  nobody can use it")
+    not_so(disabled "#plus disabled" "\n  it isn't disabled\n  found    button \"Plus\"")
+    not_so(disabled_for_screen_readers "button \"Dim\" disabled" "clicks still go through" "found    button \"Dim\" disabled.")
+    not_so(value "slider \"Volume\" value \"5\"" "\n  found    slider \"Volume\" 0 .0..100.")
+    not_so(value_empty "#name value \"Ada\"" "found    edit \"Name\" #name")
+    not_so(value_text "text \"Todo 0\" value \"Todo 0\"" "\n  it has no value. The text in it is its name")
+    not_so(contains "#todo[1] contains \"Todo 2\"" "\n  that text isn't in it\n  found    box #todo[1]" "in it    text \"Todo 1\"")
+    not_so(contains_its_label "#name contains \"Name\"" "\n  that text isn't in it\n")
+    not_so(count "button \"Delete\" count 2" "\n  3 elements match\n  found    button \"Delete\"" "a long list has only")
+    not_so(count_none "button \"Delette\" count 2" "\n  0 elements match\n" "near     button \"Delete\"")
+    cli_test(password_value 1 ${form} "DO=expect edit \"Secret\" value \"hunter2\"" "MATCH=a password field never shows its value" "NOT_MATCH=found[^\n]*hunter")
+    cli_test(password_contains 1 ${form} "DO=expect edit \"Secret\" contains \"hunter\"" "MATCH=a password field never shows its value" "NOT_MATCH=found[^\n]*hunter")
+    cli_test(failure_text 1 ${form} SCRIPT=${scripts}/failure.test SAME=${CMAKE_CURRENT_SOURCE_DIR}/expected/failure.txt PICTURE=bare-test/failure-3.png)
+    cli_test(failure_text_of_a_click 1 ${tricky} "DO=hover button \"Off\"\; key a" SAW= PICTURE=bare-test/cmd-1.png
+        "MATCH=\n  disabled\n  found    button \"Off\" disabled [^\n]*\n  picture  bare-test/cmd-1.png\n$")
+    cli_test(no_place_for_the_picture 1 ${form} "DO=click #save" BLOCK=ON "MATCH=\n  picture  none: can't write bare-test/cmd-1.png\n")
+    set(loader APP=$<TARGET_FILE:app_loader>)
+    cli_test(loader 0 ${loader} "DO=expect text \"Loading\"\; expect text \"Loaded 42\"\; expect text \"Loading\" gone" MATCH=passed)
+    cli_test(loader_asleep 0 ${loader} "ARGS=--\;still" "DO=expect text \"Loaded 42\"" MATCH=passed)
+
+    # What Bare says about the app.
+    set(mistake APP=$<TARGET_FILE:app_mistake>)
+    cli_test(mistake_fails 1 ${mistake} "ARGS=--\;duplicate" "MATCH=FAIL the app\n  mistake in the app: duplicate element id at [^\n]*mistake.c:[0-9]+ .first used at [^\n]*mistake.c:[0-9]+")
+    cli_test(mistake_after_a_click 1 ${mistake} "ARGS=--\;later" "DO=expect #go\; click #go\; expect text \"Hello\""
+        "MATCH=FAIL -c  click #go\n  mistake in the app: duplicate element id .*\n  after    expect #go\n  picture  bare-test/cmd-2.png")
+    cli_test(mistake_unclosed 1 ${mistake} "ARGS=--\;unclosed" "MATCH=mistake in the app: container opened at .*mistake.c:[0-9]+ was never closed"
+        "NOT_MATCH=never closed.*never closed")
+    cli_test(mistake_outside 1 ${mistake} "ARGS=--\;outside" "MATCH=mistake in the app: bare_text at .*mistake.c:[0-9]+ called outside a frame")
+    cli_test(mistake_image 1 ${mistake} "ARGS=--\;image" "MATCH=mistake in the app: bare_image_load: can't load \"no/such.png\"")
+    cli_test(mistake_font 1 ${mistake} "ARGS=--\;font" "MATCH=mistake in the app: bare_font_load: can't read \"no/such.ttf\"")
+    cli_test(harmless_notes_pass 0 ${mistake} "ARGS=--\;harmless" "DO=expect text \"Hello\"" "MATCH=passed.*note bare: bare_image_free: image 12345 isn't alive")
+
+    # bare tree
+    if(BARE_BUILD_EXAMPLES)
+        cli_test(tree 0 APP=$<TARGET_FILE_DIR:bare_cli>/widgets${CMAKE_EXECUTABLE_SUFFIX} WORD=tree SAME=${CMAKE_CURRENT_SOURCE_DIR}/expected/widgets.txt PICTURE=none)
+    endif()
+    cli_test(tree_password 0 ${form} WORD=tree "DO=type \"swordfish\" in edit \"Secret\"" "MATCH=edit \"Secret\" focused " "NOT_MATCH=hunter\;swordfish")
+    cli_test(tree_after_commands 0 ${form} WORD=tree "DO=click checkbox \"News\"" "MATCH=checkbox \"News\" checked " NOT_MATCH=passed)
+    cli_test(tree_after_a_failure 1 ${form} WORD=tree "DO=click #sav" "MATCH=FAIL -c  click #sav\n  no element matches\n  near     button \"Save\" #save" NOT_MATCH=Plus)
+    cli_test(tree_of_a_mistake 1 ${mistake} WORD=tree "ARGS=--\;duplicate" "MATCH=button \"One\" #same .*button \"Two\" #same .*FAIL the app\n  mistake in the app: duplicate")
+    cli_test(tree_in_a_test 0 ${mistake} "DO=tree\; click #go" "MATCH=TREE -c  tree\n  text \"Hello\" [^\n]*\n  button \"Go\" #go ")
+    cli_test(tree_all 0 ${form} WORD=tree ARGS=--all "MATCH=\n  .box. [^\n]*   from form.c:[0-9]+\n.*button \"Save\" #save")
+    cli_test(tree_says_what_is_hidden 0 ${form} WORD=tree "MATCH=text \"Faint\" [^\n]*! fully transparent.*button \"Few 12\"|button \"Few 12\"[^\n]*! out of sight.*text \"Faint\"")
+    cli_test(tree_takes_no_script 2 ${never} WORD=tree ARGS=some.test "MATCH=commands after -c")
+    cli_test(all_is_for_tree 2 ${never} ARGS=--all "MATCH=unknown option --all")
 endif()

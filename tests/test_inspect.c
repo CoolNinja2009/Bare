@@ -832,6 +832,79 @@ TEST(the_missing_name_advice_fits) {
     bare_doc_free(doc);
 }
 
+/* Two rows with the same button, and one more that nothing tells from the next. */
+TEST(a_line_that_means_several_says_what_to_write) {
+    char hint[BARE_SEEN_LINE];
+    start(true);
+    begin();
+    for (int i = 0; i < 2; i++) bare_row(.id = BARE_IDI("row", i)) { bare_button("Delete"); }
+    for (int i = 0; i < 2; i++) bare_row(.gap = 1) { bare_text("Same", .size = 14); }
+    bare_button("Save");
+    end();
+    BareSeenList l = bare__inspect(ctx, false);
+    CHECK(l.count == 7);
+    bare__seen_hint(&l, 1, hint, sizeof hint);
+    CHECK(!strcmp(hint, "   ! one of 2: write button \"Delete\" in box #row[0]"));
+    bare__seen_hint(&l, 4, hint, sizeof hint);
+    CHECK(!strcmp(hint, "   ! one of 2: give it an .id"));
+    bare__seen_hint(&l, 6, hint, sizeof hint);
+    CHECK(!hint[0]);
+    bare__seen_hint(&l, 0, hint, sizeof hint);
+    CHECK(!hint[0]);
+
+    /* the same with the boxes that no target can mean */
+    l = bare__inspect(ctx, true);
+    int plain = 0;
+    for (int i = 0; i < l.count; i++) {
+        plain += !bare__seen_listed(&l.at[i]);
+        bare__seen_hint(&l, i, hint, sizeof hint);
+        if (l.at[i].role == BARE_ROLE_BUTTON && !strcmp(l.at[i].name, "Delete")) CHECK(strstr(hint, " in box #row["));
+    }
+    CHECK(plain > 0);
+    stop();
+}
+
+TEST(near_is_the_name_then_the_role) {
+    int at[BARE_NEAR];
+    start(true);
+    begin();
+    bare_button("Load");
+    bare_button("Cancel");
+    bare_button("Sava");
+    bare_text("Save", .size = 14);
+    bare_box(.id = BARE_ID("saved"), .width = 5, .height = 5);
+    bare_button("Unseen", .opacity = BARE_ZERO);
+    end();
+    BareSeenList l = bare__inspect(ctx, false);
+    BareTarget t = target(BARE_ROLE_BUTTON, "Save", NULL);
+    CHECK(bare__near(&l, &t, -1, at, BARE_NEAR) == 3 && at[0] == 3 && at[1] == 2 && at[2] == 0);
+    CHECK(bare__near(&l, &t, 3, at, BARE_NEAR) == 3 && at[0] == 2);
+    t = target(0, NULL, "save");
+    CHECK(bare__near(&l, &t, -1, at, BARE_NEAR) == 1 && at[0] == 4);
+    t = target(BARE_ROLE_LINK, "Nothing like it", NULL);
+    CHECK(bare__near(&l, &t, -1, at, BARE_NEAR) == 0);
+    stop();
+}
+
+static char told[128], logged[128];
+static void tell(void *user, const char *message) { snprintf(user, sizeof told, "%s", message); }
+
+TEST(a_mistake_is_logged_and_told) {
+    start(true);
+    bare_ctx_set_log(ctx, tell, logged);
+    bare__mistake(ctx, "mistake %d", 1);
+    CHECK(!strcmp(logged, "mistake 1") && !told[0]);
+    ctx->mistake = tell;
+    ctx->mistake_user = told;
+    bare__log(ctx, "only a note");
+    CHECK(!strcmp(logged, "only a note") && !told[0]);
+    BareContext *other = bare_ctx_create_shared(ctx);   /* another window */
+    bare__mistake(other, "mistake 2");
+    CHECK(!strcmp(logged, "mistake 2") && !strcmp(told, "mistake 2"));
+    bare_ctx_destroy(other);
+    stop();
+}
+
 /* ---- what is printed can be written in a test ---- */
 
 static uint32_t dice_seed = 7;
@@ -940,6 +1013,9 @@ int main(void) {
     RUN(a_duplicate_id_is_printed);
     RUN(switching_off_in_a_frame);
     RUN(the_missing_name_advice_fits);
+    RUN(a_line_that_means_several_says_what_to_write);
+    RUN(near_is_the_name_then_the_role);
+    RUN(a_mistake_is_logged_and_told);
     RUN(what_is_printed_can_be_read);
     RUN(roles_have_names);
     return test_report();

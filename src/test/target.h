@@ -27,5 +27,17 @@ typedef struct BareTarget {
 int         bare__find(const BareSeenList *l, const BareTarget *t, int *out, int max);
 /* One line, without a line break. indent: two spaces for each listed ancestor. A line that doesn't fit ends in "...". */
 void        bare__seen_print(const BareSeenList *l, int i, bool indent, char *out, size_t size);
+/* What the line of element i needs after it when others are printed the same, so that it can still be copied into a test:
+ *     "   ! one of 6: write text "Open" in box #card[2]"      or, when nothing around it tells them apart, that it needs an .id
+ * "" if its line alone means it. */
+void        bare__seen_hint(const BareSeenList *l, int i, char *out, size_t size);
+/* A target can mean it. Not so the plain boxes that only a list of all elements has. */
+bool        bare__seen_listed(const BareSeen *s);
+/* A slider's number as it is printed. false: it has none. */
+bool        bare__seen_number(const BareSeen *s, char *out, size_t size);
+/* What t may have been meant for when it found nothing, or something else (but, -1: none): those of the same name and another role, then
+ * those of its role with the nearest name or ID. Returns how many, at most max. */
+#define BARE_NEAR 3
+int         bare__near(const BareSeenList *l, const BareTarget *t, int but, int *out, int max);
 const char *bare__role_name(BareRole r);            /* "list-item"; "box" for 0 */
 BareRole    bare__role_from(const char *name);      /* the reverse; 0 = unknown, also for "box" */

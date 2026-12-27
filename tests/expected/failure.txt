@@ -1,0 +1,8 @@
+failed  APP
+FAIL SCRIPT:3  expect button "Save" enabled
+  found    button "Save" #save disabled [16,16 73x41]
+  after    click checkbox "News"
+  near     button "Later" [664,267 74x41]
+  near     button "Plus" #plus [16,328 68x41]
+  near     button "Dim" disabled? [664,472 65x41]   ! .a11y.disabled doesn't stop clicks: use .disabled
+  picture  bare-test/failure-3.png

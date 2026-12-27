@@ -103,7 +103,7 @@ static void *load_later(BareContext *ctx, BareFontRec *f) {
     if (data && size < (size_t)1 << 30) f->handle = bare__font_backend(ctx)->load(&ctx->alloc, data, (int)size);
     if (!f->handle) {
         f->failed = true;
-        bare__log(ctx, "bare_font_later: can't read \"%s\"", f->path);
+        bare__mistake(ctx, "bare_font_later: can't read \"%s\"", f->path);
     }
     bare__free(&ctx->alloc, f->path, f->path_size);
     f->path = NULL;
@@ -169,7 +169,7 @@ static BareFont add_font(BareContext *ctx, const void *data, int size, void *own
     void *handle = data && size > 0 ? bare__font_backend(ctx)->load(&ctx->alloc, data, size) : NULL;
     if (!handle || !fonts_reserve(ctx) ||
         !bare__grow(&ctx->alloc, (void **)&ctx->shared->fonts, &ctx->shared->font_cap, ctx->shared->font_count + 1, sizeof *ctx->shared->fonts)) {
-        bare__log(ctx, "%s: not a font Bare can read (TTF or OTF); using the default font", what);
+        bare__mistake(ctx, "%s: not a font Bare can read (TTF or OTF); using the default font", what);
         if (handle) bare__font_backend(ctx)->unload(handle);
         bare__free(&ctx->alloc, owned, owned_size);
         return 0;
@@ -188,22 +188,22 @@ static BareFont add_font(BareContext *ctx, const void *data, int size, void *own
 
 BareFont bare_font_from_memory(const void *data, int size) {
     BareContext *ctx = bare_ctx_current();
-    if (!ctx) { bare__log(NULL, "bare_font_from_memory called before bare_window"); return 0; }
+    if (!ctx) { bare__mistake(NULL, "bare_font_from_memory called before bare_window"); return 0; }
     return add_font(ctx, data, size, NULL, 0, "bare_font_from_memory");
 }
 
 BareFont bare_font_load(const char *path) {
     BareContext *ctx = bare_ctx_current();
-    if (!ctx) { bare__log(NULL, "bare_font_load called before bare_window"); return 0; }
+    if (!ctx) { bare__mistake(NULL, "bare_font_load called before bare_window"); return 0; }
     size_t size = 0;
     void *data = path ? read_file(ctx, path, &size) : NULL;
-    if (!data) { bare__log(ctx, "bare_font_load: can't read \"%s\"", path ? path : "(null)"); return 0; }
+    if (!data) { bare__mistake(ctx, "bare_font_load: can't read \"%s\"", path ? path : "(null)"); return 0; }
     return add_font(ctx, data, (int)size, data, size, path);
 }
 
 BareFont bare_font_later(const char *path) {
     BareContext *ctx = bare_ctx_current();
-    if (!ctx) { bare__log(NULL, "bare_font_later called before bare_window"); return 0; }
+    if (!ctx) { bare__mistake(NULL, "bare_font_later called before bare_window"); return 0; }
     if (!path || !path[0] || !fonts_reserve(ctx)) return 0;
     size_t n = strlen(path) + 1;
     char *copy = bare__alloc(&ctx->alloc, n);

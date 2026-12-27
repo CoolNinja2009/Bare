@@ -1,5 +1,5 @@
 /* main.c: the bare tool. `bare test` starts an app with nothing on the desktop (src/test/run.h is the app's side) and says how
- * it went.
+ * it went. `bare tree` is a test whose last command prints the tree.
  *
  * Exit codes: 0 passed, 1 a check failed or the app ended too early, 2 the test couldn't run or the app crashed, also while closing.
  * Apart from a crash, a report with `done` decides alone. Without `done`, the way the process ended does. */
@@ -21,19 +21,28 @@
 
 enum { PASSED, FAILED, COULD_NOT_RUN };
 
+#define LAST_TREE "\ntree\n"
+
 static const char *const usage =
     "usage: bare test APP [SCRIPT | -c COMMANDS] [--size WxH] [--scale N] [--timeout SECONDS] [-- arguments for the app]\n"
+    "       bare tree APP [-c COMMANDS] [--all] [the same options]\n"
     "\n"
     "Runs a Bare app with nothing on the desktop, uses it as the commands say, and says how it ended.\n"
+    "bare tree prints what is in the window, after the commands if there are any. The start of each line is a TARGET.\n"
     "  SCRIPT, -c   a file with a command on each line, or commands with ; between them. Without any the app only starts\n"
     "                 click TARGET, double-click TARGET, right-click TARGET, hover TARGET\n"
     "                 type \"text\" [in TARGET], key ctrl+s\n"
     "                 scroll TARGET PIXELS, scroll TARGET to ITEM\n"
     "                 drag TARGET to TARGET, drag TARGET by X Y, wait SECONDS\n"
+    "                 expect TARGET [STATE], tree\n"
     "               TARGET: button \"Save\", #save, #row[3], button \"Delete\" in #dialog\n"
+    "               STATE:  none: it is visible. gone, absent, checked, unchecked, selected, focused, enabled, disabled,\n"
+    "                       value \"text\", contains \"text\", count 3\n"
+    "  --all        bare tree: every other box too, with its line in the source\n"
     "  --size       the window's size, in place of the app's own\n"
     "  --scale      physical pixels for a logical one, 0.5 to 4, 1 by default\n"
     "  --timeout    real seconds for the whole run, 30 by default\n"
+    "A failure has a picture of the window in the folder bare-test.\n"
     "Exit code: 0 passed, 1 a check failed, 2 the test couldn't run or the app crashed\n";
 
 typedef struct Options {
@@ -42,6 +51,7 @@ typedef struct Options {
     int width, height;
     const char *const *args;
     int arg_count;
+    bool tree, all;
 } Options;
 
 static int refuse(const char *what, const char *about) {
@@ -70,8 +80,8 @@ static bool read_size(const char *s, int *w, int *h) {
     return !*s && *w <= BARE_HEADLESS_W && *h <= BARE_HEADLESS_H;
 }
 
-static int read_arguments(int argc, char **argv, Options *o) {
-    *o = (Options){ .timeout = 30 };
+static int read_arguments(int argc, char **argv, bool tree, Options *o) {
+    *o = (Options){ .timeout = 30, .tree = tree };
     for (int i = 0; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--")) {
@@ -93,10 +103,14 @@ static int read_arguments(int argc, char **argv, Options *o) {
             char *end = NULL;
             o->scale = ++i < argc ? strtod(argv[i], &end) : 0;
             if (!end || end == argv[i] || *end || !(o->scale >= 0.5 && o->scale <= 4)) return refuse("--scale needs a number from 0.5 to 4", "");
+        } else if (tree && !strcmp(a, "--all")) {
+            o->all = true;
         } else if (*a == '-') {
             return refuse("unknown option ", a);
         } else if (!o->app) {
             o->app = a;
+        } else if (tree) {
+            return refuse("bare tree takes an app, and commands after -c. Arguments for the app go after --: ", a);
         } else if (!o->script) {
             o->script = a;
         } else {
@@ -136,6 +150,11 @@ static bool blank(const char *s) {
 static int check_script(const Options *o, const char *text, size_t size) {
     BareScript s;
     bool ok = bare__script_parse(text, size, !o->script, &s);
+    /* bare tree adds one, which the app reads again */
+    if (ok && o->tree && (s.count == BARE_SCRIPT_COMMANDS || size > BARE_SCRIPT_BYTES - strlen(LAST_TREE))) {
+        bare__script_free(&s);
+        return refuse("too many commands for bare tree", "");
+    }
     char where[24] = "";
     int bad = PASSED;
     if (!ok) {
@@ -147,7 +166,8 @@ static int check_script(const Options *o, const char *text, size_t size) {
         bad = COULD_NOT_RUN;
     }
     for (int i = 0; i < s.count && !bad; i++) {
-        if (s.at[i].kind <= BARE_CMD_WAIT) continue;
+        BareCommandKind kind = s.at[i].kind;
+        if (kind <= BARE_CMD_WAIT || kind == BARE_CMD_EXPECT || kind == BARE_CMD_TREE) continue;
         if (o->script) snprintf(where, sizeof where, ":%d", s.at[i].line);
         fprintf(stderr, "%s%s: %s: not supported yet\n", script_name(o), where, s.at[i].source);
         bad = COULD_NOT_RUN;
@@ -162,11 +182,11 @@ static int judge(const Options *o, const BareSpawnResult *end, const BareReport 
     if (r->done && end->crashed) {   /* passed would hide it from everyone who only looks at the exit code */
         verdict = COULD_NOT_RUN;
         printf("crashed  %s: %s, while closing, after the script was done\n", o->app, end->why);
-        bare_report_print(r, script_name(o));
+        bare_report_print(r, script_name(o), o->tree);
     } else if (r->done) {
         verdict = r->failed ? FAILED : PASSED;
-        printf("%s  %s\n", r->failed ? "failed" : "passed", o->app);
-        bare_report_print(r, script_name(o));
+        if (!o->tree) printf("%s  %s\n", r->failed ? "failed" : "passed", o->app);
+        bare_report_print(r, script_name(o), o->tree);
         if (end->timed_out) printf("  note the app didn't end within 5 s after the script was done, and was killed\n");
         else if (end->exit_code) printf("  note the app ended with exit code %d\n", end->exit_code);
     } else {
@@ -178,10 +198,24 @@ static int judge(const Options *o, const BareSpawnResult *end, const BareReport 
         else printf("failed  %s: the app ended %s, with exit code %d\n", o->app, when, end->exit_code);
         bare_report_running(r, script_name(o));
         if (end->timed_out && !r->text) printf("  is it a Bare app, built with a version that has bare test?\n");
-        bare_report_print(r, script_name(o));
+        bare_report_print(r, script_name(o), o->tree);
     }
     if (*end->note) printf("  note %s\n", end->note);
     return verdict;
+}
+
+/* BARE_TEST_PICTURE: the script's name in the folder where the tool was started. The app may change to another one. */
+static char *picture_start(const Options *o) {
+    char here[4096], name[1024];
+    if (!bare_current_folder(here, (int)sizeof here)) return join("BARE_TEST_PICTURE=", "");
+    const char *from = o->script ? o->script : "cmd";
+    for (const char *c = from; *c; c++) if (*c == '/' || *c == '\\') from = c + 1;
+    snprintf(name, sizeof name, "/bare-test/%s", from);
+    char *dot = strrchr(name, '.');
+    if (dot && dot > name + strlen("/bare-test/")) *dot = 0;
+    char *start = join("BARE_TEST_PICTURE=", here), *named = join(start, name), *all = join(named, "-");
+    free(start), free(named);
+    return all;
 }
 
 static int run_test(const Options *o, const char *commands, size_t size) {
@@ -198,20 +232,21 @@ static int run_test(const Options *o, const char *commands, size_t size) {
         return refuse("can't make a temporary folder", "");
     }
     char *script = join(folder, "/script.test"), *report = join(folder, "/report.txt"), *output = join(folder, "/output.txt");
-    char options[80] = "BARE_TEST_OPTIONS=";
+    char options[128] = "BARE_TEST_OPTIONS=";
+    snprintf(options, sizeof options, "BARE_TEST_OPTIONS=%s%s%s", o->script ? "" : "numbered;", o->tree ? "tree;" : "", o->all ? "all;" : "");
     size_t n = strlen(options);
     if (o->width) n += (size_t)snprintf(options + n, sizeof options - n, "size=%dx%d;", o->width, o->height);
     if (o->scale) {   /* four digits after the point: that is how run.c reads it */
         int part = (int)(o->scale * 10000 + 0.5);
         snprintf(options + n, sizeof options - n, "scale=%d.%04d", part / 10000, part % 10000);
     }
-    char *env[] = { join("BARE_TEST=", script), join("BARE_TEST_REPORT=", report), options,
+    char *env[] = { join("BARE_TEST=", script), join("BARE_TEST_REPORT=", report), picture_start(o), options,
                     /* Linux: a window that the app opens itself finds no screen. Without WAYLAND_DISPLAY libwayland would try
                      * wayland-0, which is often the user's, so it gets a name that isn't there. */
                     "DISPLAY=", "WAYLAND_DISPLAY=bare-test-no-display" };
     int verdict = COULD_NOT_RUN;
     FILE *f = bare_open(script, "wb");
-    bool written = f && fwrite(commands, 1, size, f) == size;
+    bool written = f && fwrite(commands, 1, size, f) == size && (!o->tree || fputs(LAST_TREE, f) >= 0);
     if (f && fclose(f)) written = false;
     if (!written) {
         refuse("can't write to ", folder);
@@ -237,16 +272,17 @@ static int run_test(const Options *o, const char *commands, size_t size) {
     bare_delete_file(output);
     if (!bare_delete_folder(folder)) fprintf(stderr, "bare: couldn't delete %s\n", folder);
     bare_release_stop();
-    free(script), free(report), free(output), free(env[0]), free(env[1]), free(exe);
+    free(script), free(report), free(output), free(env[0]), free(env[1]), free(env[2]), free(exe);
     return verdict;
 }
 
 static int run(int argc, char **argv) {
     const char *word = argc > 1 ? argv[1] : "";
     if (!strcmp(word, "help") || !strcmp(word, "--help") || !strcmp(word, "-h")) { fputs(usage, stdout); return PASSED; }
-    if (strcmp(word, "test")) { fputs(usage, stderr); return COULD_NOT_RUN; }
+    bool tree = !strcmp(word, "tree");
+    if (!tree && strcmp(word, "test")) { fputs(usage, stderr); return COULD_NOT_RUN; }
     Options o;
-    int bad = read_arguments(argc - 2, argv + 2, &o);
+    int bad = read_arguments(argc - 2, argv + 2, tree, &o);
     if (bad) return bad;
     size_t size;
     char *commands = read_script(&o, &size);

@@ -33,7 +33,8 @@ TEST(half_a_line_does_not_count) {
 TEST(no_file_is_an_empty_report) {
     BareReport r = bare_report_load("no_such_report.txt");
     CHECK(!r.text && !r.begun && !r.done);
-    bare_report_print(&r, "-c");
+    bare_report_print(&r, "-c", false);
+    bare_report_print(&r, "-c", true);
     bare_report_running(&r, "-c");
     CHECK(!bare_report_done("no_such_report.txt"));
 }

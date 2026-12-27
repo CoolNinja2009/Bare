@@ -12,14 +12,28 @@ static void log_stderr(void *user, const char *message) {
     fprintf(stderr, "bare: %s\n", message);
 }
 
+static void write_log(BareContext *ctx, const char *message) {
+    if (ctx && ctx->log) ctx->log(ctx->log_user, message);
+    else log_stderr(NULL, message);
+}
+
 void bare__log(BareContext *ctx, const char *fmt, ...) {
     char buf[512];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    if (ctx && ctx->log) ctx->log(ctx->log_user, buf);
-    else log_stderr(NULL, buf);
+    write_log(ctx, buf);
+}
+
+void bare__mistake(BareContext *ctx, const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    if (ctx && ctx->mistake) ctx->mistake(ctx->mistake_user, buf);
+    write_log(ctx, buf);
 }
 
 static BareContext *create(const BareConfig *config, BareShared *shared) {
@@ -74,6 +88,8 @@ BareContext *bare_ctx_create_shared(BareContext *with) {
     if (ctx) {
         ctx->log = with->log;
         ctx->log_user = with->log_user;
+        ctx->mistake = with->mistake;
+        ctx->mistake_user = with->mistake_user;
     }
     return ctx;
 }
@@ -125,7 +141,7 @@ void bare_ctx_set_log(BareContext *ctx, BareLogFn fn, void *user) {
 
 void bare_ctx_begin(BareContext *ctx, float width, float height, float scale, double time) {
     if (ctx->in_frame) {
-        bare__log(ctx, "bare_ctx_begin called twice without bare_ctx_end");
+        bare__mistake(ctx, "bare_ctx_begin called twice without bare_ctx_end");
         bare_ctx_end(ctx, NULL);
     }
     bare__arena_reset(&ctx->frame);
@@ -145,7 +161,7 @@ void bare_ctx_begin(BareContext *ctx, float width, float height, float scale, do
 const BareDrawList *bare_ctx_end(BareContext *ctx, bool *still_animating) {
     if (still_animating) *still_animating = false;
     if (!ctx->in_frame) {
-        bare__log(ctx, "bare_ctx_end called without bare_ctx_begin");
+        bare__mistake(ctx, "bare_ctx_end called without bare_ctx_begin");
         return &ctx->list;
     }
     bare__tree_end(ctx);

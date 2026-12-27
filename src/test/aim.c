@@ -43,11 +43,28 @@ static bool refuse(const BareSeenList *l, int i, const char *why) {
 
 static bool no_match(const BareSeenList *l, const BareTarget *t, BareHold lost) {
     if (lost == BARE_GONE) { bare__test_fail("it went away when the mouse was over it"); return false; }
+    int at[MATCHES], n;
+    const BareTarget *outer = NULL;   /* the outermost of what follows in that isn't there */
+    for (const BareTarget *in = t->in; in; in = in->in) if (!bare__find(l, in, at, 1)) outer = in;
+    if (outer) {
+        bare__test_fail("no element matches what follows in");
+        bare__test_near(outer, -1);
+        return false;
+    }
+    BareTarget anywhere = *t;
+    anywhere.in = NULL;
+    if (t->in && (n = bare__find(l, &anywhere, at, MATCHES)) > 0) {
+        bare__test_fail("no element matches in there, only elsewhere");
+        for (int i = 0; i < n && i < MATCHES; i++) bare__test_line("  found    %s", printed(l, at[i]));
+        return false;
+    }
     bare__test_fail("no element matches");
+    bare__test_near(t, -1);
     for (int i = 0; t->role == BARE_ROLE_TEXT && t->has_name && i < l->count; i++) {
         const BareSeen *s = &l->at[i];
         if (!s->name || strcmp(s->name, t->name)) continue;
         bare__test_line("  instead  %s", printed(l, i));
+        bare__test_near(t, i);
         bare__test_line("  the text in a control is its name, so write %s and that name", bare__role_name(s->role));
         break;
     }
@@ -63,7 +80,11 @@ bool bare__aim_find(const BareTarget *t, BareHold lost, void **window, BareSeenL
     if (n == 1) { *found = at[0]; return true; }
     if (!n) return no_match(l, t, lost);
     bare__test_fail("%d elements match, and it must be one: add an #id or in and what it is in", n);
-    for (int i = 0; i < n && i < MATCHES; i++) bare__test_line("  match    %s", printed(l, at[i]));
+    for (int i = 0; i < n && i < MATCHES; i++) {
+        char hint[BARE_SEEN_LINE];
+        bare__seen_hint(l, at[i], hint, sizeof hint);
+        bare__test_line("  match    %s%s", printed(l, at[i]), hint);
+    }
     if (n > MATCHES) bare__test_line("  and %d more", n - MATCHES);
     return false;
 }

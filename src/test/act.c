@@ -4,6 +4,7 @@
  * Every event has time -1, which bare.c takes as one made by a script: in the app's own logical pixels, whatever its zoom. */
 #include "act.h"
 #include "aim.h"
+#include "check.h"
 #include "run.h"
 #include "../backend/headless/headless.h"
 #include "../core/internal.h"
@@ -40,6 +41,7 @@ void bare__act_begin(const BareCommand *c) {
     a.from = (BareSpot){ .target = &c->target, .presses = presses };
     a.to = (BareSpot){ .target = &c->to, .loose = true };
     a.text = c->text;
+    if (c->kind == BARE_CMD_EXPECT) bare__check_begin(c);
 }
 
 static BareContext *ctx_of(void) { return bare__window_ctx(a.window); }
@@ -547,6 +549,8 @@ BareActResult bare__act(double wait, BareActEvents *e) {
     case BARE_CMD_SCROLL_TO: return scroll_to();
     case BARE_CMD_DRAG_TO: case BARE_CMD_DRAG_BY: return drag();
     case BARE_CMD_WAIT:      return pass_time(wait);
+    case BARE_CMD_EXPECT:    return bare__check(wait, e);
+    case BARE_CMD_TREE:      bare__show_tree(); return BARE_ACT_DONE;
     default:
         bare__test_fail("not supported yet");
         return BARE_ACT_FAILED;

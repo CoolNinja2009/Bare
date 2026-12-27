@@ -203,6 +203,7 @@ BareSeenList bare__inspect(BareContext *ctx, bool all) {
         s->clickable = bare__reacts(e);
         s->text = e->text != NULL;
         s->field = e->field;
+        s->own = at->own;
         s->file = e->file;
         s->line = e->line;
         s->hit = i;

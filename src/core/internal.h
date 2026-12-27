@@ -577,6 +577,8 @@ struct BareContext {
 
     BareLogFn     log;
     void         *log_user;
+    BareLogFn     mistake;           /* bare__mistake's texts too: a test fails on them. NULL: nobody asked */
+    void         *mistake_user;
 };
 
 void bare__a11y_frame_end(BareContext *ctx);
@@ -607,6 +609,12 @@ void bare__inspect_free(BareContext *ctx);
 void bare__late_value(BareContext *ctx, BareElem *e, const char *value);   /* copied, while a test watches */
 
 void bare__log(BareContext *ctx, const char *fmt, ...)
+#if defined(__GNUC__)
+    __attribute__((format(printf, 2, 3)))
+#endif
+    ;
+/* The same for what is always wrong in the app, such as an ID used twice: a test of it fails. Without a context it only logs. */
+void bare__mistake(BareContext *ctx, const char *fmt, ...)
 #if defined(__GNUC__)
     __attribute__((format(printf, 2, 3)))
 #endif

@@ -77,15 +77,19 @@ static void print_command(const char *start, int n, const char *script) {
     printf("  %.*s\n", n - used, start + used);
 }
 
-void bare_report_print(const BareReport *r, const char *script) {
+void bare_report_print(const BareReport *r, const char *script, bool only_tree) {
     const char *at = r->text, *s, *start = NULL;
-    int n, start_n = 0;
-    bool failure = false;   /* the indented lines are a failure's */
+    int n, start_n = 0, trees = 0;
+    bool failure = false, tree = false;   /* whose the indented lines are */
     while (at && (s = next_line(&at, &n))) {
-        if (*s != ' ') failure = !strncmp(s, "fail ", 5);
+        if (*s != ' ') failure = !strncmp(s, "fail ", 5), tree = is(s, n, "tree");
         if (!strncmp(s, "start ", 6)) start = s, start_n = n;
+        else if (failure && !strncmp(s, "fail 0", 6)) printf("FAIL the app\n");
         else if (failure && *s != ' ') printf("FAIL "), print_command(start, start_n, script);
-        else if (failure) printf("%.*s\n", n, s);
+        else if (tree && *s != ' ' && only_tree) printf("%s", trees++ ? "\n" : "");   /* -c can have one of its own */
+        else if (tree && *s != ' ') printf("TREE "), print_command(start, start_n, script);
+        else if (tree && only_tree) printf("%.*s\n", n - 2, s + 2);
+        else if (failure || tree) printf("%.*s\n", n, s);
         else if (!strncmp(s, "note ", 5)) printf("  %.*s\n", n, s);
     }
 }

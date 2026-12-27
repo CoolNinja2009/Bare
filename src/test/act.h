@@ -9,7 +9,8 @@ typedef enum BareActResult {
     BARE_ACT_SETTLE,    /* call again when the app has settled */
     BARE_ACT_FRAME_SETTLE,   /* the same, but a frame comes first: something was asked for that it will do */
     BARE_ACT_DONE,      /* what the command did was in a frame already */
-    BARE_ACT_FAILED     /* bare__test_fail was called */
+    BARE_ACT_FAILED,    /* bare__test_fail was called */
+    BARE_ACT_FAILED_DRAWN   /* the same, and the last frame was drawn: it shows the failure */
 } BareActResult;
 
 /* The events of one turn (BareHeadlessTurn). */

@@ -103,12 +103,23 @@ static void print_id(Out *o, const char *id) {   /* "#room[1]" */
 }
 
 /* An app that sets a locale mustn't turn 0.5 into 0,5. */
+static void write_number(float v, char *out, size_t size) {
+    bool long_whole = fabsf(v) >= 1e6f && fabsf(v) < 1e15f;   /* 1234567, not 1.23457e+06 */
+    snprintf(out, size, long_whole ? "%.0f" : "%g", (double)(v + 0.0f));   /* + 0: no "-0" */
+    for (char *c = out; *c; c++) if (*c == ',') *c = '.';
+}
+
 static void number(Out *o, float v) {
     char buf[32];
-    bool long_whole = fabsf(v) >= 1e6f && fabsf(v) < 1e15f;   /* 1234567, not 1.23457e+06 */
-    snprintf(buf, sizeof buf, long_whole ? "%.0f" : "%g", (double)(v + 0.0f));   /* + 0: no "-0" */
-    for (char *c = buf; *c; c++) if (*c == ',') *c = '.';
+    write_number(v, buf, sizeof buf);
     put(o, buf, strlen(buf));
+}
+
+static bool has_number(const BareSeen *s) { return s->role == BARE_ROLE_SLIDER || (s->role == BARE_ROLE_PROGRESS && s->min != s->max); }
+
+bool bare__seen_number(const BareSeen *s, char *out, size_t size) {
+    if (has_number(s)) write_number(s->now, out, size);
+    return has_number(s);
 }
 
 /* A control nobody can name can't be used by a screen reader either. Rows are named by their cells. */
@@ -125,16 +136,22 @@ static bool needs_name(BareRole r) {
 
 static double whole(float v) { return floor((double)v + 0.5) + 0.0; }
 
-static void print(Out *o, const BareSeen *s) {
-    const char *id = s->id_name && s->id_name[1] ? s->id_name : NULL;   /* no target can mean an empty one */
-    bool named = s->name && s->name[0], nameless = !named && needs_name(s->role);
-    const char *role = bare__role_name(s->role);
+static const char *id_of(const BareSeen *s) { return s->id_name && s->id_name[1] ? s->id_name : NULL; }   /* no target can mean an empty one */
+static const char *name_of(const BareSeen *s) { return s->name ? s->name : ""; }
+static bool is_nameless(const BareSeen *s) { return !name_of(s)[0] && needs_name(s->role); }
+
+/* The part of its line that a target reads. */
+static void print_target(Out *o, const BareSeen *s) {
+    const char *id = id_of(s), *role = bare__role_name(s->role);
     put(o, role, strlen(role));
     if (!s->role && id) print_id(o, id);
-    if (named || nameless) { put(o, " ", 1); quoted(o, named ? s->name : ""); }
+    if (name_of(s)[0] || is_nameless(s)) { put(o, " ", 1); quoted(o, name_of(s)); }
     if (s->role && id) print_id(o, id);
+}
 
-    if (s->role == BARE_ROLE_SLIDER || (s->role == BARE_ROLE_PROGRESS && s->min != s->max)) {
+static void print(Out *o, const BareSeen *s) {
+    print_target(o, s);
+    if (has_number(s)) {
         put(o, " ", 1);
         number(o, s->now);
         put(o, " (", 2);
@@ -155,7 +172,7 @@ static void print(Out *o, const BareSeen *s) {
     if (hint) putf(o, " clickable?");
     putf(o, " [%.0f,%.0f %.0fx%.0f]", whole(s->rect.x), whole(s->rect.y), whole(s->rect.w), whole(s->rect.h));
 
-    if (nameless) putf(o, "   ! no name: give it %s", s->field ? ".label" : ".a11y.label");
+    if (is_nameless(s)) putf(o, "   ! no name: give it %s", s->field ? ".label" : ".a11y.label");
     if (hint) putf(o, "   ! no role");
     if (s->only_a11y_disabled) putf(o, "   ! .a11y.disabled doesn't stop clicks: use .disabled");
 }
@@ -175,4 +192,105 @@ void bare__seen_print(const BareSeenList *l, int i, bool indent, char *out, size
     }
     memcpy(out + o.len, "...", dots);
     out[o.len + dots] = 0;
+}
+
+/* ---- elements that are printed the same ------------------------------------ */
+
+bool bare__seen_listed(const BareSeen *s) { return s->role || (!s->own && (s->app_id || s->clickable)); }
+
+/* What is printed of a, read as a target, matches b. */
+static bool means(const BareSeen *a, const BareSeen *b) {
+    if (a->role != b->role || !bare__seen_listed(b)) return false;
+    if ((name_of(a)[0] || is_nameless(a)) && strcmp(name_of(a), name_of(b))) return false;
+    return !id_of(a) || a->app_id == b->app_id;
+}
+
+/* How many the line of i means, with `in` and the line of `in` after it if that isn't -1. */
+static int meant(const BareSeenList *l, int i, int in) {
+    int n = 0;
+    for (int k = 0; k < l->count; k++) {
+        if (!means(&l->at[i], &l->at[k])) continue;
+        int around = in < 0 ? -1 : k;
+        while (around >= 0 && !means(&l->at[in], &l->at[around])) around = l->at[around].parent;
+        n += in < 0 || around >= 0;
+    }
+    return n;
+}
+
+static bool fits(const BareSeen *s) { return strlen(name_of(s)) <= BARE_SEEN_TEXT; }   /* a longer name is printed cut */
+
+void bare__seen_hint(const BareSeenList *l, int i, char *out, size_t size) {
+    out[0] = 0;
+    const BareSeen *s = &l->at[i];
+    int n = bare__seen_listed(s) ? meant(l, i, -1) : 0;
+    if (n < 2) return;
+    Out o = { out, 0, size - 1, false };
+    putf(&o, "   ! one of %d: ", n);
+    for (int in = fits(s) ? s->parent : -1; in >= 0; in = l->at[in].parent) {
+        const BareSeen *p = &l->at[in];
+        if (!bare__seen_listed(p) || !fits(p) || meant(l, i, in) != 1) continue;
+        put(&o, "write ", 6);
+        print_target(&o, s);
+        put(&o, " in ", 4);
+        print_target(&o, p);
+        out[o.full ? 0 : o.len] = 0;
+        return;
+    }
+    putf(&o, "give it an .id");
+    out[is_nameless(s) ? 0 : o.len] = 0;   /* that it needs a name is said already */
+}
+
+/* ---- what may have been meant ---------------------------------------------- */
+
+static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+
+/* Edits from a to b, of their first bytes. */
+static int distance(const char *a, const char *b) {
+    enum { MOST = 64 };
+    int row[MOST + 1], n = 0;
+    while (b[n] && n < MOST) n++;
+    for (int j = 0; j <= n; j++) row[j] = j;
+    for (int i = 0; a[i] && i < MOST; i++) {
+        int corner = row[0];
+        row[0] = i + 1;
+        for (int j = 0; j < n; j++) {
+            int best = corner + (lower(a[i]) != lower(b[j]));
+            corner = row[j + 1];
+            if (corner + 1 < best) best = corner + 1;
+            if (row[j] + 1 < best) best = row[j] + 1;
+            row[j + 1] = best;
+        }
+    }
+    return row[n];
+}
+
+/* Less is nearer; -1: it isn't near at all. */
+static int far_from(const BareSeen *s, const BareTarget *t, const char *id) {
+    bool role = t->role ? s->role == t->role : !t->any_box || !s->role;
+    if (!t->has_name) return role && (!id[0] || id_of(s)) ? 1000 + (id[0] ? distance(id, id_of(s) + 1) : 0) : -1;
+    const char *name = name_of(s);
+    if (!role && !strcmp(name, t->name)) return 0;
+    int d = distance(t->name, name);
+    return role ? 1000 + d : name[0] && d * 3 <= (int)strlen(t->name) ? 2000 + d : -1;
+}
+
+int bare__near(const BareSeenList *l, const BareTarget *t, int but, int *out, int max) {
+    char id[sizeof t->id + 16];
+    Ids ids = ids_of(t);
+    int far[BARE_NEAR], n = 0;
+    if (t->has_index) snprintf(id, sizeof id, "%s[%u]", t->id, (unsigned)t->index);
+    else snprintf(id, sizeof id, "%s", t->id);
+    if (max > BARE_NEAR) max = BARE_NEAR;
+    for (int i = 0; i < l->count; i++) {
+        const BareSeen *s = &l->at[i];
+        if (i == but || is(s, t, ids) || !bare__seen_listed(s) || !(s->visible.w > 0 && s->visible.h > 0)) continue;
+        int d = far_from(s, t, id), at = n;
+        if (d < 0) continue;
+        while (at > 0 && far[at - 1] > d) at--;
+        if (at >= max) continue;
+        if (n < max) n++;
+        for (int k = n - 1; k > at; k--) far[k] = far[k - 1], out[k] = out[k - 1];
+        far[at] = d, out[at] = i;
+    }
+    return n;
 }

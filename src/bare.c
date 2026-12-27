@@ -296,6 +296,7 @@ static bool app_start(const BarePlatform *platform, void **target, bool soon) {
     config.map_file = bare__file_map;
     config.unmap_file = bare__file_unmap;
     if (!(app.root = bare_ctx_create(&config))) return false;
+    if (bare__headless()) bare__test_watch(app.root);   /* the windows' contexts get it from this one */
     app.start = app.platform.time(NULL);
     const char *capture = getenv("BARE_CAPTURE");
     /* BARE_CAPTURE: save frame BARE_CAPTURE_FRAMES (default 2) to a .bmp and quit. */

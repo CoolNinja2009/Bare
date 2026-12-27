@@ -33,7 +33,7 @@ static BareId make_id(BareContext *ctx, int index, uint64_t parent_id) {
         int node = first->node;
         if (node >= 0 && !ctx->store.nodes[node].dup_warned) {
             ctx->store.nodes[node].dup_warned = true;
-            bare__log(ctx, "duplicate element id at %s:%d (first used at %s:%d); give list items BARE_IDI(name, i)",
+            bare__mistake(ctx, "duplicate element id at %s:%d (first used at %s:%d); give list items BARE_IDI(name, i)",
                       e->file, e->line, first->file, first->line);
         }
         /* Keep going with a derived, unique id so state doesn't get shared. */
@@ -150,14 +150,14 @@ int bare__tree_push(BareContext *ctx, const BareBox *in, const char *file, int l
 
 void bare__tree_end(BareContext *ctx) {
     if (ctx->para_elem >= 0) {
-        bare__log(ctx, "bare_paragraph opened at %s:%d was never closed", ctx->para_file, ctx->para_line);
+        bare__mistake(ctx, "bare_paragraph opened at %s:%d was never closed", ctx->para_file, ctx->para_line);
         ctx->para_depth = 0;
         bare_paragraph_end_();
     }
     /* Everything but the root should be closed by now. */
     while (ctx->depth > 1) {
         BareElem *e = &ctx->elems[ctx->stack[ctx->depth - 1]];
-        bare__log(ctx, "container opened at %s:%d was never closed (break/return inside its block?)",
+        bare__mistake(ctx, "container opened at %s:%d was never closed (break/return inside its block?)",
                   e->file, e->line);
         bare__scroll_close(ctx, ctx->stack[ctx->depth - 1]);
         ctx->depth--;
@@ -170,7 +170,7 @@ void bare__tree_end(BareContext *ctx) {
 static BareContext *need_frame(const char *what, const char *file, int line) {
     BareContext *ctx = bare_ctx_current();
     if (!ctx || !ctx->in_frame) {
-        bare__log(ctx, "%s at %s:%d called outside a frame (call bare_window, then bare_frame)", what, file, line);
+        bare__mistake(ctx, "%s at %s:%d called outside a frame (call bare_window, then bare_frame)", what, file, line);
         return NULL;
     }
     return ctx;
@@ -263,7 +263,7 @@ int bare_open_(const BareBox *box, const char *file, int line) {
     int i = bare__tree_push(ctx, box, file, line);
     if (i < 0 || ctx->depth >= BARE__MAX_DEPTH) {
         if (ctx->depth >= BARE__MAX_DEPTH)
-            bare__log(ctx, "containers nested deeper than %d at %s:%d", BARE__MAX_DEPTH, file, line);
+            bare__mistake(ctx, "containers nested deeper than %d at %s:%d", BARE__MAX_DEPTH, file, line);
         ctx->overflow++;
         return 1;
     }
