@@ -4,6 +4,9 @@ tools/*
 !tools/bare/
 *.bmp
 
+# pictures of failures (bare test)
+bare-test/
+
 banner.png
 promo
 __pycache__/

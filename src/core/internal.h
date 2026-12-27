@@ -271,6 +271,7 @@ typedef struct BareElem {
     bool        late_checked;
     float       late_now;
     const char *late_value;
+    const char *whole;              /* an editor's text: all of it, where a screen reader gets a line (bare__inspect_whole) */
     float       scroll_pad;         /* added to the content (a text field's caret past the last glyph) */
     bool        no_bars;            /* a scroll box without scrollbars (single-line fields) */
     bool        virt;               /* holds a bare_visible run: */
@@ -606,6 +607,7 @@ int bare__a11y_gather(BareContext *ctx, BareA11yBuf *b, BareArena *scratch, cons
 void bare__id_remember(BareContext *ctx, BareId id, const char *name, bool has_index, uint32_t index);
 void bare__id_names_free(BareShared *s);
 void bare__inspect_free(BareContext *ctx);
+const char *bare__inspect_whole(BareContext *ctx, BareId id, const char *text, int len);   /* a copy that stays until the element's next one */
 void bare__late_value(BareContext *ctx, BareElem *e, const char *value);   /* copied, while a test watches */
 
 void bare__log(BareContext *ctx, const char *fmt, ...)
@@ -672,6 +674,7 @@ bool bare__input_end(BareContext *ctx);         /* clears one-frame input; true 
 
 /* emit.c */
 void bare__emit(BareContext *ctx);
+float bare__corner(const BareContext *ctx, const BareElem *e, BareRect r);   /* the radius it is drawn with; r and it in physical pixels */
 void bare__emit_fill(BareContext *ctx, BareRect physical, BareColorF color);
 
 /* focus.c */

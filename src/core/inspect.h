@@ -11,7 +11,7 @@ typedef struct BareSeen {
     int         parent;             /* index of the nearest listed ancestor, -1 */
     BareRole    role;               /* 0: a box without a role */
     const char *name;               /* a box: the text in it when it's clickable; else its texts say it themselves */
-    const char *value;              /* a password's is NULL */
+    const char *value;              /* a password's is NULL. A bare_editor's is its whole text */
     const char *id_name;            /* "#room[1]". These three: NULL = none */
     BareRect    rect;               /* as drawn, logical window pixels */
     BareRect    visible;            /* the part its clipping ancestors and the window leave; empty when it's transparent */

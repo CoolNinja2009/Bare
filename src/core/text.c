@@ -655,7 +655,7 @@ void bare__text_emit(BareContext *ctx, const BareText *t, BareRect r, float vsca
 int bare_paragraph_(const BareTextStyle *style, const char *file, int line) {
     BareContext *ctx = bare_ctx_current();
     if (!ctx || !ctx->in_frame) {
-        bare__log(ctx, "bare_paragraph at %s:%d called outside a frame", file, line);
+        bare__mistake(ctx, "bare_paragraph at %s:%d called outside a frame", file, line);
         return 1;
     }
     if (ctx->para_elem >= 0) {

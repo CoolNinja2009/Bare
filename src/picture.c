@@ -17,6 +17,7 @@
 #endif
 #include "bare.h"
 #include "backend/media.h"
+#include "core/internal.h"
 #include "orient.h"
 #include "thread.h"
 #include <math.h>
@@ -102,7 +103,7 @@ typedef struct Pic {
     int width, height, frames;
     bool still, poster, cached_only;
     uint32_t hash, gen;
-    bool queued, done;
+    bool queued, done, told;
     BareImage image;
     unsigned char *rgba;
     int *delays;
@@ -569,6 +570,19 @@ static void drop(int i) {
     P.pics[i] = P.pics[--P.count];
 }
 
+/* It couldn't be read. An app can ask bare_picture_failed and show something else, so it is no mistake, and only a test is told. */
+static void tell(Pic *p) {
+    BareContext *ctx = bare_ctx_current();
+    if (p->told || p->cached_only || !ctx || !ctx->mistake) return;
+    p->told = true;   /* not again when it is tried again */
+    if (file_size(p->path) < 0) { bare__log(ctx, "bare_picture: can't open \"%s\"", p->path); return; }
+#ifdef _WIN32
+    bare__log(ctx, "bare_picture: can't decode \"%s\"", p->path);
+#else
+    bare__log(ctx, "bare_picture: can't decode \"%s\" (on this system it reads PNG, JPEG, BMP, TGA and GIF)", p->path);
+#endif
+}
+
 /* Picks up decoded pictures. */
 static void take_results(void) {
     lock(&P.lock);
@@ -589,6 +603,7 @@ static void take_results(void) {
             p->done = true;
             p->queued = false;
             p->done_at = bare_time();
+            if (!r->count && !P.quit) tell(p);
             /* A moving picture's frames go to the GPU once, as one strip, and leave memory; playing only picks
              * which one shows. One too tall for a strip keeps its frames here and uploads each as it shows. */
             bool strip = r->count > 1 && (int64_t)r->h * r->count <= MAX_STRIP;

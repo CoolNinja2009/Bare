@@ -1,0 +1,175 @@
+/* sight.c: see sight.h. */
+#include "sight.h"
+#include "run.h"
+#include "../core/internal.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* ---- what covers it ----------------------------------------------------------------- */
+
+static float corner_of(const BareContext *ctx, int i) {
+    BareRect r = ctx->hits[i].rect;
+    float s = ctx->scale;
+    return bare__corner(ctx, &ctx->elems[i], (BareRect){ r.x * s, r.y * s, r.w * s, r.h * s }) / s;
+}
+
+/* Is the point in what box i paints? Its edges are drawn on whole pixels, so a small part of one doesn't count. */
+static bool paints(const BareContext *ctx, int i, float radius, BareVec2 p) {
+    const float play = 0.25f;
+    BareRect r = ctx->hits[i].rect, c = ctx->hits[i].clip;
+    if (p.x < r.x - play || p.y < r.y - play || p.x > r.x + r.w + play || p.y > r.y + r.h + play) return false;
+    if (p.x < c.x - play || p.y < c.y - play || p.x > c.x + c.w + play || p.y > c.y + c.h + play) return false;
+    float x = fabsf(p.x - (r.x + r.w * 0.5f)) - (r.w * 0.5f - radius), y = fabsf(p.y - (r.y + r.h * 0.5f)) - (r.h * 0.5f - radius);
+    return x <= 0 || y <= 0 || x * x + y * y <= (radius + play) * (radius + play);
+}
+
+/* Box j hides all of i that is in view. What a box paints has no dents, so the outermost points of i are enough: the corners of its part in
+ * view, or some points along a round corner of its own. */
+static bool hides(const BareContext *ctx, int j, int i, BareRect v) {
+    const BareElem *e = &ctx->elems[j];
+    if (e->text || e->glass || e->box.color.a < 255 || e->opacity < 0.999f) return false;
+    BareRect r = ctx->hits[i].rect;
+    float radius = corner_of(ctx, j), own = ctx->elems[i].text ? 0 : corner_of(ctx, i);
+    for (int k = 0; k < 4; k++) {
+        bool right = k & 1, low = k & 2;
+        BareVec2 p = { right ? v.x + v.w : v.x, low ? v.y + v.h : v.y }, q = { right ? r.x + r.w : r.x, low ? r.y + r.h : r.y };
+        if (own <= 0 || fabsf(p.x - q.x) > 0.01f || fabsf(p.y - q.y) > 0.01f || v.w < own || v.h < own) {
+            if (!paints(ctx, j, radius, p)) return false;
+            continue;
+        }
+        for (int a = 0; a <= 8; a++) {
+            float turn = (float)a * 0.19634954f, x = own * (1 - cosf(turn)), y = own * (1 - sinf(turn));   /* a quarter in 8 steps */
+            if (!paints(ctx, j, radius, (BareVec2){ right ? q.x - x : q.x + x, low ? q.y - y : q.y + y })) return false;
+        }
+    }
+    return true;
+}
+
+/* The box that covers hit i, -1: none. It is painted later, isn't in i, and hides it alone. Not judged, so that nothing a user sees is called
+ * covered: translucent boxes, glass, images, and several boxes that hide it together. */
+static int cover_of(const BareContext *ctx, int i, BareRect visible) {
+    int j = i + 1;
+    while (j < ctx->elem_count && ctx->elems[j].parent >= i) j++;   /* its own children: the order is that of the tree */
+    for (; j < ctx->elem_count; j++) if (hides(ctx, j, i, visible)) return j;
+    return -1;
+}
+
+static void name_cover(const BareContext *ctx, const BareSeenList *l, int j, int i, char *out, size_t size) {
+    for (int h = j; h >= 0; h = ctx->elems[h].parent) {
+        int around = i;
+        while (around >= 0 && around != h) around = ctx->elems[around].parent;
+        if (around == h) break;   /* both are in it */
+        if (ctx->hits[h].bar) { snprintf(out, size, "a scrollbar"); return; }
+        for (int k = 0; k < l->count; k++) {
+            if (l->at[k].hit != h || !bare__seen_listed(&l->at[k])) continue;
+            bare__seen_print(l, k, false, out, size);
+            return;
+        }
+    }
+    const BareElem *e = &ctx->elems[j];
+    BareRect r = ctx->hits[j].rect;
+    const char *file = e->file ? e->file : "?";
+    for (const char *c = file; *c; c++) if (*c == '/' || *c == '\\') file = c + 1;
+    snprintf(out, size, "box [%.0f,%.0f %.0fx%.0f] from %s:%d", (double)r.x, (double)r.y, (double)r.w, (double)r.h, file, e->line);
+}
+
+/* ---- what is in view of it ------------------------------------------------------------- */
+
+/* A hair of a row isn't the row: half of it has to be in view, or 8 pixels, or all that the box around it can show. */
+static bool enough(float seen, float size, float room) {
+    return seen > 0 && seen + 0.01f >= BARE__MIN(BARE__MIN(size * 0.5f, 8.0f), room);
+}
+
+const char *bare__unseen(const BareContext *ctx, const BareSeenList *l, int i, bool mark) {
+    static char why[BARE_SEEN_LINE + 100], by[BARE_SEEN_LINE];
+    const BareSeen *s = &l->at[i];
+    if (ctx->elems[s->hit].opacity < 0.01f) return mark ? "fully transparent" : "it is fully transparent";
+    if (!(s->rect.w > 0 && s->rect.h > 0)) return mark ? "has no size" : "it has no size";
+
+    BareVec2 room = { ctx->width, ctx->height };
+    bool scrolls = false, clips = false;
+    for (int p = ctx->elems[s->hit].parent; p >= 0; p = ctx->elems[p].parent) {
+        const BareElem *e = &ctx->elems[p];
+        scrolls = scrolls || e->box.scroll;
+        if (clips || !(e->box.scroll || e->box.clip)) continue;
+        BareRect c = bare__clip_rect(e);
+        room = (BareVec2){ c.w, c.h };
+        clips = true;
+    }
+    bool wide = enough(s->visible.w, s->rect.w, room.x), high = enough(s->visible.h, s->rect.h, room.y);
+    const char *how = scrolls ? ". A hover of it in the line before scrolls to it" : "";
+    if (!wide || !high) {
+        float strip = !wide && (high || s->visible.w < s->visible.h) ? s->visible.w : s->visible.h;
+        if (!(s->visible.w > 0 && s->visible.h > 0)) {
+            if (mark) return "out of sight";
+            snprintf(why, sizeof why, "it is out of sight%s", scrolls ? how : ": outside the window, or cut off by what it is in");
+        } else {
+            int tenths = (int)(strip * 10);
+            snprintf(why, sizeof why, tenths % 10 ? "only a %d.%d px strip " : "only a %d px strip ", tenths / 10, tenths % 10);
+            size_t n = strlen(why);
+            snprintf(why + n, sizeof why - n, mark ? "in view" : "of it is in view%s", how);
+        }
+        return why;
+    }
+    int j = cover_of(ctx, s->hit, s->visible);
+    if (j < 0) return NULL;
+    name_cover(ctx, l, j, s->hit, by, sizeof by);
+    snprintf(why, sizeof why, "covered by %s", by);
+    return why;
+}
+
+void bare__sight_mark(const BareContext *ctx, const BareSeenList *l, int i, char *out, size_t size) {
+    const char *why = bare__unseen(ctx, l, i, true);
+    snprintf(out, size, "%s%s", why ? "   ! " : "", why ? why : "");
+}
+
+int bare__pick(const BareContext *ctx, const BareSeenList *l, const BareTarget *t, int *out) {
+    int n = bare__find(l, t, out, 1), seen = 0, one = 0;
+    int *at = n > 1 ? malloc((size_t)n * sizeof *at) : NULL;
+    if (!at) return n;
+    bare__find(l, t, at, n);
+    for (int k = 0; k < n && seen < 2; k++) if (!bare__unseen(ctx, l, at[k], true)) one = at[k], seen++;
+    free(at);
+    if (seen != 1) return n;
+    *out = one;
+    return 1;
+}
+
+/* ---- long lists ----------------------------------------------------------------------------- */
+
+/* "#row[3]" for the target #row[4000]. */
+static bool same_family(const BareSeen *s, const BareTarget *t) {
+    size_t n = strlen(t->id);
+    return s->id_name && !strncmp(s->id_name + 1, t->id, n) && (!s->id_name[n + 1] || s->id_name[n + 1] == '[');
+}
+
+bool bare__rows_left_out(const BareContext *ctx, const BareSeenList *l, const BareTarget *t, int *list, int *count) {
+    for (int e = 0; e < ctx->elem_count; e++) {
+        const BareElem *run = &ctx->elems[e];
+        if (!run->virt || !(run->lead > 0 || run->tail > 0)) continue;
+        bool may = !t->id[0];   /* with an ID, only if the rows in view, or what is in them, have the like */
+        *list = -1;
+        for (int k = 0; k < l->count; k++) {
+            int in = l->at[k].hit, of = e;
+            while (in > e) in = ctx->elems[in].parent;
+            if (in == e && l->at[k].hit != e && same_family(&l->at[k], t)) may = true;
+            while (of >= 0 && of != l->at[k].hit) of = ctx->elems[of].parent;
+            if (of >= 0 && bare__seen_listed(&l->at[k])) *list = k;   /* the last one is the nearest */
+        }
+        *count = run->virt_count;
+        if (may && !(t->has_index && t->index >= (uint32_t)run->virt_count)) return true;
+    }
+    return false;
+}
+
+void bare__say_rows(const BareContext *ctx, const BareSeenList *l, const BareTarget *t) {
+    static char name[BARE_SEEN_LINE];
+    int list, count;
+    if (!bare__rows_left_out(ctx, l, t, &list, &count)) return;
+    if (list < 0) { bare__test_line("  a long list has only the rows in view. Give it an .id, and scroll it to the row first: scroll #ID to N"); return; }
+    bare__seen_short(&l->at[list], name, sizeof name);
+    if (t->has_index) bare__test_line("  a long list has only the rows in view. Write this in the line before: scroll %s to %u", name, (unsigned)t->index);
+    else bare__test_line("  a long list has only the rows in view. If it is one of them, write this in the line before, with its place from 0: scroll %s to N", name);
+}

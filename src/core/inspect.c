@@ -103,7 +103,16 @@ void bare__name_ids(BareContext *ctx, bool on) {
 
 /* ---- the list --------------------------------------------------------------- */
 
+/* The text of an editor, made again only when it changed. */
+typedef struct Whole {
+    struct Whole *next;
+    BareId id;
+    char  *text;
+    size_t size;
+} Whole;
+
 struct BareInspect {
+    Whole      *whole;
     BareArena   arena;              /* the list; emptied at each call */
     BareA11yBuf tree;               /* names and values are in its strings */
 };
@@ -111,6 +120,11 @@ struct BareInspect {
 void bare__inspect_free(BareContext *ctx) {
     struct BareInspect *in = ctx->inspect;
     if (!in) return;
+    for (Whole *w = in->whole, *next; w; w = next) {
+        next = w->next;
+        bare__free(&ctx->alloc, w->text, w->size);
+        bare__free(&ctx->alloc, w, sizeof *w);
+    }
     bare__arena_free(&in->arena);
     bare__a11y_buf_free(ctx, &in->tree);
     bare__free(&ctx->alloc, in, sizeof *in);
@@ -123,6 +137,25 @@ static struct BareInspect *inspect_for(BareContext *ctx) {
         bare__arena_init(&ctx->inspect->arena, ctx->alloc, 0);
     }
     return ctx->inspect;
+}
+
+const char *bare__inspect_whole(BareContext *ctx, BareId id, const char *text, int len) {
+    struct BareInspect *in = inspect_for(ctx);
+    Whole *w = in ? in->whole : NULL;
+    size_t size = (size_t)len + 1;
+    while (w && w->id != id) w = w->next;
+    if (w && w->size == size && !memcmp(w->text, text, size)) return w->text;
+    char *copy = in ? bare__alloc(&ctx->alloc, size) : NULL;
+    if (copy && !w && (w = bare__alloc(&ctx->alloc, sizeof *w)) != NULL) {
+        *w = (Whole){ in->whole, id, NULL, 0 };
+        in->whole = w;
+    }
+    if (!copy || !w) { bare__free(&ctx->alloc, copy, size); return NULL; }
+    memcpy(copy, text, size);
+    bare__free(&ctx->alloc, w->text, w->size);
+    w->text = copy;
+    w->size = size;
+    return copy;
 }
 
 void bare__late_value(BareContext *ctx, BareElem *e, const char *value) {
@@ -241,7 +274,8 @@ BareSeenList bare__inspect(BareContext *ctx, bool all) {
         int node = node_at[s->hit] - 1;
         if (name_at[k] >= 0 && (strings[name_at[k]] || node >= 0)) s->name = strings + name_at[k];
         if (node < 0 || s->password) continue;
-        if (e->late & BARE__LATE_VALUE) s->value = e->late_value ? bare__arena_strdup(arena, e->late_value) : NULL;
+        if (e->whole) s->value = bare__arena_strdup(arena, e->whole);
+        else if (e->late & BARE__LATE_VALUE) s->value = e->late_value ? bare__arena_strdup(arena, e->late_value) : NULL;
         else if (t->nodes[node].value >= 0) s->value = strings + t->nodes[node].value;
     }
     return (BareSeenList){ list, count };

@@ -33,10 +33,12 @@ void        bare__seen_print(const BareSeenList *l, int i, bool indent, char *ou
 void        bare__seen_hint(const BareSeenList *l, int i, char *out, size_t size);
 /* A target can mean it. Not so the plain boxes that only a list of all elements has. */
 bool        bare__seen_listed(const BareSeen *s);
+/* The shortest target for it: #rows, or list "Rows". */
+void        bare__seen_short(const BareSeen *s, char *out, size_t size);
 /* A slider's number as it is printed. false: it has none. */
 bool        bare__seen_number(const BareSeen *s, char *out, size_t size);
-/* What t may have been meant for when it found nothing, or something else (but, -1: none): those of the same name and another role, then
- * those of its role with the nearest name or ID. Returns how many, at most max. */
+/* What t may have been meant for when it found nothing, or something else (but, -1: none): the one with its very ID, then those of the same
+ * name and another role, then those of its role with the nearest name or ID. Returns how many, at most max. */
 #define BARE_NEAR 3
 int         bare__near(const BareSeenList *l, const BareTarget *t, int but, int *out, int max);
 const char *bare__role_name(BareRole r);            /* "list-item"; "box" for 0 */

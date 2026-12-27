@@ -1144,7 +1144,7 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
     memset(&none, 0, sizeof none);
     BareContext *ctx = bare_ctx_current();
     if (!ctx || !ctx->in_frame) {
-        bare__log(ctx, "bare_editor at %s:%d called outside a frame", file, line);
+        bare__mistake(ctx, "bare_editor at %s:%d called outside a frame", file, line);
         return none;
     }
     if (!doc) {
@@ -1333,6 +1333,11 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
         ctx->elems[ai].focus = off ? 0 : kind;
         ctx->elems[ai].field = true;
         ctx->elems[oi].area = ai;
+        if (ctx->shared->id_names) {   /* only in a test */
+            int n;
+            const char *all = bare_doc_text(doc, &n);
+            ctx->elems[ai].whole = bare__inspect_whole(ctx, v->area, all, n);
+        }
         if (ctx->focus_id == v->area) ctx->focus_kind = kind;   /* the push made it a plain focusable box */
         if (ctx->depth < BARE__MAX_DEPTH) ctx->stack[ctx->depth++] = ai;
         float vis_h = node && node->view.y > 0 ? node->view.y : 1200;

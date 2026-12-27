@@ -136,7 +136,14 @@ static bool is_new(const char *message) {
 /* It comes before the same text does as a message. */
 static void on_mistake(void *user, const char *message) {
     (void)user;
-    if (t.state < PICTURE && is_new(message)) t.wrong[t.said_count - 1] = true;   /* the first failure is the one that counts */
+    if (t.done || t.state >= PICTURE) return;   /* the first failure is the one that counts */
+    int i = 0;
+    while (i < t.said_count && strcmp(t.said[i], message)) i++;
+    if (i == SAID) i = SAID - 1;                /* notes have filled it, and a mistake must not get lost: the last one makes room */
+    else if (i < t.said_count) return;
+    else t.said_count++;
+    snprintf(t.said[i], sizeof t.said[i], "%s", message);
+    t.wrong[i] = true;
 }
 
 static void on_message(void *user, const char *message) {
@@ -329,7 +336,7 @@ static bool go_on(double wait, BareActEvents *e) {
     switch (bare__act(wait, e)) {
     case BARE_ACT_FRAME: return true;
     case BARE_ACT_FRAME_SETTLE: settle_again(); return true;
-    case BARE_ACT_DONE: t.acted = true; settle_again(); return false;   /* a crash in what follows is still this command's */
+    case BARE_ACT_DONE: t.acted = true; bare__check_acted(&t.script.at[t.at]); settle_again(); return false;   /* a crash in what follows is still this command's */
     case BARE_ACT_SETTLE: settle_again(); return false;
     case BARE_ACT_FAILED: return failed(false, e);
     case BARE_ACT_FAILED_DRAWN: return failed(true, e);

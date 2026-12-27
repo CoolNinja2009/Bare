@@ -236,7 +236,7 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
     memset(&none, 0, sizeof none);
     BareContext *ctx = bare_ctx_current();
     if (!ctx || !ctx->in_frame) {
-        bare__log(ctx, "bare_input at %s:%d called outside a frame", file, line);
+        bare__mistake(ctx, "bare_input at %s:%d called outside a frame", file, line);
         return none;
     }
     if (!buf || cap < 1) {

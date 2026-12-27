@@ -732,16 +732,19 @@ TEST(an_editor_is_one_element) {
     CHECK(l.count == 1);
     int i = only(&l, target(BARE_ROLE_EDIT, "Code", "code"));
     CHECK(i == 0 && only(&l, target(0, NULL, "code")) == 0);
-    CHECK(strstr(line_of(&l, 0), "edit \"Code\" #code value \"one\" ["));
+    CHECK(strstr(line_of(&l, 0), "edit \"Code\" #code value \"one\\ntwo\" ["));   /* all of it, where a screen reader has a line */
     CHECK(!strstr(line_of(&l, 0), "clickable?") && ctx->hits[l.at[0].hit].id == l.at[0].id);
 
     bare_ctx_a11y_act(ctx, l.at[0].id, BARE_A11Y_SET_FOCUS, NULL);
     editor_frame();
     editor_frame();
     type("X");
-    editor_frame();                          /* the value is the line as it is now */
+    editor_frame();                          /* the value is the text as it is now */
     l = bare__inspect(ctx, false);
-    CHECK(l.at[0].focused && !strcmp(l.at[0].value, "Xone"));
+    CHECK(l.at[0].focused && !strcmp(l.at[0].value, "Xone\ntwo"));
+    bare_doc_set_text(doc, "", -1);
+    CHECK(!strcmp(bare__inspect(ctx, false).at[0].value, "Xone\ntwo"));   /* what the last frame showed */
+    bare_doc_set_text(doc, "Xone\ntwo", -1);
 
     bare_editor_open(doc, BARE_EDITOR_BAR_FIND);
     for (int k = 0; k < 3; k++) editor_frame();
@@ -873,6 +876,7 @@ TEST(near_is_the_name_then_the_role) {
     bare_button("Sava");
     bare_text("Save", .size = 14);
     bare_box(.id = BARE_ID("saved"), .width = 5, .height = 5);
+    bare_list_item("Other", false, .id = BARE_ID("thing"));
     bare_button("Unseen", .opacity = BARE_ZERO);
     end();
     BareSeenList l = bare__inspect(ctx, false);
@@ -880,7 +884,9 @@ TEST(near_is_the_name_then_the_role) {
     CHECK(bare__near(&l, &t, -1, at, BARE_NEAR) == 3 && at[0] == 3 && at[1] == 2 && at[2] == 0);
     CHECK(bare__near(&l, &t, 3, at, BARE_NEAR) == 3 && at[0] == 2);
     t = target(0, NULL, "save");
-    CHECK(bare__near(&l, &t, -1, at, BARE_NEAR) == 1 && at[0] == 4);
+    CHECK(bare__near(&l, &t, -1, at, BARE_NEAR) == 2 && at[0] == 4);
+    t = target(BARE_ROLE_BUTTON, "Save", "thing");   /* its very ID comes before all names */
+    CHECK(bare__near(&l, &t, -1, at, BARE_NEAR) == 3 && at[0] == 5 && at[1] == 3);
     t = target(BARE_ROLE_LINK, "Nothing like it", NULL);
     CHECK(bare__near(&l, &t, -1, at, BARE_NEAR) == 0);
     stop();

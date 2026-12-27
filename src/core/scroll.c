@@ -348,7 +348,7 @@ int bare_visible_(int count, float size, const char *file, int line) {
     BareContext *ctx = bare_ctx_current();
     BareElem *e = open_container(ctx);
     if (!e) {
-        bare__log(ctx, "bare_visible at %s:%d called outside a frame", file, line);
+        bare__mistake(ctx, "bare_visible at %s:%d called outside a frame", file, line);
         return 0;
     }
     if (count < 0) count = 0;

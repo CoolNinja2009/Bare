@@ -198,6 +198,14 @@ void bare__seen_print(const BareSeenList *l, int i, bool indent, char *out, size
 
 bool bare__seen_listed(const BareSeen *s) { return s->role || (!s->own && (s->app_id || s->clickable)); }
 
+void bare__seen_short(const BareSeen *s, char *out, size_t size) {
+    Out o = { out, 0, size - 1, false };
+    if (id_of(s)) print_id(&o, id_of(s));
+    else print_target(&o, s);
+    out[o.len] = 0;
+    if (id_of(s)) memmove(out, out + 1, o.len);   /* print_id begins with a space */
+}
+
 /* What is printed of a, read as a target, matches b. */
 static bool means(const BareSeen *a, const BareSeen *b) {
     if (a->role != b->role || !bare__seen_listed(b)) return false;
@@ -265,11 +273,12 @@ static int distance(const char *a, const char *b) {
 }
 
 /* Less is nearer; -1: it isn't near at all. */
-static int far_from(const BareSeen *s, const BareTarget *t, const char *id) {
+static int far_from(const BareSeen *s, const BareTarget *t, const char *id, Ids ids) {
+    if (ids.a && (s->app_id == ids.a || s->app_id == ids.b)) return 0;
     bool role = t->role ? s->role == t->role : !t->any_box || !s->role;
     if (!t->has_name) return role && (!id[0] || id_of(s)) ? 1000 + (id[0] ? distance(id, id_of(s) + 1) : 0) : -1;
     const char *name = name_of(s);
-    if (!role && !strcmp(name, t->name)) return 0;
+    if (!role && !strcmp(name, t->name)) return 1;
     int d = distance(t->name, name);
     return role ? 1000 + d : name[0] && d * 3 <= (int)strlen(t->name) ? 2000 + d : -1;
 }
@@ -284,7 +293,7 @@ int bare__near(const BareSeenList *l, const BareTarget *t, int but, int *out, in
     for (int i = 0; i < l->count; i++) {
         const BareSeen *s = &l->at[i];
         if (i == but || is(s, t, ids) || !bare__seen_listed(s) || !(s->visible.w > 0 && s->visible.h > 0)) continue;
-        int d = far_from(s, t, id), at = n;
+        int d = far_from(s, t, id, ids), at = n;
         if (d < 0) continue;
         while (at > 0 && far[at - 1] > d) at--;
         if (at >= max) continue;
