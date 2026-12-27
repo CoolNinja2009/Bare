@@ -179,8 +179,8 @@ app with nothing on the desktop: `BARE_TEST` makes `bare.c` take `src/backend/he
 draws), `src/test/` runs the script's commands between frames as real mouse and key events, and `tools/bare/` starts the app on a
 hidden desktop with an empty home folder and judges the report. `bare tree` (`--all`: source lines, layout mistakes), `--gpu`,
 `bare time`. New for apps: `.disabled` on boxes and `bare_input`; one more frame after input that reached an element. Tests: `cli_*`,
-`docs_*` (the examples of TESTING.md). **The weak-model trial (`tests/models/trial.py`) is written but
-hasn't run**: under 10 GB of GPU memory were free. Run it when they are, and put the numbers into TESTING.md. Limits: the actions, `expect`, the tree,
+`docs_*` (the examples of TESTING.md). Weak models (`tests/models/trial.py`, within three tries): `qwen3:14b`
+solves 5 of 6 tasks, `llama3.2:3b` 2 of 6; most first misses are `visible` or `present` after a target. Limits: the actions, `expect`, the tree,
 dialogs, `--gpu` and `time` were not built on Linux and macOS (CI last ran on 1714da6); `--cold` never ran with administrator rights;
 `bare_rt` apps can't be tested; see TESTING.md for what counts as visible.
 

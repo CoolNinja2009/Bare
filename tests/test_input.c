@@ -550,6 +550,14 @@ TEST(focus_on_a_disabled_one_is_ignored) {
         CHECK(card(false, true).card.focused);
     }
     CHECK(!again && bare_focused() == bare_id("card"));
+    for (int i = 0; i < 5; i++) {            /* the same when the call comes after it */
+        begin();
+        bare_box(.id = BARE_ID("card"), .width = 50, .height = 50, .focusable = true);
+        bare_box(.id = BARE_ID("button"), .width = 50, .height = 50, .focusable = true, .disabled = true);
+        bare_focus(bare_id("button"));
+        end();
+    }
+    CHECK(!again && bare_focused() == bare_id("card"));
     begin();                                 /* asked for after it was declared */
     bare_box(.id = BARE_ID("off"), .width = 50, .height = 50, .focusable = true, .disabled = true);
     bare_focus(bare_id("off"));
@@ -566,6 +574,27 @@ TEST(focus_on_a_disabled_one_is_ignored) {
     CHECK(!card(false, false).button.focused);
     reset();
 }
+
+/* Two fields, of which one is on. late: the app asks for the other one after both were declared, and turns it on in the next frame. */
+static void swap_fields(bool late) {
+    static char a[8], b[8];
+    for (int f = 0; f < 4; f++) {
+        bool swapped = f >= (late ? 3 : 2);
+        if (f == 1) bare_focus(bare_id("a"));
+        begin();
+        if (f == 2 && !late) bare_focus(bare_id("b"));
+        bare_input(a, sizeof a, .id = BARE_ID("a"), .disabled = swapped);
+        bare_input(b, sizeof b, .id = BARE_ID("b"), .disabled = !swapped);
+        if (f == 1) CHECK(bare_focused() == bare_id("a"));
+        if (f == 2 && late) bare_focus(bare_id("b"));
+        end();
+    }
+    CHECK(bare_focused() == bare_id("b"));
+    reset();
+}
+
+TEST(a_focus_asked_for_survives_a_field_that_is_disabled) { swap_fields(false); }
+TEST(a_focus_asked_for_waits_for_the_next_frame) { swap_fields(true); }
 
 TEST(disabled_in_the_middle_of_a_press_does_not_click) {
     card(false, false);
@@ -660,6 +689,8 @@ int main(void) {
     RUN(disabled_parent_disables_children);
     RUN(disabled_loses_focus);
     RUN(focus_on_a_disabled_one_is_ignored);
+    RUN(a_focus_asked_for_survives_a_field_that_is_disabled);
+    RUN(a_focus_asked_for_waits_for_the_next_frame);
     RUN(disabled_in_the_middle_of_a_press_does_not_click);
     RUN(disabled_still_scrolls);
     RUN(disabled_comes_from_a_style);

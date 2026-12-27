@@ -40,6 +40,12 @@ void bare__focus_set(BareContext *ctx, BareId id, int how) {
     ctx->focus_kind = h >= 0 ? ctx->hits[h].focus : 0;   /* until it's declared again */
 }
 
+/* The one with the focus went away or is disabled. Unlike bare__focus_set(ctx, 0, 0), it leaves what the app asked for in this frame. */
+void bare__focus_drop(BareContext *ctx) {
+    ctx->focus_id = 0;
+    ctx->focus_kind = 0;
+}
+
 /* ---- the queue ------------------------------------------------------------ */
 
 static BareKeyEv *push(BareContext *ctx, int kind) {
@@ -204,11 +210,9 @@ void bare__focus_begin(BareContext *ctx) {
 void bare__focus_end(BareContext *ctx) {
     drop_front(ctx, ctx->in_take);
     ctx->in_take = 0;
-    ctx->focus_wish = 0;
-    if (ctx->focus_id && !ctx->focus_declared) {   /* it went away */
-        ctx->focus_id = 0;
-        ctx->focus_kind = 0;
-    }
+    if (!ctx->focus_wish_late) ctx->focus_wish = 0;
+    ctx->focus_wish_late = false;
+    if (ctx->focus_id && !ctx->focus_declared) bare__focus_drop(ctx);   /* it went away */
     if (!ctx->focus_id || !(ctx->focus_kind & BARE__FOCUS_FIELD)) {   /* nothing to replay text into */
         int keep = 0;
         for (int i = 0; i < ctx->in_count; i++)
@@ -287,8 +291,8 @@ void bare_focus(BareId id) {
     BareContext *ctx = bare_ctx_current();
     int n = ctx && id ? bare__store_find(ctx, id) : -1;
     if (n >= 0 && ctx->store.nodes[n].disabled) {   /* ignored. Setting and dropping it would ask for a frame each time, for ever */
-        bool declared = ctx->in_frame && ctx->store.nodes[n].last_frame == ctx->frame_index;
-        ctx->focus_wish = declared ? 0 : id;        /* it can be enabled this time */
+        ctx->focus_wish = id;   /* the next time that it's declared it can be enabled: in this frame, or in the next one */
+        ctx->focus_wish_late = ctx->in_frame && ctx->store.nodes[n].last_frame == ctx->frame_index;
     } else if (ctx) {
         bare__focus_set(ctx, id, 3);
     }

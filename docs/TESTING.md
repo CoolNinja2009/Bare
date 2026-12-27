@@ -258,5 +258,15 @@ crashes. The commands, `expect`, `bare tree`, file dialogs, `--gpu` and `bare ti
 `bare tree`, and writes scripts for six tasks. It may correct each script twice, from what `bare test` printed. A script counts
 only if it passes on the app, and fails on copies of the app in which that thing is broken.
 
-**There are no numbers yet:** the finished tool hasn't been through this trial. In an earlier one, before the tool was built,
-`qwen3:14b` wrote three of six scripts as the language then was, and `llama3.2:3b` none.
+One run of each, 2026-12-27, temperature 0:
+
+| Solved after | 1 try | 2 tries | 3 tries |
+|---|---|---|---|
+| `qwen3:14b` | 2 of 6 | 5 of 6 | 5 of 6 |
+| `llama3.2:3b` | 1 of 6 | 2 of 6 | 2 of 6 |
+
+- `qwen3:14b` wrote `visible` or `present` after a target three times. The message says to leave it out, and the next script ran.
+- Its miss passes, but tests too little: the script checks that a text comes after two seconds, not that it isn't there before.
+- `llama3.2:3b` mostly misread the task, such as deleting all three items, and repeated a script that had failed.
+
+Six tasks on one small app say little about others. Read what a weak model writes: a script that passes can still test nothing.

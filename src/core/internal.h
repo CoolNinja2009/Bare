@@ -558,7 +558,8 @@ struct BareContext {
     /* Focus and text fields (focus.c, edit.c, field.c). */
     BareId        focus_id;          /* 0 = nothing focused */
     BareId        focus_begun;       /* focus_id when this frame's first element was declared */
-    BareId        focus_wish;        /* bare_focus of one that was disabled in the last frame: it counts if this frame declares it enabled */
+    BareId        focus_wish;        /* bare_focus of one that was disabled when it was last declared: it counts if it is enabled the next time */
+    bool          focus_wish_late;   /* it was declared before the call: the wish is for the next frame */
     uint8_t       focus_kind;        /* BARE__FOCUS_* of the focused element, as last declared */
     uint8_t       focus_how;         /* 1 = mouse, 2 = keyboard (Tab), 3 = bare_focus */
     bool          focus_declared;    /* the focused element was declared this frame */
@@ -702,6 +703,7 @@ void bare__focus_end(BareContext *ctx);         /* consumed input dropped; focus
 void bare__focus_event(BareContext *ctx, const BareEvent *e);   /* keys and text into the queue */
 void bare__focus_press(BareContext *ctx, int hit);              /* left button down on a hit (-1: nothing) */
 void bare__focus_set(BareContext *ctx, BareId id, int how);
+void bare__focus_drop(BareContext *ctx);
 void bare__focus_free(BareContext *ctx);
 int  bare__mods(const BareContext *ctx);                         /* BARE_MOD_* held now */
 const char *bare__clipboard_get(BareContext *ctx);
