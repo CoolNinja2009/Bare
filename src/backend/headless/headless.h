@@ -41,7 +41,7 @@ void        *bare__headless_focused(void);               /* who has the keyboard
  * that never takes the keyboard. */
 int          bare__headless_focus(void *window, BareEvent *out, void **windows, int max);
 void         bare__headless_resize(void *window, int width, int height);   /* logical pixels, not below its smallest size; the corner stays */
-void         bare__headless_size(const void *window, int *w, int *h, int *min_w, int *min_h);   /* logical pixels */
+void         bare__headless_size(const void *window, float *w, float *h, float *min_w, float *min_h);   /* logical pixels */
 bool         bare__headless_drawn(void *window);         /* its picture is of a frame after the last bare__headless_draw_next */
 
 /* File dialogs. Each is open until it has an answer, and has the keyboard meanwhile. The oldest is answered first. */
@@ -54,12 +54,14 @@ typedef struct BareHeadlessDialog {
 const BareHeadlessDialog *bare__headless_dialog(void);   /* the oldest one without an answer, NULL: none */
 void         bare__headless_answer(const char *path);    /* NULL: cancelled. For the oldest dialog, or if none is open the next one */
 bool         bare__headless_unanswered(void);            /* also after bare_quit, if one was open then */
+bool         bare__headless_dialog_lost(void);           /* one had no answer yet when its window closed. Until the next bare__headless_drive */
 
 /* What a driver asks the rest of Bare. */
 void        *bare__window_main(void);                    /* bare_window's, NULL: there is none (any more) */
 int          bare__window_drops(void *platform_self);    /* dropped files that the app didn't ask for yet */
 BareContext *bare__window_ctx(void *platform_self);      /* bare.c; NULL: no such window */
 const char  *bare__window_title(void *platform_self);
+float        bare__window_zoom(void *platform_self);     /* the platform's logical pixels in one of the app's */
 /* Something is being loaded. This ends when its wake is sent, not when a frame shows it, and that can be in the middle of a turn. So a
  * turn with wait < 0 asks these two first, then bare__headless_rest(0): only when all three say no is the app settled. */
 bool         bare__pictures_busy(void);                  /* picture.c */

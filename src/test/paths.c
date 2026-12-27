@@ -1,6 +1,6 @@
 /* paths.c: see paths.h. */
-#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
-#define _POSIX_C_SOURCE 200809L
+#if !defined(_WIN32) && !defined(_XOPEN_SOURCE)
+#define _XOPEN_SOURCE 700   /* realpath */
 #endif
 #include "paths.h"
 #include <stdlib.h>
@@ -83,6 +83,28 @@ void bare__path_start(void) {
     if (!bare__path_env("BARE_TEST_FOLDER", folder, sizeof folder) && !here(folder, sizeof folder)) folder[0] = 0;
 }
 
+#ifndef _WIN32
+/* After a symbolic link .. is the folder above the one that it leads to, and only the system knows that. It leaves the folders as they are
+ * when they don't exist, so that nothing is found that the system wouldn't find. */
+static bool resolve(const char *path, char *out, size_t size) {
+    const char *name = bare__path_name(path);
+    bool all = bare__path_ends_as_folder(path);
+    char *in = malloc((size_t)(name - path) + 1);
+    if (in) memcpy(in, path, (size_t)(name - path)), in[name - path] = 0;
+    char *real = in ? realpath(all ? path : in, NULL) : NULL;
+    int n = !real ? snprintf(out, size, "%s", path) : all ? snprintf(out, size, "%s", real) :
+            snprintf(out, size, "%s%s%s", real, strcmp(real, "/") ? "/" : "", name);
+    free(in);
+    free(real);
+    return n >= 0 && (size_t)n < size;
+}
+
+static bool goes_up(const char *path) {
+    for (const char *s = path; (s = strstr(s, "/..")) != NULL; s += 3) if (!s[3] || s[3] == '/') return true;
+    return false;
+}
+#endif
+
 /* How much of a whole path isn't a folder's name and can't be left with ..: C:\ or \\server\share\ or / */
 static size_t root_of(const char *p) {
 #ifdef _WIN32
@@ -107,6 +129,9 @@ bool bare__path_full(const char *path, char *out, size_t size) {
 #endif
     int n = whole(path) ? snprintf(all, sizeof all, "%s", path) : snprintf(all, sizeof all, "%.*s%c%s", drive, folder, SLASH, path);
     if (n < 0 || (size_t)n >= sizeof all) return false;
+#ifndef _WIN32
+    if (goes_up(all)) return resolve(all, out, size);
+#endif
     size_t root = root_of(all), to = 0;
     if (root >= size || root > (size_t)n) return false;
     for (; to < root; to++) out[to] = is_slash(all[to]) ? SLASH : all[to];
@@ -135,6 +160,27 @@ const char *bare__path_name(const char *path) {
     return name;
 }
 
+bool bare__path_ends_as_folder(const char *path) {
+    const char *name = bare__path_name(path);
+    return !*name || !strcmp(name, ".") || !strcmp(name, "..");
+}
+
+bool bare__path_loses_end(const char *path) {
+#ifdef _WIN32
+    for (const char *s = path; *s;) {
+        const char *end = s;
+        while (*end && !is_slash(*end)) end++;
+        size_t n = (size_t)(end - s);
+        bool dots = (n == 1 && *s == '.') || (n == 2 && s[0] == '.' && s[1] == '.');
+        if (n && !dots && (end[-1] == '.' || end[-1] == ' ')) return true;
+        s = *end ? end + 1 : end;
+    }
+#else
+    (void)path;
+#endif
+    return false;
+}
+
 bool bare__path_folder(const char *path, char *out, size_t size) {
     size_t n = (size_t)(bare__path_name(path) - path);
     if (!n || n >= size) return false;
@@ -144,9 +190,9 @@ bool bare__path_folder(const char *path, char *out, size_t size) {
 }
 
 bool bare__path_can_be_named(const char *path) {
-    const char *name = bare__path_name(path);
-    if (!*name || !strcmp(name, ".") || !strcmp(name, "..")) return false;
+    if (bare__path_ends_as_folder(path)) return false;
 #ifdef _WIN32
+    const char *name = bare__path_name(path);
     if (strpbrk(name, "<>:\"|?*")) return false;
     static const char *const devices[] = { "con", "prn", "aux", "nul", "com", "lpt" };   /* also nul.txt; the last two with a digit */
     size_t n = strcspn(name, ".");

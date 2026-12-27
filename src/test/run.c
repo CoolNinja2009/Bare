@@ -10,6 +10,8 @@
 #include "check.h"
 #include "clock.h"
 #include "desk.h"
+#include "events.h"
+#include "guard.h"
 #include "paths.h"
 #include "picture.h"
 #include "bare.h"
@@ -111,8 +113,7 @@ static bool is_new(const char *message) {
 }
 
 /* It comes before the same text does as a message. */
-static void on_mistake(void *user, const char *message) {
-    (void)user;
+static void keep_mistake(const char *message) {
     if (t.done || t.state >= PICTURE) return;   /* the first failure is the one that counts */
     int i = 0;
     while (i < t.said_count && strcmp(t.said[i], message)) i++;
@@ -123,10 +124,19 @@ static void on_mistake(void *user, const char *message) {
     t.wrong[i] = true;
 }
 
+static void on_mistake(void *user, const char *message) {
+    (void)user;
+    bare__guard_take();
+    keep_mistake(message);
+    bare__guard_give();
+}
+
 static void on_message(void *user, const char *message) {
     (void)user;
     fprintf(stderr, "bare: %s\n", message);   /* as without a test */
+    bare__guard_take();
     if (t.state < PICTURE && is_new(message)) bare__test_line("note bare: %s", message);   /* later it would cut a failure in two */
+    bare__guard_give();
 }
 
 void bare__test_watch(BareContext *root) {
@@ -186,10 +196,7 @@ static bool settled(double wait, BareActEvents *e) {
     if (!late && (wait == 0 || bare__headless_rest(0))) return false;
     if (t.last_frame) return true;
     t.last_frame = true;
-    if (e->count < e->max) {
-        e->out[e->count] = (BareEvent){ .kind = BARE_EVENT_EXPOSE };
-        e->windows[e->count++] = NULL;
-    }
+    bare__event_frame(e);
     return false;
 }
 
@@ -269,18 +276,28 @@ static void blame_answer(int i) {
     bare__desk_say_unused();
 }
 
+#define LOST_DIALOG "the window closed while its file dialog was open"
+
 /* An app whose last command closes it gets no turn after that. exit() comes here too. */
-static void at_exit(void) {
+static void say_the_end(void) {
     if (!t.on || t.done || !t.readable || !t.begun) return;
     if (!t.report) t.report = bare__path_open(t.path, "ab");
     bool end = may_end();
     int i = bare__desk_unused();
     if (any_mistake()) tell_mistakes(true);
+    else if (bare__headless_dialog_lost()) bare__test_fail(LOST_DIALOG);
     else if (bare__headless_unanswered() && i < 0) bare__desk_say_dialog(true);
     else if (bare__headless_unanswered()) bare__test_fail("the app ended while its file dialog was open");
     else if (end && i >= 0) blame_answer(i);
     if (end && !t.over) bare__test_line("over");
+    t.done = true;   /* another thread can still be running the app */
     bare__test_quit();
+}
+
+static void at_exit(void) {
+    if (!bare__guard_take_last()) return;   /* the report ends where it is: without `done` */
+    say_the_end();
+    bare__guard_give();
 }
 
 static bool release(BareActEvents *e) {
@@ -295,10 +312,7 @@ static bool failed(bool drawn, BareActEvents *e) {
     if (drawn || !t.has_picture) return release(e);
     t.state = PICTURE;
     bare__headless_draw_next();
-    if (e->count < e->max) {
-        e->out[e->count] = (BareEvent){ .kind = BARE_EVENT_EXPOSE };
-        e->windows[e->count++] = NULL;
-    }
+    bare__event_frame(e);
     return true;
 }
 
@@ -308,6 +322,10 @@ static bool go_on(double wait, BareActEvents *e) {
     if (t.state == RELEASE) { end_script(); return true; }
     if (any_mistake() && !t.tree) {   /* nothing that a command finds now can be trusted */
         tell_mistakes(true);
+        return failed(false, e);
+    }
+    if (bare__headless_dialog_lost()) {
+        bare__test_fail(LOST_DIALOG);
         return failed(false, e);
     }
     bool next_answers = !t.running && t.at < t.script.count && t.script.at[t.at].kind == BARE_CMD_ANSWER;
@@ -351,8 +369,7 @@ static bool go_on(double wait, BareActEvents *e) {
     return true;
 }
 
-static int turn(void *user, double wait, BareEvent *out, void **windows, int max) {
-    (void)user;
+static int take_turn(double wait, BareEvent *out, void **windows, int max) {
     BareActEvents e = { out, windows, 0, max };
     fflush(stdout);   /* it is a file here, and a crash would lose what the app printed */
     void *w;
@@ -362,12 +379,21 @@ static int turn(void *user, double wait, BareEvent *out, void **windows, int max
     if (t.begun && !t.done && t.readable) bare__check_watch(t.at);
     t.begun = true;
     if (!t.done && t.report && t.readable) while (!go_on(wait, &e)) {}
-    if (!t.done && !t.over && t.report && t.readable && may_end() && bare__desk_unused() < 0 && !bare__headless_unanswered() && !any_mistake()) {
+    if (!t.done && !t.over && t.report && t.readable && may_end() && bare__desk_unused() < 0 && !bare__headless_unanswered() &&
+        !bare__headless_dialog_lost() && !any_mistake()) {
         t.over = true;   /* now, as an app can end without at_exit */
         bare__test_line("over");
     }
     if (t.done || !t.report || !t.readable) bare_quit_loop();   /* also when the app opens another window after this one */
     return e.count;
+}
+
+static int turn(void *user, double wait, BareEvent *out, void **windows, int max) {
+    (void)user;
+    bare__guard_take();
+    int n = take_turn(wait, out, windows, max);
+    bare__guard_give();
+    return n;
 }
 
 /* ---- the environment ----------------------------------------------------------- */
@@ -444,12 +470,10 @@ static void no_dialogs(void) {
 #endif
 }
 
-void bare__test_start(void) {
+static void start(void) {
     if (take_path()) {
         bare__test_quit();
         bare__script_free(&t.script);
-        static bool listens;
-        if (!listens) listens = !atexit(at_exit);
         t.on = true, t.over = t.begun = t.done = t.running = t.acted = t.gave_up = t.said_animating = t.said_loading = false, t.at = 0;
         settle_again();
         t.tree = t.numbered = false, t.said_count = 0, t.near_to = NULL;
@@ -471,7 +495,18 @@ void bare__test_start(void) {
     if (!t.report) fprintf(stderr, "bare: BARE_TEST_REPORT: can't write the report\n");
 }
 
+void bare__test_start(void) {
+    static bool listens;
+    if (!listens) bare__guard_start(), listens = true, atexit(at_exit);
+    bare__guard_take();
+    start();
+    bare__guard_give();
+}
+
 void bare__test_quit(void) {
+    if (!t.on) return;
+    bare__guard_take();
     if (t.report) fclose(t.report);
     t.report = NULL;
+    bare__guard_give();
 }

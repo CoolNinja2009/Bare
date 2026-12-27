@@ -112,6 +112,16 @@ target_compile_options(test_headless PRIVATE ${BARE_WARNINGS})
 add_test(NAME headless COMMAND test_headless)
 set_tests_properties(headless PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy" TIMEOUT 60)
 
+# What SDL's events become. The dummy driver has no desktop: the window is only memory.
+if(BARE_SDL3_TARGET)
+    add_executable(test_sdl3 test_sdl3.c)
+    target_link_libraries(test_sdl3 PRIVATE bare ${BARE_SDL3_TARGET})
+    target_include_directories(test_sdl3 PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_compile_options(test_sdl3 PRIVATE ${BARE_WARNINGS})
+    add_test(NAME sdl3 COMMAND test_sdl3)
+    set_tests_properties(sdl3 PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy" TIMEOUT 60)
+endif()
+
 # Where anchored windows go (src/place.c), plain C.
 add_executable(test_place test_place.c ${PROJECT_SOURCE_DIR}/src/place.c)
 target_include_directories(test_place PRIVATE ${PROJECT_SOURCE_DIR}/include)
@@ -175,10 +185,10 @@ if(TARGET bare_cli)
         cli_test(ignored_children_plain 0 ${plain} "LAUNCH=${launch}\;ignore" MATCH=passed)
     endif()
     cli_test(early 1 ${early} "MATCH=before it opened a window" NOT_MATCH=passed)
-    cli_test(ends_halfway 1 ${early} "ARGS=--\;frame" "MATCH=before the script was done")
+    cli_test(ends_halfway 1 ${early} "ARGS=--\;frame" "MATCH=after the last command")
     cli_test(exit_code 0 ${early} "ARGS=--\;code\;7" "MATCH=passed\;note.*exit code 7")
     cli_test(exit_code_3 0 ${early} "ARGS=--\;code\;3" "MATCH=passed\;note.*exit code 3")   # Windows' abort() can end with 3 too
-    cli_test(exit_code_3_halfway 1 ${early} "ARGS=--\;frame\;3" "MATCH=before the script was done.*exit code 3")
+    cli_test(exit_code_3_halfway 1 ${early} "ARGS=--\;frame\;3" "MATCH=after the last command.*exit code 3")
     cli_test(arguments 1 ${early} TRICKY=ON)
     cli_test(noisy 2 APP=$<TARGET_FILE:app_noisy> "MATCH=crashed\;line 099999\;done" "NOT_MATCH=passed\;the first line\;line 099900")
     cli_test(path 0 ${plain} "COPY=täst app" MATCH=passed)
@@ -317,7 +327,7 @@ if(TARGET bare_cli)
     cli_test(covered_when_hovered 1 ${tricky} "DO=click button \"Popup\"" SAW= "MATCH=covered by box #popup")
     cli_test(endless 0 ${tricky} "ARGS=--\;endless" "DO=click button \"Slide\"" "SAW=Slide clicked" "MATCH=passed.*still animating" "NOT_MATCH=animating.*animating")
     cli_test(never_still 1 ${tricky} "ARGS=--\;endless" "DO=click button \"Runner\"" SAW= "MATCH=never stops moving")
-    cli_test(ends_during_a_command 1 ${tricky} "ARGS=--\;quit" "DO=click button \"End\"" "SAW=End clicked" "MATCH=before the script was done.*during -c  click button \"End\"")
+    cli_test(ends_during_a_command 1 ${tricky} "ARGS=--\;quit" "DO=click button \"End\"" "SAW=End clicked" "MATCH=after the last command.*during -c  click button \"End\"")
     cli_test(crashes_during_a_command 2 ${tricky} "ARGS=--\;crash" "DO=click button \"End\"" "SAW=End clicked" "MATCH=crashed.*during -c  click button \"End\"")
 
     # What the app shows. A check that isn't true takes 5 real seconds.

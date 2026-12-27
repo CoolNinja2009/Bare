@@ -7,7 +7,10 @@
 #ifdef _WIN32
 #include <direct.h>
 #define chdir _chdir
+#include <windows.h>
+#include <process.h>
 #else
+#include <pthread.h>
 #include <unistd.h>
 #endif
 
@@ -40,12 +43,29 @@ static void told(BareWindow second, bool *had, bool *over) {
     if (bare_files_over() != *over) *over = !*over, say(*over ? "files over" : "files gone");
 }
 
+/* Another thread ends the process. */
+#ifdef _WIN32
+static void nap(int ms) { Sleep((DWORD)ms); }
+static void exit_there(void *ms) { nap(*(int *)ms); exit(0); }
+static void exit_elsewhere(int *ms) { _beginthread(exit_there, 0, ms); }
+#else
+static void nap(int ms) { usleep((useconds_t)ms * 1000); }
+static void *exit_there(void *ms) { nap(*(int *)ms); exit(0); }
+static void exit_elsewhere(int *ms) {
+    pthread_t thread;
+    pthread_create(&thread, NULL, exit_there, ms);
+}
+#endif
+
 static void second_ui(BareWindow w) {
+    static bool held;           /* the keyboard */
     static char text[32];
     static bool carried;
-    bool gone = false;
+    bool has = bare_window_focused(w), gone = is("pop") && held && !has;   /* as a menu does */
+    held = has;
     bare_column(.padding = 10, .gap = 6) {
         if (bare_button("Close me").clicked) gone = true;
+        if (bare_button("Ask and close").clicked) bare_file_dialog(BARE_ID("open"), BARE_FILE_OPEN, NULL, NULL), gone = true;
         if (bare_button("On press").pressed) gone = true;
         if (bare_button("On hover").hovered) gone = true;
         if (bare_button("Tell").clicked) say("told in the second window");
@@ -63,7 +83,7 @@ static void second_ui(BareWindow w) {
 }
 
 static BareWindow open_second(void) {
-    return bare_window_new(.width = 300, .height = 360, .title = "Second", .no_focus = is("overlay"), .frameless = is("overlay"),
+    return bare_window_new(.width = 300, .height = 420, .title = "Second", .no_focus = is("overlay") || is("no-keyboard"), .frameless = is("overlay"),
                            .click_through = is("through"));
 }
 
@@ -74,25 +94,27 @@ int main(int argc, char **argv) {
     BareWindow second = is("before") ? open_second() : 0;
     if (is("anchored") ? !bare_window_with(.width = 200, .height = 100, .title = "Desk", .anchor = BARE_MIDDLE)
                        : !bare_window_with(.width = is("small") ? 200 : 760, .height = is("small") ? 100 : 420, .title = "Desk", .min_width = 150,
-                                           .min_height = 80, .fixed = is("fixed"))) return 1;
+                                           .min_height = 80, .fixed = is("fixed"),
+                                           .zoom = is("zoom") ? 1.5f : 0)) return 1;
     BareVec2 size = bare_window_size();
+    if (is("guard")) bare_window_guard_close(true);
     if (is("two")) second = open_second();
     BareWindow many[2] = { 0 };
     if (is("many")) for (int i = 0; i < 2; i++) many[i] = bare_window_new(.width = 100, .height = 80, .title = "Same");
-    if (is("guard")) bare_window_guard_close(true);
     bool asked = false, had = false, over = false, both = false;
     int late = 0, count = 0, frames = 0;
     double ends_at = -1;
     while (bare_frame()) {
         frames++;
         BareVec2 now = bare_window_size();
-        if (now.x != size.x || now.y != size.y) say("size %.0fx%.0f", now.x, now.y), size = now;
+        const char *pop = !is("pop") ? "" : bare_window_open(second) ? ", the pop-up is open" : ", the pop-up is closed";
+        if (now.x != size.x || now.y != size.y) say("size %.0fx%.0f%s", now.x, now.y, pop), size = now;
         told(second, &had, &over);
         say_path("open", bare_file_chosen(BARE_ID("open")));
         say_path("save", bare_file_chosen(BARE_ID("save")));
         say_path("folder", bare_file_chosen(BARE_ID("folder")));
         if (frames == 1 && is("dialog-first")) bare_file_dialog(BARE_ID("open"), BARE_FILE_OPEN, NULL, NULL);
-        if (bare_window_close_asked()) asked = true, say("asked to close");
+        if (bare_window_close_asked()) asked = true, say("asked to close%s", pop);
         if (bare_key_pressed(BARE_KEY_Q)) bare_quit_loop();
         if (bare_key_pressed(BARE_KEY_ESCAPE)) say("esc in the desk");
         if (late && --late == 0) bare_file_dialog(BARE_ID("open"), BARE_FILE_OPEN, FILTERS, NULL);
@@ -120,7 +142,10 @@ int main(int argc, char **argv) {
                 }
                 if (bare_button("Ask and quit").clicked) bare_file_dialog(BARE_ID("open"), BARE_FILE_OPEN, NULL, NULL), bare_quit_loop();
                 if (bare_button("Second").clicked) second = open_second();
-                if (bare_button("Quit").clicked) bare_quit_loop();
+                if (bare_button("Quit").clicked) {
+                    bare_quit_loop();
+                    if (is("late-mistake")) bare_button("One", .id = BARE_ID("same")), bare_button("Two", .id = BARE_ID("same"));
+                }
                 if (bare_button("Quit in a second").clicked) ends_at = bare_time() + 1;
                 if (bare_button("Exit").clicked) exit(0);
             }
@@ -130,13 +155,20 @@ int main(int argc, char **argv) {
                 BareState right = bare_box(.id = BARE_ID("right"), .width = 100, .height = 60, .color = bare_theme()->border);
                 const char *path = is("deaf") ? NULL : bare_file_dropped();
                 if (path) say_path(left.hovered ? "left got" : right.hovered ? "right got" : "the window got", path);
+                if (path && is("place")) say("at %.0f,%.0f", bare_mouse().x, bare_mouse().y);
             }
             bare_textf("Clicks %d", count);
+            if (is("same-text")) bare_text("Only here", .size = 16);
+            static int soon = 0, later = 300;
+            if (bare_button("Exit elsewhere").clicked) for (exit_elsewhere(&soon);;) nap(20);   /* never comes back */
+            if (bare_button("Exit in between").clicked) exit_elsewhere(&later);
             if (bare_button("Count").clicked) count++;
             static char name[32];
             if (bare_input(name, sizeof name, .label = "Name", .width = 120).changed) say("name %s", name);
         }
+        bool was_open = bare_window_open(second);
         if (bare_use(second)) second_ui(second);
+        if (was_open && !bare_window_open(second) && is("again")) many[0] = bare_window_new(.width = 100, .height = 80, .title = "Next");
         for (int i = 0; i < 2; i++) if (bare_use(many[i])) bare_text("One of two", .size = 16);
     }
     say("closed");

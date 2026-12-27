@@ -52,7 +52,7 @@ static struct {
     unsigned shows;              /* counts show_window */
     char   *clipboard;
     Dialog *dialogs;             /* oldest first */
-    bool    left_open;           /* the app quit with a dialog open. It stays until the next app */
+    bool    left_open, lost;     /* a dialog was open when the app quit; when its window closed. Until the next bare__headless_drive */
     Answer *answers;             /* for dialogs that aren't there yet */
     char   *chosen;              /* the last answer's path: the event has it until the next poll */
     /* and this is never emptied: the address of a closed window doesn't become another one's */
@@ -81,6 +81,7 @@ const BareHeadlessOptions *bare__headless_asked(void) { return &h.options; }
 void bare__headless_drive(BareHeadlessTurn turn, void *user) {
     h.turn = turn;
     h.user = user;
+    h.left_open = h.lost = false;
 }
 
 void bare__headless_advance(double seconds) { if (seconds > 0) h.clock += seconds; }
@@ -146,6 +147,7 @@ static Dialog *open_dialog(void) {
 }
 
 const BareHeadlessDialog *bare__headless_dialog(void) { const Dialog *d = open_dialog(); return d ? &d->ask : NULL; }
+bool bare__headless_dialog_lost(void) { return h.lost; }
 bool bare__headless_unanswered(void) { return h.left_open || open_dialog() != NULL; }
 
 static void give(Dialog *d, char *path) { d->path = path, d->answered = true; }
@@ -316,7 +318,6 @@ static void *open_window(int width, int height, const char *title, unsigned flag
     if (asked && h.options.width > 0) width = h.options.width;
     if (asked && h.options.height > 0) height = h.options.height;
     h.opened = true;
-    h.left_open = false;
     w->flags = flags;
     w->no_focus = (flags & BARE_WINDOW_NO_FOCUS) != 0;
     set_centered(w, to_physical(width), to_physical(height));
@@ -357,15 +358,16 @@ static void close_window(void *self) {
     if (h.told == w) h.told = NULL;
     for (Window **at = &h.windows; *at; at = &(*at)->next)
         if (*at == w) { *at = w->next; break; }
+    for (const Dialog *d = h.dialogs; d; d = d->next) if (d->ask.window == w && !d->answered) h.lost = true;
     drop_dialogs(w);
     w->next = h.closed;
     h.closed = w;
 }
 
 static void quit(void) {
-    h.left_open = open_dialog() != NULL;
-    while (h.windows) close_window(h.windows);
+    h.left_open = h.left_open || open_dialog() != NULL;
     drop_dialogs(NULL);
+    while (h.windows) close_window(h.windows);
     while (h.answers) {
         Answer *a = h.answers;
         h.answers = a->next;
@@ -447,10 +449,10 @@ void bare__headless_resize(void *window, int width, int height) {
     set_window_size(w, to_physical(width), to_physical(height));
 }
 
-void bare__headless_size(const void *window, int *width, int *height, int *min_w, int *min_h) {
+void bare__headless_size(const void *window, float *width, float *height, float *min_w, float *min_h) {
     const Window *w = window;
-    *width = (int)lroundf((float)w->w / scale()), *height = (int)lroundf((float)w->h / scale());
-    *min_w = (int)lroundf((float)w->min_w / scale()), *min_h = (int)lroundf((float)w->min_h / scale());
+    *width = (float)w->w / scale(), *height = (float)w->h / scale();
+    *min_w = (float)w->min_w / scale(), *min_h = (float)w->min_h / scale();
 }
 
 /* ---- the rest ---------------------------------------------------------------- */

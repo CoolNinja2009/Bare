@@ -458,6 +458,11 @@ static bool translate(const SDL_Event *e, BareEvent *out, void **window) {
         out->as.mouse.x = e->motion.x * k;
         out->as.mouse.y = e->motion.y * k;
         return true;
+    case SDL_EVENT_DROP_POSITION:   /* no motion comes while files are dragged, and the app shows where they would go */
+        out->kind = BARE_EVENT_MOUSE_MOVE;
+        out->as.mouse.x = e->drop.x * k;
+        out->as.mouse.y = e->drop.y * k;
+        return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
         out->kind = BARE_EVENT_MOUSE_BUTTON;

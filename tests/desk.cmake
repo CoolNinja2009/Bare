@@ -81,6 +81,30 @@ desk_test(drop_on_an_area 0 "" [[hover #right; drop "in/a.txt"; hover #left; dro
 desk_test(drop_missing 1 "" [[drop "in/nope"]] "MATCH=there is no file in/nope to drop\n  looked   [^\n]*nope\n  picture" SAW=closed)
 desk_test(drop_on_deaf_ears 0 "deaf" [[drop "in/a.txt"]] ${files} "MATCH=note the app didn't ask for the dropped file .bare_file_dropped.: drop")
 
+desk_test(drop_beside_the_mouse 0 "two place" [[hover #left; window "Second"; hover button "Tell"; window "Desk"; drop "in/a.txt"]] ${files}
+    "SAW=files over~files gone~the window got a.txt~at 380,210~closed"
+    "MATCH=note the mouse was in another window, so the file was dropped in the middle of this one, at 380,210: drop")
+desk_test(drop_after_a_hover 0 "place" [[hover #right; drop "in/a.txt"]] ${files} "SAW=files over~files gone~right got a.txt~at 166,134~closed" NOT_MATCH=note)
+desk_test(drop_a_file_as_a_folder 1 "" [[drop "in/a.txt/."]] ${files} "MATCH=there is no file in/a.txt/. to drop")
+desk_test(open_a_file_as_a_folder 1 "" [[answer-dialog "in/a.txt/."; click button "Open"]] ${files} "MATCH=there is no file in/a.txt/. to answer the dialog with")
+if(WIN32)   # which finds a.txt for all of these, but no dialog gives such a name to an app
+    set(word 0)
+    foreach(name "in/a.txt." "in/a.txt " "in./a.txt")
+        math(EXPR word "${word} + 1")
+        desk_test(open_a_lost_end_${word} 1 "" "answer-dialog \"${name}\"; click button \"Open\"" ${files} "MATCH=${name} has a name in it that ends in a dot or a space: Windows doesn't keep that")
+        desk_test(drop_a_lost_end_${word} 1 "" "drop \"${name}\"" ${files} "MATCH=${name} has a name in it that ends in a dot or a space")
+    endforeach()
+    desk_test(save_with_a_dot 1 "" [[answer-dialog "new.txt."; click button "Save"]] "MATCH=new.txt. has a name in it that ends in a dot")
+endif()
+
+# A window that goes while its file dialog is open: the user never got to answer.
+foreach(first "" "answer-dialog cancel; ")
+    string(LENGTH "${first}" n)
+    desk_test(dialog_dies_with_its_window_${n} 1 "two" "${first}window \"Second\"; click button \"Ask and close\""
+        "MATCH=FAIL -c  click button \"Ask and close\"\n  the window closed while its file dialog was open" "NOT_MATCH=never asked~passed")
+endforeach()
+desk_test(dialog_dies_then_a_window_opens 1 "two again" [[window "Second"; click button "Ask and close"]] "MATCH=the window closed while its file dialog was open" NOT_MATCH=passed)
+
 # Windows.
 desk_test(both_windows 0 "two" [[click button "Count"; expect text "Clicks 1"; window "Second"; click button "Tell"; expect text "Only here"; window "Desk"; expect text "Clicks 1"]]
     "SAW=told in the second window~closed" "NOT_MATCH=note")
@@ -105,7 +129,11 @@ endforeach()
 desk_test(window_closed_and_another 1 "two" [[window "Second"; click button "Close me"; window "Desk"; click button "Second"; window "Second"; click button "Tell"; click button "Close me"; expect text "Clicks 0"]]
     "MATCH=FAIL -c  expect text \"Clicks 0\"\n  the window \"Second\" closed")
 desk_test(it_is_in_the_other_window 1 "two" [[click button "Tell"]] "MATCH=no element matches.*\n  window   \"Second\" has it: write window \"Second\" before this line\n")
-desk_test(gone_is_for_one_window 1 "two" [[expect text "Clicks 0"; window "Second"; expect text "Clicks 0" gone]] "MATCH=was never there")
+desk_test(gone_is_for_one_window 1 "two" [[expect text "Clicks 0"; window "Second"; expect text "Clicks 0" gone]] "MATCH=it was in the window \"Desk\", which is still open")
+desk_test(gone_with_its_window 0 "two" [[window "Second"; close; window "Desk"; expect text "Only here" gone]] "MATCH=^passed" NOT_MATCH=note)
+desk_test(gone_but_its_window_is_open 1 "two" [[expect text "Only here" gone]] "MATCH=it was in the window \"Second\", which is still open" "NOT_MATCH=never there")
+desk_test(gone_but_its_window_is_hidden 1 "two" [[window "Second"; click button "Hide me"; window "Desk"; expect text "Only here" gone]] "MATCH=it was in the window \"Second\", which is hidden, but not closed")
+desk_test(gone_there_but_here 1 "two same-text" [[window "Second"; close; window "Desk"; expect text "Only here" gone]] "MATCH=it is still there")
 desk_test(gone_in_another_window 0 "two" [[window "Second"; expect text "Only here"; window "Desk"; expect text "Only here" absent; expect text "Clicks 1" absent; click button "Count"; click button "Count"; expect text "Clicks 1" gone]])
 desk_test(mistake_in_the_other_window 1 "two twins" [[click button "Count"]] "MATCH=mistake in the app: duplicate element id at [^\n]*desk.c")
 desk_test(note_of_the_other_window 0 "two noisy" [[click button "Count"]] "MATCH=note bare: bare_image_free: image 12345")
@@ -127,6 +155,14 @@ desk_test(close_guarded 0 "guard" [[close; expect text "Really quit?"; click but
 desk_test(close_guarded_is_no_exit 1 "guard" [[close; expect exit]]
     "MATCH=FAIL -c  expect exit\n  the app is still open\n  window   \"Desk\"\n    text \"Really quit.\".*after    close\n  picture  bare-test/cmd-2.png")
 desk_test(close_the_second 0 "two" [[window "Second"; close; window "Desk"; click button "Count"]])
+# What a user presses gives the window the keyboard first, and a pop-up of the app closes without it.
+desk_test(close_past_a_popup 0 "two pop guard" [[window "Desk"; close; expect text "Really quit?"]] "SAW=second window closed~asked to close, the pop-up is closed~closed")
+desk_test(resize_past_a_popup 0 "two pop" [[resize 600x400]] "SAW=second window closed~size 600x400, the pop-up is closed~closed")
+desk_test(close_an_overlay_with_a_frame 0 "two no-keyboard" [[window "Second"; close; window "Desk"]])
+desk_test(quit_by_another_thread 0 "" [[click button "Exit elsewhere"; expect exit]] "MATCH=^passed")
+desk_test(quit_by_another_thread_too_early 1 "" [[click button "Exit elsewhere"; click button "Count"]] "MATCH=^failed .*before the script was done")
+desk_test(quit_by_another_thread_meanwhile 1 "" [[click button "Exit in between"; expect text "Nope"; click button "Count"]] "MATCH=^failed .*before the script was done.*during -c  expect text \"Nope\"")
+desk_test(quit_with_a_mistake 1 "late-mistake" [[click button "Quit"; expect exit]] "MATCH=^failed .*the app ended after the last command.*mistake in the app: " "NOT_MATCH=before the script was done")
 desk_test(quit 0 "" [[click button "Quit"; expect exit]] "MATCH=^passed")
 desk_test(quit_by_key 0 "" [[key q; expect exit]] "MATCH=^passed")
 desk_test(quit_later 0 "" [[click button "Quit in a second"; expect exit]] "MATCH=^passed")
@@ -144,6 +180,8 @@ desk_test(exit_and_tree 2 "" [[close; expect exit]] WORD=tree "MATCH=leave out e
 # Its size.
 desk_test(resize 0 "" [[resize 600x400; expect text "Clicks 0"; resize 300x300]] "SAW=size 600x400~size 300x300~closed" "NOT_MATCH=note")
 desk_test(resize_scaled 0 "" [[resize 600x400]] "ARGS=--scale~1.5" "MATCH=^passed" "NOT_MATCH=note")
+desk_test(resize_zoomed 0 "zoom" [[resize 600x400; expect text "Clicks 0"; resize 100x100]] "SAW=size 600x400~size 150x100~closed" "MATCH=note the window is 150x100 after it, as its smallest size is 150x80")
+desk_test(resize_too_large_zoomed 1 "zoom" [[resize 3000x400]] "MATCH=no window can be larger than 2560x1440 with the app's zoom")
 desk_test(resize_too_small 0 "" [[resize 100x100]] "SAW=size 150x100~closed" "MATCH=note the window is 150x100 after it, as its smallest size is 150x80: resize 100x100")
 desk_test(resize_too_large 1 "" [[resize 4000x400]] "MATCH=no window can be larger than 3840x2160" SAW=closed)
 desk_test(resize_too_large_scaled 1 "" [[resize 3000x400]] "ARGS=--scale~1.5" "MATCH=no window can be larger than 2560x1440 at this --scale")
@@ -154,7 +192,7 @@ desk_test(resize_undone 1 "anchored" [[resize 600x400]] "MATCH=it went back to 2
 desk_test(shot 0 "small" [[shot "a.png"]] PICTURE=a.png PICTURE_IS=000000c800000064)
 desk_test(shot_scaled 0 "small" [[shot "new/ä b/a.png"; shot "new/ä b/a.png"]] "ARGS=--scale~2~--~small~log.txt" "PICTURE=new/ä b/a.png" PICTURE_IS=00000190000000c8)
 desk_test(shot_from_elsewhere 0 "small elsewhere" [[shot "x/a.png"]] PICTURE=x/a.png)
-desk_test(shot_of_the_second 0 "two" [[window "Second"; shot "b.png"]] PICTURE=b.png PICTURE_IS=0000012c00000168)
+desk_test(shot_of_the_second 0 "two" [[window "Second"; shot "b.png"]] PICTURE=b.png PICTURE_IS=0000012c000001a4)
 desk_test(shot_after_a_resize 0 "" [[resize 300x200; shot "b.png"]] PICTURE=b.png PICTURE_IS=0000012c000000c8)
 desk_test(shot_impossible 1 "" [[shot "in/a.txt/b.png"]] ${files} "MATCH=can't write in/a.txt/b.png")
 desk_test(shot_on_a_folder 1 "" [[shot "in/b.png"]] "FILES=in/b.png/" "MATCH=can't write in/b.png")

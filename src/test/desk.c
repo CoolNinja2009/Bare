@@ -2,6 +2,7 @@
  * confirmed (replace this file?). */
 #include "desk.h"
 #include "aim.h"
+#include "events.h"
 #include "paths.h"
 #include "picture.h"
 #include "run.h"
@@ -23,7 +24,7 @@ static struct {
     int   step;
     bool  sent;
     void *window;
-    int   was_w, was_h;
+    float was_w, was_h;
 } d;
 
 void bare__desk_script(const BareScript *s) {
@@ -39,17 +40,6 @@ void bare__desk_begin(const BareCommand *c) {
 }
 
 bool bare__desk_sent(void) { return d.sent; }
-
-static BareEvent *event(BareActEvents *e, BareEventKind kind, void *window) {
-    static BareEvent lost;
-    if (e->count >= e->max) return &lost;
-    BareEvent *out = &e->out[e->count];
-    memset(out, 0, sizeof *out);
-    out->kind = kind;
-    out->time = -1;
-    e->windows[e->count++] = window;
-    return out;
-}
 
 /* ---- file dialogs ---------------------------------------------------------------- */
 
@@ -127,19 +117,26 @@ void bare__desk_say_dialog(bool started) {
     if (bare__headless_dialog()) say_kind(bare__headless_dialog());
 }
 
-static bool ends_in_slash(const char *path) { return !*bare__path_name(path); }
+/* true: failed. Windows would find the file all the same, but no dialog gives an app such a name. */
+static bool loses_end(const char *path) {
+    if (!bare__path_loses_end(path)) return false;
+    bare__test_fail("%s has a name in it that ends in a dot or a space: Windows doesn't keep that", path);
+    return true;
+}
 
 /* Would the user get this path out of the dialog? false: failed. */
 static bool can_answer(const BareHeadlessDialog *ask, const BareCommand *c, char *full, size_t size) {
     static char list[2048], in[BARE_PATH_BYTES];
     const char *path = c->text;
     bool any = true, ok = false, look = false;
-    if (!bare__path_full(path, full, size)) {
+    if (loses_end(path)) {
+        full[0] = 0;
+    } else if (!bare__path_full(path, full, size)) {
         bare__test_fail("%s is too long, or not a path that starts at a folder", path);
         full[0] = 0;
     } else {
         BarePathKind kind = bare__path_kind(full);
-        if (kind == BARE_PATH_FILE && ends_in_slash(path)) kind = BARE_PATH_NONE;
+        if (kind == BARE_PATH_FILE && bare__path_ends_as_folder(path)) kind = BARE_PATH_NONE;
         if (ask->kind == FOLDER) {
             ok = kind == BARE_PATH_FOLDER;
             look = kind == BARE_PATH_NONE;
@@ -149,7 +146,7 @@ static bool can_answer(const BareHeadlessDialog *ask, const BareCommand *c, char
             bare__test_fail("%s is a folder, and this dialog %s a file", path, ask->kind == SAVE ? "saves" : "picks");
         } else if (ask->kind == SAVE) {   /* a name with another ending is fine: systems leave it, or add theirs */
             look = !bare__path_folder(full, in, sizeof in) || bare__path_kind(in) != BARE_PATH_FOLDER;
-            if (ends_in_slash(path) || !bare__path_can_be_named(path)) bare__test_fail("%s is no name for a file", path), look = false;
+            if (!bare__path_can_be_named(path)) bare__test_fail("%s is no name for a file", path), look = false;
             else if (look) bare__test_fail("there is no folder to save %s in", path);
             else ok = true;
         } else if (kind == BARE_PATH_NONE) {
@@ -184,7 +181,7 @@ BareDeskAsk bare__desk_dialogs(bool started, bool can_wait, BareActEvents *e) {
     }
     const BareCommand *c = &d.script->at[i];
     if (c->text && !can_answer(ask, c, full, sizeof full)) return BARE_DESK_FAILED;
-    event(e, BARE_EVENT_EXPOSE, NULL);
+    bare__event_frame(e);
     if (!d.told) {   /* a frame without the keyboard first: some apps close what loses it */
         d.told = true;
         return BARE_DESK_FRAME;
@@ -208,7 +205,19 @@ static BareActResult fail(const char *why) {
     return BARE_ACT_FAILED;
 }
 
-/* The mouse stays where the script left it, as SDL says nothing of where a dragged file is. */
+/* The mouse goes with the files, and they are dropped where the script left it. If it isn't in this window, there is no such place. */
+static BareVec2 drop_place(void) {
+    const BareContext *ctx = bare__window_ctx(d.window);
+    if (ctx->mouse_in) return ctx->mouse;
+    BareVec2 at = { floorf(ctx->width / 2), floorf(ctx->height / 2) };
+    void *w;
+    for (int i = 0; (w = bare__headless_window(i)) != NULL; i++)
+        if (bare__window_ctx(w) && bare__window_ctx(w)->mouse_in)
+            bare__test_line("note the mouse was in another window, so the file was dropped in the middle of this one, at %.0f,%.0f: %s",
+                            (double)at.x, (double)at.y, d.c->source);
+    return at;
+}
+
 static BareActResult drop(BareActEvents *e) {
     static char full[BARE_PATH_BYTES];
     if (d.step && !bare__aim_open(d.window)) return d.step > 2 ? BARE_ACT_DONE : fail("the window closed when the file was over it");
@@ -216,21 +225,23 @@ static BareActResult drop(BareActEvents *e) {
     case 0:
         if (!window_or_fail()) return BARE_ACT_FAILED;
         if (bare__headless_flags(d.window) & BARE_WINDOW_CLICK_THROUGH) return fail("the mouse goes through this window: it is .click_through");
+        if (loses_end(d.c->text)) return BARE_ACT_FAILED;
         if (!bare__path_full(d.c->text, full, sizeof full)) return fail("this path is too long, or doesn't start at a folder");
         BarePathKind kind = bare__path_kind(full);
-        if (kind == BARE_PATH_NONE || (kind == BARE_PATH_FILE && ends_in_slash(d.c->text))) {
+        if (kind == BARE_PATH_NONE || (kind == BARE_PATH_FILE && bare__path_ends_as_folder(d.c->text))) {
             bare__test_fail("there is no file %s to drop", d.c->text);
             bare__test_line("  looked   %s", full);
             return BARE_ACT_FAILED;
         }
-        event(e, BARE_EVENT_FILES_OVER, d.window)->as.over = true;
+        bare__event(e, d.window, BARE_EVENT_FILES_OVER)->as.over = true;
+        bare__event_mouse(e, d.window, drop_place());
         return BARE_ACT_FRAME;
     case 1:   /* what the app shows for it */
-        event(e, BARE_EVENT_EXPOSE, NULL);
+        bare__event_frame(e);
         return BARE_ACT_FRAME;
     case 2:
-        event(e, BARE_EVENT_FILE_DROPPED, d.window)->as.file.path = full;
-        event(e, BARE_EVENT_FILES_OVER, d.window)->as.over = false;
+        bare__event(e, d.window, BARE_EVENT_FILE_DROPPED)->as.file.path = full;
+        bare__event(e, d.window, BARE_EVENT_FILES_OVER)->as.over = false;
         d.sent = true;
         return BARE_ACT_FRAME;
     case 3: return BARE_ACT_SETTLE;
@@ -240,49 +251,72 @@ static BareActResult drop(BareActEvents *e) {
     }
 }
 
-static float scale(void) { float s = bare__headless_asked()->scale; return s > 0 ? s : 1; }
-static bool same(int a, int b) { return fabsf((float)(a - b)) * scale() < 1; }   /* sizes are whole physical pixels */
+/* The close button and the border are pressed too, and that gives the window the keyboard. DONE: it has it, or never takes it. */
+static BareActResult press_frame(BareActEvents *e) { return bare__event_focus(e, d.window) ? BARE_ACT_FRAME : BARE_ACT_DONE; }
 
-static BareActResult resize(void) {
-    int want_w = (int)d.c->x, want_h = (int)d.c->y, w, h, min_w, min_h;
-    if (!d.step) {
-        int most_w = (int)(BARE_HEADLESS_W / scale()), most_h = (int)(BARE_HEADLESS_H / scale());
+/* Physical pixels in one of the app's own, which the numbers of the script are, as those of clicks and of the tree. */
+static float per_pixel(void) { float s = bare__headless_asked()->scale; return (s > 0 ? s : 1) * bare__window_zoom(d.window); }
+static bool same(float a, float b) { return fabsf(a - b) * per_pixel() < 1; }   /* sizes are whole physical pixels */
+
+static void get_size(float *w, float *h, float *min_w, float *min_h) {
+    float z = bare__window_zoom(d.window);
+    bare__headless_size(d.window, w, h, min_w, min_h);
+    *w /= z, *h /= z, *min_w /= z, *min_h /= z;
+}
+
+static BareActResult resize(BareActEvents *e) {
+    float want_w = (float)d.c->x, want_h = (float)d.c->y, w, h, min_w, min_h;
+    if (d.step && !bare__aim_open(d.window)) return d.step == 1 ? fail("the window closed when it was activated") : BARE_ACT_DONE;
+    switch (d.step++) {
+    case 0: {
         if (!window_or_fail()) return BARE_ACT_FAILED;
+        int most_w = (int)(BARE_HEADLESS_W / per_pixel()), most_h = (int)(BARE_HEADLESS_H / per_pixel());
+        bool zoomed = bare__window_zoom(d.window) != 1;
         unsigned flags = bare__headless_flags(d.window);
         if (flags & BARE_WINDOW_FIXED) return fail("a user can't resize this window: it is .fixed");
         if (flags & BARE_WINDOW_NO_FOCUS) return fail("a user can't resize this window: it is .no_focus");
-        if (want_w > most_w || want_h > most_h) {
-            bare__test_fail("no window can be larger than %dx%d%s", most_w, most_h, scale() != 1 ? " at this --scale" : "");
+        if (want_w > (float)most_w || want_h > (float)most_h) {
+            bare__test_fail("no window can be larger than %dx%d%s", most_w, most_h,
+                            zoomed ? " with the app's zoom" : per_pixel() != 1 ? " at this --scale" : "");
             return BARE_ACT_FAILED;
         }
-        bare__headless_size(d.window, &d.was_w, &d.was_h, &min_w, &min_h);
-        bare__headless_resize(d.window, want_w, want_h);
-        d.sent = true;
-        d.step = 1;
-        return BARE_ACT_FRAME_SETTLE;
+        if (press_frame(e) != BARE_ACT_DONE) return BARE_ACT_FRAME;
+        d.step++;
     }
-    if (!bare__aim_open(d.window)) return BARE_ACT_DONE;
-    bare__headless_size(d.window, &w, &h, &min_w, &min_h);
+    /* fall through */
+    case 1:
+        get_size(&d.was_w, &d.was_h, &min_w, &min_h);
+        bare__headless_resize(d.window, (int)lroundf(want_w * bare__window_zoom(d.window)), (int)lroundf(want_h * bare__window_zoom(d.window)));
+        d.step = 2;
+        d.sent = true;
+        return BARE_ACT_FRAME_SETTLE;
+    default: break;
+    }
+    get_size(&w, &h, &min_w, &min_h);
     if (same(w, want_w) && same(h, want_h)) return BARE_ACT_DONE;
-    int least_w = want_w > min_w ? want_w : min_w, least_h = want_h > min_h ? want_h : min_h;
-    if (same(w, least_w) && same(h, least_h)) {
-        bare__test_line("note the window is %dx%d after it, as its smallest size is %dx%d: %s", w, h, min_w, min_h, d.c->source);
+    if (same(w, fmaxf(want_w, min_w)) && same(h, fmaxf(want_h, min_h))) {
+        bare__test_line("note the window is %.0fx%.0f after it, as its smallest size is %.0fx%.0f: %s", (double)w, (double)h, (double)min_w,
+                        (double)min_h, d.c->source);
     } else if (same(w, d.was_w) && same(h, d.was_h)) {
-        bare__test_fail("it went back to %dx%d: the app sets its size, or it is anchored", w, h);
+        bare__test_fail("it went back to %.0fx%.0f: the app sets its size, or it is anchored", (double)w, (double)h);
         return BARE_ACT_FAILED;
     } else {
-        bare__test_line("note the app made the window %dx%d after it: %s", w, h, d.c->source);
+        bare__test_line("note the app made the window %.0fx%.0f after it: %s", (double)w, (double)h, d.c->source);
     }
     return BARE_ACT_DONE;
 }
 
 static BareActResult close_it(BareActEvents *e) {
-    if (d.step++) return BARE_ACT_DONE;
-    if (!window_or_fail()) return BARE_ACT_FAILED;
-    unsigned flags = bare__headless_flags(d.window);
-    if ((flags & BARE_WINDOW_FRAMELESS) && (flags & BARE_WINDOW_NO_FOCUS))   /* any other can be closed with a key of the system */
-        return fail("a user can't close this window: it has no close button (.frameless), and never takes the keyboard (.no_focus)");
-    event(e, BARE_EVENT_QUIT, d.window);
+    if (d.sent) return BARE_ACT_DONE;
+    if (!d.step++) {
+        if (!window_or_fail()) return BARE_ACT_FAILED;
+        unsigned flags = bare__headless_flags(d.window);
+        if ((flags & BARE_WINDOW_FRAMELESS) && (flags & BARE_WINDOW_NO_FOCUS))   /* any other can be closed with a key of the system */
+            return fail("a user can't close this window: it has no close button (.frameless), and never takes the keyboard (.no_focus)");
+        if (press_frame(e) != BARE_ACT_DONE) return BARE_ACT_FRAME;
+    }
+    if (!bare__aim_open(d.window)) return fail("the window closed when it was activated");
+    bare__event(e, d.window, BARE_EVENT_QUIT);
     d.sent = true;
     return BARE_ACT_FRAME;
 }
@@ -312,7 +346,7 @@ static BareActResult shot(BareActEvents *e) {
     if (!bare__aim_open(d.window)) return fail("the window closed before the picture was drawn");
     if (!d.step || (!bare__headless_drawn(d.window) && d.step < SHOT_FRAMES)) {
         if (!d.step++) bare__headless_draw_next();
-        event(e, BARE_EVENT_EXPOSE, NULL);
+        bare__event_frame(e);
         return BARE_ACT_FRAME;
     }
     const char *why = !bare__headless_drawn(d.window) ? "the app doesn't draw this window any more" :
@@ -326,7 +360,7 @@ static BareActResult shot(BareActEvents *e) {
 
 BareActResult bare__desk(BareActEvents *e) {
     switch (d.c->kind) {
-    case BARE_CMD_RESIZE: return resize();
+    case BARE_CMD_RESIZE: return resize(e);
     case BARE_CMD_DROP:   return drop(e);
     case BARE_CMD_CLOSE:  return close_it(e);
     case BARE_CMD_WINDOW: return pick();

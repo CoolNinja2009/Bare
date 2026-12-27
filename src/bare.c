@@ -152,6 +152,7 @@ BareContext *bare__window_ctx(void *platform_self) { const Win *w = find_self(pl
 const char *bare__window_title(void *platform_self) { const Win *w = find_self(platform_self); return w ? w->title : NULL; }
 void *bare__window_main(void) { return app.main ? app.main->platform.self : NULL; }
 int bare__window_drops(void *platform_self) { const Win *w = find_self(platform_self); return w ? w->drops : 0; }
+float bare__window_zoom(void *platform_self) { const Win *w = find_self(platform_self); return w ? w->zoom : 1; }
 static void keep_title(Win *w, const char *title) { snprintf(w->title, sizeof w->title, "%s", title ? title : ""); }
 
 /* Screen readers: what they asked for goes in before the frame, the new tree out after it. */

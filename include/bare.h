@@ -1611,7 +1611,8 @@ const char *bare_file_chosen(BareId id);
  * the frame after the drop (NULL otherwise). Several at once arrive a frame
  * apart. */
 const char *bare_file_dropped(void);
-/* Files are being dragged over the window right now: show where they would go. */
+/* Files are being dragged over the window right now: show where they would go.
+ * The mouse moves with them: what is under them is .hovered, also when they are dropped. */
 bool bare_files_over(void);
 float bare_pixel_scale(void);          /* physical pixels per logical pixel (devicePixelRatio) */
 void  bare_continuous(bool on);         /* redraw every frame even when idle (games, video) */

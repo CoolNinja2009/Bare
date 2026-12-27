@@ -7,6 +7,7 @@
 #include "check.h"
 #include "aim.h"
 #include "clock.h"
+#include "events.h"
 #include "run.h"
 #include "sight.h"
 #include "../backend/headless/headless.h"
@@ -23,15 +24,17 @@
 
 enum { START, FAST, REAL };
 
-/* What was seen of the target of a check that says that something isn't there. */
+/* The target of a check that says that something isn't there was seen in this window. */
 typedef struct Past {
-    bool sighted;           /* it was there */
-    bool recent;            /* the same, since the last command that did something */
+    int   command;
+    void *window;           /* never another one's address, also when it is closed */
+    bool  recent;           /* since the last command that did something */
 } Past;
 
 static struct {
     const BareScript *script;
-    Past   *past;           /* by command */
+    Past   *past;
+    int     past_count, past_room;
     bool    all, acted;     /* acted: there was one */
     int    *at, room;       /* the elements that match */
     /* the running expect */
@@ -53,13 +56,12 @@ void bare__check_script(const BareScript *s, bool all) {
     k.script = s;
     k.all = all;
     k.acted = false;
-    k.past = s->count ? calloc((size_t)s->count, sizeof *k.past) : NULL;
 }
 
 void bare__check_free(void) {
     free(k.past);
     free(k.at);
-    k.past = NULL, k.at = NULL, k.room = 0, k.script = NULL;
+    k.past = NULL, k.at = NULL, k.room = k.past_count = k.past_room = 0, k.script = NULL;
 }
 
 /* ---- what is there --------------------------------------------------------------- */
@@ -91,42 +93,54 @@ static bool look_at(void *w, BareContext **ctx, BareSeenList *l) {
 /* That of the window that commands are for. */
 static bool look(BareContext **ctx, BareSeenList *l) { return look_at(bare__aim_window(), ctx, l); }
 
-/* The checks from `from` up to the next `window` command, in one window. Returns that command's index. */
-static int watch(void *w, int from) {
-    BareContext *ctx = NULL;
-    BareSeenList l;
-    bool can_see = true;
-    int i = from;
-    for (; i < k.script->count && k.script->at[i].kind != BARE_CMD_WINDOW; i++) {
-        const BareCommand *c = &k.script->at[i];
-        if (!says_gone(c) || !can_see) continue;
-        if (!ctx && !(can_see = look_at(w, &ctx, &l))) continue;
-        if (count_there(ctx, &l, &c->target) > 0) k.past[i].sighted = k.past[i].recent = true;
+static void sighted(int command, void *window) {
+    for (int i = 0; i < k.past_count; i++)
+        if (k.past[i].command == command && k.past[i].window == window) { k.past[i].recent = true; return; }
+    if (k.past_count == k.past_room) {
+        int room = k.past_room ? k.past_room * 2 : 16;
+        Past *more = realloc(k.past, (size_t)room * sizeof *more);
+        if (!more) return;   /* the check fails later, and doesn't pass wrongly */
+        k.past = more, k.past_room = room;
     }
-    return i;
+    k.past[k.past_count++] = (Past){ command, window, true };
 }
 
-/* What was in one window says nothing about another. Which one a later check is for is known by its title only. */
+/* Every window, for all the checks to come: which one each of them will be for isn't known yet. */
 void bare__check_watch(int from) {
-    if (!k.past) return;
-    if (from < k.script->count && k.script->at[from].kind == BARE_CMD_WINDOW && bare__aim_picked_by() == from) from++;   /* it is running */
-    int i = watch(bare__aim_window(), from);
-    while (i < k.script->count) {
-        void *w;
-        int next = i + 1;
-        while (next < k.script->count && k.script->at[next].kind != BARE_CMD_WINDOW) next++;
-        for (int n = 0; (w = bare__headless_window(n)) != NULL; n++) {
-            const char *title = bare__window_title(w);
-            if (bare__headless_shown(w) && title && !strcmp(title, k.script->at[i].text)) watch(w, i + 1);
-        }
-        i = next;
+    void *w;
+    bool any = false;
+    for (int i = from; k.script && i < k.script->count; i++) any = any || says_gone(&k.script->at[i]);
+    for (int n = 0; any && (w = bare__headless_window(n)) != NULL; n++) {
+        BareContext *ctx;
+        BareSeenList l;
+        if (!bare__headless_shown(w) || !look_at(w, &ctx, &l)) continue;
+        for (int i = from; i < k.script->count; i++)
+            if (says_gone(&k.script->at[i]) && count_there(ctx, &l, &k.script->at[i].target) > 0) sighted(i, w);
     }
+}
+
+/* It was there where a user would miss it now: in the window that commands are for, or in one that has closed since. */
+static const Past *past_of(const BareCommand *c) {
+    const Past *found = NULL;
+    for (int i = 0; i < k.past_count; i++) {
+        const Past *p = &k.past[i];
+        if (p->command != (int)(c - k.script->at) || (p->window != bare__aim_window() && bare__aim_open(p->window))) continue;
+        if (!found || p->recent) found = p;
+    }
+    return found;
+}
+
+/* The other window that has had it and is still open, NULL: none. */
+static void *still_has_window(const BareCommand *c) {
+    for (int i = 0; i < k.past_count; i++)
+        if (k.past[i].command == (int)(c - k.script->at) && k.past[i].window != bare__aim_window() && bare__aim_open(k.past[i].window)) return k.past[i].window;
+    return NULL;
 }
 
 void bare__check_acted(const BareCommand *c) {
     if (c->kind == BARE_CMD_EXPECT || c->kind == BARE_CMD_TREE || c->kind == BARE_CMD_WINDOW || c->kind == BARE_CMD_SHOT ||
-        c->kind == BARE_CMD_ANSWER || !k.past) return;
-    for (int i = 0; i < k.script->count; i++) k.past[i].recent = false;
+        c->kind == BARE_CMD_ANSWER) return;
+    for (int i = 0; i < k.past_count; i++) k.past[i].recent = false;
     k.acted = true;
 }
 
@@ -235,7 +249,7 @@ static bool is_true(void) {
     if (says_gone(c) || c->want == BARE_WANT_COUNT) {
         int n = count_there(ctx, &l, &c->target);
         if (c->want == BARE_WANT_COUNT) return n == (int)c->x;
-        return n == 0 && (c->want == BARE_WANT_ABSENT || (k.past && k.past[c - k.script->at].sighted));
+        return n == 0 && (c->want == BARE_WANT_ABSENT || past_of(c));
     }
     return bare__pick(ctx, &l, &c->target, true, &i, 1) == 1 && !not_so(ctx, &l, i, c);
 }
@@ -278,6 +292,9 @@ static void say_count(BareContext *ctx, const BareSeenList *l) {
     } else if ((n = bare__find(l, &c->target, k.at, k.room)) > 0) {
         bare__test_fail("it is there, but %s, and was so all the time", bare__unseen(ctx, l, k.at[0], true));
         list(ctx, l, n);
+    } else if (still_has_window(c)) {
+        void *w = still_has_window(c);
+        bare__test_fail("it was in the window %s, which is %s", bare__aim_title(w), bare__headless_shown(w) ? "still open" : "hidden, but not closed");
     } else {
         bare__test_fail("was never there: is the target right? For something that should never appear, use absent");
         bare__say_rows(ctx, l, &c->target);
@@ -348,7 +365,7 @@ static BareActResult pass(void) {
     BareContext *ctx = NULL;
     BareSeenList l;
     if ((!says_gone(c) && c->want != BARE_WANT_COUNT) || !look(&ctx, &l)) return BARE_ACT_DONE;
-    const Past *p = k.past ? &k.past[c - k.script->at] : NULL;
+    const Past *p = past_of(c);
     int i;
     if (!says_gone(c)) {
         if (bare__rows_left_out(ctx)) bare__test_line("note rows of a long list that are out of view aren't counted: %s", c->source);
@@ -358,7 +375,7 @@ static BareActResult pass(void) {
         bare__test_line("note it is there, but %s: %s", bare__unseen(ctx, &l, i, true), c->source);
     else if (c->want != BARE_WANT_GONE && p && p->recent)
         bare__test_line("note it was there after %s and went away: use gone if that is right: %s", k.acted ? "the last command" : "the start", c->source);
-    else if (p && !p->sighted)
+    else if (!p)
         bare__test_line("note it was never there in this test, so make sure that the target is right: %s", c->source);
     if (bare__rows_left_out(ctx))   /* always: what was seen elsewhere says nothing about rows that nobody saw */
         bare__test_line("note rows of a long list that are out of view aren't looked for, so this proves nothing about them: %s", c->source);
@@ -368,10 +385,7 @@ static BareActResult pass(void) {
 /* In real time every frame is drawn: when the time is up, the picture has to be that of the last one, not of one more. */
 static BareActResult drawn_frame(BareActEvents *e) {
     bare__headless_draw_next();
-    if (e->count < e->max) {
-        e->out[e->count] = (BareEvent){ .kind = BARE_EVENT_EXPOSE };
-        e->windows[e->count++] = NULL;
-    }
+    bare__event_frame(e);
     k.drawn = true;
     return BARE_ACT_FRAME;
 }

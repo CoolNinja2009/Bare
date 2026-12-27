@@ -6,6 +6,7 @@
 #include "aim.h"
 #include "check.h"
 #include "desk.h"
+#include "events.h"
 #include "run.h"
 #include "../backend/headless/headless.h"
 #include "../core/internal.h"
@@ -54,31 +55,7 @@ static BareContext *ctx_of(void) { return bare__window_ctx(a.window); }
 
 /* ---- events -------------------------------------------------------------------- */
 
-static BareEvent *event(BareEventKind kind) {
-    static BareEvent lost;
-    BareActEvents *e = a.e;
-    if (e->count >= e->max || !bare__aim_open(a.window)) return &lost;
-    BareEvent *out = &e->out[e->count];
-    memset(out, 0, sizeof *out);
-    out->kind = kind;
-    out->time = -1;
-    e->windows[e->count++] = a.window;
-    return out;
-}
-
-/* The mouse leaves the window it was in first, as SDL reports it. */
-static void move(BareVec2 p) {
-    BareActEvents *l = a.e;
-    void *w;
-    for (int i = 0; (w = bare__headless_window(i)) != NULL; i++) {
-        const BareContext *ctx = bare__window_ctx(w);
-        if (w == a.window || !ctx || !ctx->mouse_in || l->count >= l->max) continue;
-        l->out[l->count] = (BareEvent){ .kind = BARE_EVENT_MOUSE_LEAVE, .time = -1 };
-        l->windows[l->count++] = w;
-    }
-    BareEvent *e = event(BARE_EVENT_MOUSE_MOVE);
-    e->as.mouse.x = p.x, e->as.mouse.y = p.y;
-}
+static BareEvent *event(BareEventKind kind) { return bare__event(a.e, a.window, kind); }
 
 static void button(int which, bool down) {
     BareContext *ctx = ctx_of();
@@ -98,43 +75,12 @@ static void key(int k, bool down, int mods) {
     e->as.key.mods = mods;
 }
 
-/* A frame, even if nothing asks for one. */
-static BareActResult one_frame(void) {
-    BareActEvents *e = a.e;
-    if (e->count < e->max) {
-        e->out[e->count] = (BareEvent){ .kind = BARE_EVENT_EXPOSE };
-        e->windows[e->count++] = NULL;
-    }
-    return BARE_ACT_FRAME;
-}
+static BareActResult one_frame(void) { bare__event_frame(a.e); return BARE_ACT_FRAME; }
 
 static void text(const char *s, int len) {
     BareEvent *e = event(BARE_EVENT_TEXT);
     e->as.text.utf8 = s;
     e->as.text.len = e->as.text.cursor = len;
-}
-
-/* What a key types on a US keyboard, NULL: nothing. The strings stay until the frame has them. */
-static const char *typed_by(int k, int mods) {
-    static const char *const signs[][2] = {   /* from BARE_KEY_MINUS on, in the order of BareKey */
-        { "-", "_" }, { "=", "+" }, { ",", "<" }, { ".", ">" }, { "/", "?" }, { ";", ":" }, { "'", "\"" }, { "\\", "|" },
-        { "[", "{" }, { "]", "}" }, { "`", "~" },
-    };
-    static const char above[] = ")!@#$%^&*(";   /* the digits, with Shift */
-    static char letter[2];
-    bool shift = (mods & BARE_MOD_SHIFT) != 0;
-    if (mods & ~BARE_MOD_SHIFT) return NULL;   /* a shortcut, not a letter */
-    if (k == BARE_KEY_SPACE) return " ";
-    if (k >= BARE_KEY_A && k <= BARE_KEY_Z) {
-        letter[0] = (char)((shift ? 'A' : 'a') + (k - BARE_KEY_A));
-        return letter;
-    }
-    if (k >= BARE_KEY_0 && k <= BARE_KEY_9) {
-        letter[0] = shift ? above[k - BARE_KEY_0] : (char)('0' + (k - BARE_KEY_0));
-        return letter;
-    }
-    int sign = k - BARE_KEY_MINUS;
-    return sign >= 0 && sign < (int)(sizeof signs / sizeof signs[0]) ? signs[sign][shift] : NULL;
 }
 
 /* A chord goes down: first what is held, each with itself among the modifiers, as SDL reports it. */
@@ -151,7 +97,7 @@ static void keys_down(int k, int mods) {
     key(k, true, mods);
     a.keys[a.key_count++] = k;
     a.mods = mods;
-    const char *s = typed_by(k, mods);
+    const char *s = bare__typed_by(k, mods);
     if (s) text(s, (int)strlen(s));
 }
 
@@ -193,7 +139,7 @@ static BareActResult point(void) {
         if (a.c->kind == BARE_CMD_DRAG_TO && !bare__aim_end(&a.to, &a.from)) return BARE_ACT_FAILED;
         a.window = a.from.window;
         keep_apart(ctx_of());
-        move(a.from.at);
+        bare__event_mouse(a.e, a.window, a.from.at);
         a.sent = a.c->kind == BARE_CMD_HOVER;
         a.step = ON;
         return BARE_ACT_FRAME;
@@ -214,8 +160,7 @@ static BareActResult point(void) {
 
 /* A press gives the window the keyboard before it gets the button. */
 static BareActResult press(int which) {
-    BareActEvents *e = a.e;
-    e->count += bare__headless_focus(a.window, e->out + e->count, e->windows + e->count, e->max - e->count);
+    bare__event_focus(a.e, a.window);
     button(which, true);
     a.sent = a.c->kind == BARE_CMD_CLICK || a.c->kind == BARE_CMD_RIGHT || (a.c->kind == BARE_CMD_DOUBLE && a.clicks > 0);
     a.step = DOWN;
@@ -275,13 +220,13 @@ static BareActResult drag(void) {
         }
         if (a.c->kind == BARE_CMD_DRAG_BY) {
             float k = (float)++a.moves / DRAG_MOVES;
-            move((BareVec2){ a.from.at.x + a.c->x * k, a.from.at.y + a.c->y * k });
+            bare__event_mouse(a.e, a.window, (BareVec2){ a.from.at.x + a.c->x * k, a.from.at.y + a.c->y * k });
             return BARE_ACT_FRAME;
         }
         bare__aim_track(&a.to);
         BareVec2 m = ctx_of()->mouse;
         float k = 1.0f / (float)(DRAG_MOVES - a.moves++);
-        move(k == 1 ? a.to.at : (BareVec2){ m.x + (a.to.at.x - m.x) * k, m.y + (a.to.at.y - m.y) * k });
+        bare__event_mouse(a.e, a.window, k == 1 ? a.to.at : (BareVec2){ m.x + (a.to.at.x - m.x) * k, m.y + (a.to.at.y - m.y) * k });
         return BARE_ACT_FRAME;
     }
     case THERE: case FOLLOW:
@@ -294,7 +239,7 @@ static BareActResult drag(void) {
         }
         if (drop == BARE_DROP_ASK) {
             if (a.to.nudged) {   /* it didn't go along that way */
-                move(bare__aim_nudge(&a.to));
+                bare__event_mouse(a.e, a.window, bare__aim_nudge(&a.to));
                 return BARE_ACT_FRAME_SETTLE;
             }
             bare__aim_note(&a.to);
@@ -305,11 +250,11 @@ static BareActResult drag(void) {
             bare__test_fail("what it is dragged to keeps moving away: say how far instead, drag ... by X Y");
             return BARE_ACT_FAILED;
         }
-        move(a.to.at);
+        bare__event_mouse(a.e, a.window, a.to.at);
         a.step = ARRIVED;
         return BARE_ACT_FRAME;
     case NUDGE:
-        move(bare__aim_nudge(&a.to));
+        bare__event_mouse(a.e, a.window, bare__aim_nudge(&a.to));
         a.step = FOLLOW;
         return BARE_ACT_FRAME_SETTLE;
     case ARRIVED:
@@ -331,14 +276,12 @@ static bool no_focus(const char *why) {
 /* Keys go to the window that has the keyboard. The commands are for another one, so its user goes there first. DONE: it has it. */
 static BareActResult take_keyboard(void) {
     void *has = bare__headless_focused();
-    BareActEvents *e = a.e;
     if (has == a.window) return BARE_ACT_DONE;
-    int n = a.keyboard ? 0 : bare__headless_focus(a.window, e->out + e->count, e->windows + e->count, e->max - e->count);
+    bool given = !a.keyboard && bare__event_focus(a.e, a.window);
     if (bare__headless_flags(a.window) & BARE_WINDOW_NO_FOCUS) bare__test_fail("this window never takes the keyboard: it is .no_focus");
-    else if (!n && has) bare__test_fail("the window %s took the keyboard", bare__aim_title(has));
-    else if (!n) bare__test_fail("this window doesn't get the keyboard");
-    if (!n) return BARE_ACT_FAILED;
-    e->count += n;
+    else if (!given && has) bare__test_fail("the window %s took the keyboard", bare__aim_title(has));
+    else if (!given) bare__test_fail("this window doesn't get the keyboard");
+    if (!given) return BARE_ACT_FAILED;
     a.keyboard = true;
     if (has) bare__test_line("note window %s had the keyboard, so %s was activated first, as with Alt+Tab: %s", bare__aim_title(has),
                              bare__aim_title(a.window), a.c->source);

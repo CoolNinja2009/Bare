@@ -147,6 +147,8 @@ if(BARE_BACKEND STREQUAL "SDL3")
             src/test/aim.c
             src/test/check.c
             src/test/desk.c
+            src/test/events.c
+            src/test/guard.c
             src/test/paths.c
             src/test/picture.c
             src/test/sight.c

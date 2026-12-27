@@ -16,6 +16,8 @@ bool         bare__path_full(const char *path, char *out, size_t size);
 BarePathKind bare__path_kind(const char *path);
 bool         bare__path_folder(const char *path, char *out, size_t size);   /* the folder it is in. false: it has none */
 const char  *bare__path_name(const char *path);     /* what is after the last slash */
+bool         bare__path_ends_as_folder(const char *path);   /* in a slash, . or ..: no file is called that */
+bool         bare__path_loses_end(const char *path);        /* a name in it ends in a dot or a space, which Windows leaves out: another name */
 bool         bare__path_can_be_named(const char *path);   /* a new file can have this name here */
 void         bare__path_make_folders(const char *path);   /* those that it is in and that are missing. fopen says if that worked */
 FILE        *bare__path_open(const char *path, const char *mode);

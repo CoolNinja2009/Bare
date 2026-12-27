@@ -194,7 +194,8 @@ static int judge(const Options *o, const BareSpawnResult *end, const BareReport 
         bare_report_print(r, script_name(o), o->tree);
     } else {
         /* the app makes the report's file right before its first window, and writes begin at its first frame */
-        const char *when = r->over && end->crashed ? "while closing, after the last command" : r->begun ? "before the script was done" : r->text ? "before it drew a frame" : "before it opened a window";
+        const char *when = r->over ? (end->crashed ? "while closing, after the last command" : "after the last command") :
+                           r->begun ? "before the script was done" : r->text ? "before it drew a frame" : "before it opened a window";
         verdict = end->crashed || end->timed_out ? COULD_NOT_RUN : FAILED;
         if (end->timed_out) printf("timed out  %s: killed after %g s, %s\n", o->app, o->timeout, when);
         else if (end->crashed) printf("crashed  %s: %s, %s\n", o->app, end->why, when);
