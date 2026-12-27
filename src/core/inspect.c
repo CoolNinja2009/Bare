@@ -2,6 +2,7 @@
  * that isn't being tested. */
 #include "inspect.h"
 #include "internal.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -220,9 +221,14 @@ static void find_cut(const BareContext *ctx, int i, BareSeen *s) {
         r = (BareRect){ t.x * e->vscale + e->vt.x, t.y * e->vscale + e->vt.y, t.w * e->vscale, t.h * e->vscale };
         s->cut_text = letters_left_out(e->text);
     }
-    bool placed = e->box.position == BARE_ABSOLUTE || e->box.offset.x || e->box.offset.y;
-    bool decoration = placed && !e->text && !s->role && !s->clickable && e->first_child < 0;
-    if (r.w <= 0 || r.h <= 0 || decoration) return;   /* a glow half behind the window's edge: it was put there, and has nothing to read or use */
+    /* Put there on purpose, with nothing to read or use: a glow half behind the window's edge, or the strip of a carousel. What is in a strip
+     * is judged for itself. */
+    bool slides = e->box.offset.x || e->box.offset.y, glow = e->box.position == BARE_ABSOLUTE && bare__is_leaf(ctx, i);
+    if (r.w <= 0 || r.h <= 0 || ((slides || glow) && !e->text && !s->role && !s->clickable)) return;
+    if (e->box.scale > 0) {   /* a hover that zooms a picture in its frame cuts nothing off: its place in the layout counts */
+        float w = r.w / e->box.scale, h = r.h / e->box.scale;
+        r = (BareRect){ r.x + (r.w - w) * e->box.pivot.x, r.y + (r.h - h) * e->box.pivot.y, w, h };
+    }
     float at[2] = { r.x, r.y }, size[2] = { r.w, r.h };
     bool scrolls[2] = { false, false };
     for (int p = e->parent; ; p = ctx->elems[p].parent) {
@@ -248,6 +254,14 @@ static void find_cut(const BareContext *ctx, int i, BareSeen *s) {
     }
 }
 
+/* The knob of a slider on its track: it sticks out of a thin box as far on both sides. Only across: along the track it would be too long. */
+static bool is_knob(const BareContext *ctx, int box, int child, int axis, float before, float after) {
+    const float thin = 12;
+    const BareElem *e = &ctx->elems[box];
+    bool across = e->box.dir != (axis ? BARE_COLUMN : BARE_ROW);
+    return across && (axis ? e->target.h : e->target.w) <= thin && fabsf(before - after) <= 1 && !ctx->elems[child].text && bare__is_leaf(ctx, child);
+}
+
 /* How far the children of box i stick out of it. Those that the app put somewhere itself, with .position or .offset, are meant to, and a
  * shadow or a .scale isn't part of the layout. */
 static float overflow_of(const BareContext *ctx, int i) {
@@ -259,10 +273,12 @@ static float overflow_of(const BareContext *ctx, int i) {
         if (k->box.position == BARE_ABSOLUTE || k->box.offset.x || k->box.offset.y || k->opacity < 0.01f) continue;
         BareRect r = k->text ? letters(k->text, k->target) : k->target, b = e->target;
         if (r.w <= 0 || r.h <= 0) continue;
-        most[0][0] = BARE__MAX(most[0][0], b.x - r.x);
-        most[0][1] = BARE__MAX(most[0][1], r.x + r.w - b.x - b.w);
-        most[1][0] = BARE__MAX(most[1][0], b.y - r.y);
-        most[1][1] = BARE__MAX(most[1][1], r.y + r.h - b.y - b.h);
+        const float past[2][2] = { { b.x - r.x, r.x + r.w - b.x - b.w }, { b.y - r.y, r.y + r.h - b.y - b.h } };
+        for (int a = 0; a < 2; a++) {
+            if (is_knob(ctx, i, c, a, past[a][0], past[a][1])) continue;
+            most[a][0] = BARE__MAX(most[a][0], past[a][0]);
+            most[a][1] = BARE__MAX(most[a][1], past[a][1]);
+        }
     }
     for (int a = 0; a < 2; a++) out[a] = most[a][0] + most[a][1];
     float worst = BARE__MAX(out[0], out[1]);

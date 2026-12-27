@@ -1008,14 +1008,14 @@ static bool tree_says(const char *want) {
     }
     return false;
 }
-/* No line has a mark. */
-static bool tree_is_clean(void) {
+/* No line has a mark, except the one that is given. */
+static bool tree_is_clean(const char *but) {
     static char line[BARE_TREE_LINE];
     BareSeenList l = bare__inspect(ctx, true);
     bool clean = l.count > 0;
     for (int i = 0; i < l.count; i++) {
         bare__tree_line(ctx, &l, i, true, line, sizeof line);
-        if (strstr(line, "   ! ")) { printf("       marked %s\n", line); clean = false; }
+        if (strstr(line, "   ! ") && !strstr(line, but)) { printf("       marked %s\n", line); clean = false; }
     }
     return clean;
 }
@@ -1166,7 +1166,67 @@ TEST(all_marks_no_layout_that_is_fine) {
         }
         end();
     }
-    CHECK(tree_is_clean());
+    CHECK(tree_is_clean("nothing"));
+
+    begin();
+    bare_column(.gap = 10, .padding = 20) {
+        bare_text("", .size = 16);
+        bare_text("  ", .size = 16);
+        bare_row(.width = 200, .height = 4, .align = BARE_CENTER, .color = BARE_RGB(9, 9, 9)) {   /* a track and its knob */
+            bare_box(.width = 80, .height = 4);
+            bare_box(.width = 18, .height = 18, .radius = 9);
+        }
+        bare_stack(.width = 4, .height = 60, .align = BARE_CENTER) { bare_box(.width = 18, .height = 18); }
+        bare_stack(.width = 200, .height = 6) {                                                   /* a full one */
+            bare_box(.width = 200, .height = 6, .color = BARE_RGB(9, 9, 9));
+            bare_box(.width = 200, .height = 6, .color = BARE_RGB(90, 9, 9));
+        }
+        bare_stack(.width = 200, .height = 60) {                                                  /* a backdrop under a card */
+            bare_box(.width = 200, .height = 60, .color = BARE_RGB(9, 9, 9));
+            bare_column(.width = 200, .height = 60) { bare_box(.width = 200, .height = 60, .color = BARE_RGB(90, 9, 9)); }
+        }
+        bare_column(.width = 100, .height = 50, .clip = true) {                                   /* zoomed by a hover */
+            bare_box(.width = 100, .height = 50, .scale = 1.1f, .color = BARE_RGB(9, 9, 9));
+        }
+    }
+    end();
+    bool clean = tree_is_clean("nothing");
+
+    begin();   /* the second of three pages is in view */
+    bare_row(.width = 100, .height = 40, .clip = true) {
+        bare_row(.offset = { -100, 0 }) { for (int i = 0; i < 3; i++) bare_box(.width = 100, .height = 40, .color = BARE_RGB(9, 9, 9)); }
+    }
+    end();
+    clean = tree_is_clean("out of sight") && clean;
+    CHECK(clean);
+    stop();
+}
+
+/* What looks like the layouts above, but is a mistake. */
+TEST(all_still_marks_mistakes) {
+    start(true);
+    begin();
+    bare_column(.width = 800, .height = 700) {
+        bare_column(.id = BARE_ID("wide"), .width = 60, .height = 30) { bare_text("Too wide for it", .nowrap = true); }
+        bare_column(.id = BARE_ID("tall"), .width = 60, .height = 30) { bare_text("Wrapped into far too many lines", .size = 16); }
+        bare_row(.id = BARE_ID("thin"), .width = 100, .height = 8, .align = BARE_CENTER) { bare_text("Letters", .size = 16); }
+        bare_row(.id = BARE_ID("low"), .width = 100, .height = 8) { bare_box(.width = 18, .height = 18); }
+        bare_row(.id = BARE_ID("long"), .width = 100, .height = 8, .align = BARE_CENTER) { bare_box(.width = 130, .height = 8); }
+        bare_row(.width = 100, .height = 40, .clip = true) {
+            bare_row(.id = BARE_ID("menu"), .position = BARE_ABSOLUTE, .x = 50, .width = 100, .height = 40) {
+                bare_box(.width = 20, .height = 20, .position = BARE_ABSOLUTE);
+            }
+        }
+    }
+    end();
+    CHECK(marked("box #low", "overflows by 10 px"));
+    CHECK(marked("box #long", "overflows by 30 px"));
+    CHECK(marked("box #menu", "clipped 50%"));
+    CHECK(marked("(box) [0,0 800x700]", "clipped 14%"));
+    BareSeenList l = bare__inspect(ctx, true);
+    CHECK(l.at[only(&l, target(0, NULL, "wide"))].overflow > 20);
+    CHECK(l.at[only(&l, target(0, NULL, "tall"))].overflow > 20);
+    CHECK(l.at[only(&l, target(0, NULL, "thin"))].overflow > 2);
     stop();
 }
 
@@ -1213,5 +1273,6 @@ int main(void) {
     RUN(all_says_what_overflows);
     RUN(all_sees_the_text_of_a_field);
     RUN(all_marks_no_layout_that_is_fine);
+    RUN(all_still_marks_mistakes);
     return test_report();
 }

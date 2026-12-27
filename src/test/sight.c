@@ -125,20 +125,41 @@ void bare__sight_mark(const BareContext *ctx, const BareSeenList *l, int i, char
     snprintf(out, size, "%s%s", why ? "   ! " : "", why ? why : "");
 }
 
-/* Bare's own scrollbar that is hidden now, a box that only makes room, and the layers of one thing (the track of a slider under what fills it)
- * are as they should be. That is only for boxes that no target can mean. */
-static bool on_purpose(const BareContext *ctx, const BareSeenList *l, int i, bool same_thing) {
+static bool has_letters(const BareText *t) {
+    for (int i = 0; i < t->line_count; i++) if (t->lines[i].width > 0) return true;
+    return false;
+}
+
+/* The box around everything: what covers a part of it is a dialog more likely than another layer. */
+static bool is_page(const BareContext *ctx, int i) {
+    const BareElem *e = &ctx->elems[i];
+    if (i > 0 && e->parent > 0) return false;
+    return i <= 0 || ctx->elems[0].child_count == 1 || (e->rect.w >= ctx->width && e->rect.h >= ctx->height);
+}
+
+/* Does the box lie under another layer of the same thing? Like the track of a slider under what fills it: both are in one element that a target can
+ * mean, or side by side in one box. */
+static bool is_layer(const BareContext *ctx, const BareSeenList *l, int i) {
+    int hit = l->at[i].hit, in = ctx->elems[hit].parent, thing = l->at[i].parent;
+    int by = cover_of(ctx, hit, l->at[i].visible);
+    bool beside = in >= 0 && bare__is_leaf(ctx, hit) && !is_page(ctx, in);
+    while (thing >= 0 && !bare__seen_listed(&l->at[thing])) thing = l->at[thing].parent;
+    for (; by >= 0; by = ctx->elems[by].parent)
+        if ((thing >= 0 && by == l->at[thing].hit) || (beside && ctx->elems[by].parent == in)) return true;
+    return false;
+}
+
+/* Bare's own scrollbar that is hidden now, a box that only makes room, a text without letters (an empty line of an editor) and the layers of one
+ * thing are as they should be. Apart from the text, that is only for boxes that no target can mean. */
+static bool on_purpose(const BareContext *ctx, const BareSeenList *l, int i, bool covered) {
     const BareSeen *s = &l->at[i];
+    if (s->text && !has_letters(ctx->elems[s->hit].text)) return true;
     if (bare__seen_listed(s)) return false;
     if (s->own) return true;
     const BareElem *e = &ctx->elems[s->hit];
     if (e->opacity < 0.01f || e->text) return false;
-    if (!(s->rect.w > 0 && s->rect.h > 0)) return e->first_child < 0;
-    if (!same_thing) return false;
-    int thing = s->parent, by = cover_of(ctx, s->hit, s->visible);
-    while (thing >= 0 && !bare__seen_listed(&l->at[thing])) thing = l->at[thing].parent;
-    while (by >= 0 && thing >= 0 && by != l->at[thing].hit) by = ctx->elems[by].parent;
-    return by >= 0 && thing >= 0;
+    if (!(s->rect.w > 0 && s->rect.h > 0)) return bare__is_leaf(ctx, s->hit);
+    return covered && is_layer(ctx, l, i);
 }
 
 /* What is wrong with where it is, for a list of all elements. size: BARE_SEEN_LINE + 100 holds them all. */
