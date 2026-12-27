@@ -17,6 +17,10 @@
 #   EXIT       the exit code to expect
 #   MATCH      regular expressions that the output must have, a list; NOT_MATCH: must not have
 #   WORK       an empty folder for this test alone. The tool's temporary files go into it, and none may be left
+#   LOOK       the program that looks at pictures (tests/test_pictures.c), for the next two
+#   PIXELS     pixels to look at, a list of "FILE X Y RRGGBB"
+#   LIKE       pictures that must be like those of the same run without --gpu, a list. SAME_AS_CPU: and the output too
+#   ENVIRONMENT  NAME=value, for the tool and the app
 #   COPY       a folder name in WORK: the app is copied there first, and started without its .exe
 #   TRICKY     pass arguments that are hard to quote, which the app prints in []
 #   STILL      a file in WORK (also given to the app, as the last argument) that must not grow after the tool ended
@@ -28,6 +32,10 @@ file(MAKE_DIRECTORY "${WORK}/tmp ü")
 foreach(name TMP TEMP TMPDIR)
     set(ENV{${name}} "${WORK}/tmp ü")
 endforeach()
+
+if(ENVIRONMENT MATCHES "^([^=]+)=(.*)$")
+    set(ENV{${CMAKE_MATCH_1}} "${CMAKE_MATCH_2}")
+endif()
 
 foreach(file IN LISTS FILES)
     if(file MATCHES "/$")
@@ -129,6 +137,28 @@ elseif(PICTURE)
     if(PICTURE_IS AND NOT head MATCHES "${PICTURE_IS}$")
         message(SEND_ERROR "the picture isn't ${PICTURE_IS}: ${head}")
     endif()
+endif()
+foreach(look IN LISTS PIXELS)
+    separate_arguments(look)
+    execute_process(COMMAND "${LOOK}" pixel ${look} WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE bad COMMAND_ECHO STDERR)
+    if(bad)
+        message(SEND_ERROR "not the right colour: ${look}")
+    endif()
+endforeach()
+if(SAME_AS_CPU)
+    list(REMOVE_ITEM ARGS --gpu)
+    file(MAKE_DIRECTORY "${WORK}/cpu")
+    execute_process(COMMAND "${BARE}" ${WORD} "${APP}" "${SCRIPT}" ${ARGS} OUTPUT_VARIABLE cpu ERROR_VARIABLE cpu
+                    TIMEOUT 50 WORKING_DIRECTORY "${WORK}/cpu")
+    if(NOT cpu STREQUAL said)
+        message(SEND_ERROR "without --gpu it says something else:\n${cpu}")
+    endif()
+    foreach(file IN LISTS LIKE)
+        execute_process(COMMAND "${LOOK}" like ${file} cpu/${file} 2 WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE bad)
+        if(bad)
+            message(SEND_ERROR "${file} isn't what the CPU draws")
+        endif()
+    endforeach()
 endif()
 foreach(file IN LISTS LEFT)
     if(NOT EXISTS "${WORK}/${file}")

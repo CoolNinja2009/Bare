@@ -142,6 +142,7 @@ if(BARE_BACKEND STREQUAL "SDL3")
             src/backend/sdl3/see_through_mac.c
             src/backend/sdl3/see_through_win32.c
             src/backend/headless/platform_headless.c
+            src/backend/headless/offscreen_sdl3.c
             src/test/run.c
             src/test/act.c
             src/test/aim.c

@@ -15,6 +15,7 @@
 #include "bare/bare_backend.h"
 #include "bare_shaders.h"
 #include "backend/dxbc.h"
+#include "backend/headless/headless.h"
 #include <SDL3/SDL.h>
 #include "see_through.h"
 #include "soft.h"
@@ -341,6 +342,10 @@ static void early_end(void) {
     early_change();
 }
 
+/* `bare test --gpu` (backend/headless/): the window is SDL's offscreen driver's. It has no swap chain, and a frame ends in its scene
+ * texture, where last_frame finds it. */
+static bool offscreen(void) { return bare__headless(); }
+
 static void release_target(GpuTarget *t) {
     if (!t->claimed) return;    /* only the CPU drew into it */
     SDL_WaitForGPUIdle(gpu.device);
@@ -348,7 +353,7 @@ static void release_target(GpuTarget *t) {
     for (int i = 0; i < 4; i++) if (textures[i]) SDL_ReleaseGPUTexture(gpu.device, textures[i]);
     if (t->read_xfer) SDL_ReleaseGPUTransferBuffer(gpu.device, t->read_xfer);
     if (t->layered) bare__layered_close(t->layered);
-    else SDL_ReleaseWindowFromGPUDevice(gpu.device, t->window);
+    else if (!offscreen()) SDL_ReleaseWindowFromGPUDevice(gpu.device, t->window);
     *t = (GpuTarget){ .window = t->window, .sink = t->sink, .sink_user = t->sink_user, .next = t->next };
 }
 
@@ -381,6 +386,7 @@ static GpuTarget *new_target(const BarePlatform *platform) {
 
 /* Gives the window to the device. */
 static bool claim(GpuTarget *t) {
+    if (offscreen()) return t->claimed = true;
     bool transparent = SDL_GetBooleanProperty(SDL_GetWindowProperties(t->window), BARE__SDL3_TRANSPARENT, false);
     if (transparent) t->layered = bare__layered_open(t->window);
     if (!t->layered) {
@@ -495,8 +501,8 @@ static void *init(const BarePlatform *platform) {
     GpuTarget *first = init_device() ? new_target(platform) : NULL;
     if (!first || !claim(first)) return NULL;
     /* Every window's scene is in this format; the copy to a swap chain converts if one differs. */
-    gpu.format = first->layered ? SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM
-                                : SDL_GetGPUSwapchainTextureFormat(gpu.device, first->window);
+    gpu.format = first->layered || offscreen() ? SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM
+                                               : SDL_GetGPUSwapchainTextureFormat(gpu.device, first->window);
     return init_rest() ? first : NULL;
 }
 
@@ -1762,7 +1768,9 @@ static void show_layered(Uint32 w, Uint32 h);
 
 static void finish(SDL_GPUCommandBuffer *cmd, bool capture, Uint32 sw, Uint32 sh) {
     bool layered = sw && gpu.t->layered;
-    if (!capture && !layered && !gpu.read_count) {
+    /* Offscreen no swap chain holds the app back, and time there isn't real: frames without an end would queue up on the GPU. So each
+     * one is waited for. */
+    if (!capture && !layered && !gpu.read_count && !offscreen()) {
         SDL_SubmitGPUCommandBuffer(cmd);
         return;
     }
@@ -1873,9 +1881,9 @@ static bool render(void *self, const BareDrawList *list, unsigned flags) {
     SDL_GPUTexture *swap = NULL;
     Uint32 sw = 0, sh = 0;
     bool ready;
-    if (t->layered) {
+    if (t->layered || offscreen()) {
         sw = (Uint32)SDL_max(list->width, 0), sh = (Uint32)SDL_max(list->height, 0);
-        ready = sw && sh && ensure_xfer(&t->read_xfer, &t->read_cap, sw * sh * 4, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD);
+        ready = sw && sh && (!t->layered || ensure_xfer(&t->read_xfer, &t->read_cap, sw * sh * 4, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD));
     } else if (flags & BARE_RENDER_NO_WAIT) {
         ready = SDL_AcquireGPUSwapchainTexture(cmd, t->window, &swap, &sw, &sh) && swap;
     } else {
@@ -1918,7 +1926,7 @@ static bool render(void *self, const BareDrawList *list, unsigned flags) {
         i = next;
     }
     if (swap) blit(cmd, t->scene, swap, sw, sh);
-    else download_scene(cmd, t->read_xfer, sw, sh);
+    else if (t->layered) download_scene(cmd, t->read_xfer, sw, sh);
 
     bool capture = ((gpu.capture_path && t == gpu.capture_target) || t->sink) &&
                    ensure_xfer(&gpu.capture_xfer, &gpu.capture_cap, sw * sh * 4, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD);
@@ -1956,6 +1964,8 @@ static void set_desktop(void *self, const void *pixels, int width, int height) {
     SDL_EndGPUCopyPass(copy);
     SDL_SubmitGPUCommandBuffer(cmd);
 }
+
+bool bare__sdl3gpu_has_device(void) { return gpu.device != NULL; }
 
 /* Called before the platform opens the window, so the D3D12 device is being made while SDL starts. */
 BareRenderer bare__sdl3gpu_renderer(void) {

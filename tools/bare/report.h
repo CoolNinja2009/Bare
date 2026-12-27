@@ -8,6 +8,7 @@ typedef struct BareReport {
     bool  over;        /* the app may end: all that is left is expect exit, if anything */
     int   running;     /* the command that was started and has no result; 0 = none */
     int   failed;      /* commands that failed */
+    const char *refused;   /* why this computer can't run the test, up to the \n; NULL: it can */
 } BareReport;
 
 BareReport bare_report_load(const char *path);     /* free with bare_report_free */

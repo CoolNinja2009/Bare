@@ -356,12 +356,12 @@ static Win *window_make(const BareWindowOptions *o, bool is_main) {
 #ifdef BARE_RENDERER_DILIGENT
         if (bare__headless()) { fprintf(stderr, "bare: BARE_TEST: tests don't work with bare_rt; link bare\n"); return NULL; }
 #endif
-        app.platform = pick_platform();
-        app.renderer = pick_renderer();
         if (bare__headless()) {
-            bare__test_start();
+            bare__test_start();          /* before the renderer: its options say which one */
             bare__sound_virtual(true);   /* choose_probe may never come: BARE_WINDOW */
         }
+        app.platform = pick_platform();
+        app.renderer = pick_renderer();
     }
     Win *w = calloc(1, sizeof *w);
     if (!w) return NULL;
@@ -424,6 +424,9 @@ static Win *window_open(const BareWindowOptions *o, bool is_main) {
     if (ok) ok = (w->ctx = bare_ctx_create_shared(app.root)) != NULL;
     if (!ok) {
         if (first) {
+#ifndef BARE_RENDERER_DILIGENT
+            if (bare__headless() && bare__headless_refusal()) bare__test_refuse(bare__headless_refusal());
+#endif
             if (app.root) bare_ctx_destroy(app.root);
             app.renderer.shutdown(w->target);
             end_start(w);

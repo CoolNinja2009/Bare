@@ -1,8 +1,8 @@
 /* headless.h: an unchanged app with nothing on the desktop (BARE_TEST).
  *
- * bare.c takes this platform and renderer in place of SDL's: windows are only numbers, the CPU draws (sdl3/soft.c), and
- * time moves when the app waits, not when the wall clock does. A driver, called from poll_events, plays the user. All of
- * it belongs to the main thread, except the platform's wake. */
+ * bare.c takes this platform and renderer in place of SDL's: windows are only numbers, and the CPU draws (sdl3/soft.c), or
+ * with the option gpu SDL's GPU renderer, into a texture. Time moves when the app waits, not when the wall clock does. A
+ * driver, called from poll_events, plays the user. All of it belongs to the main thread, except the platform's wake. */
 #pragma once
 #include "bare/bare_backend.h"
 
@@ -32,6 +32,15 @@ const uint32_t *bare__headless_pixels(void *window, int *w, int *h);   /* BGRA o
 /* Both stay after bare_quit, until the next app starts. */
 const char  *bare__headless_needs_gpu(void);             /* why this app can't run on the CPU, or NULL */
 bool         bare__headless_used_canvas(void);           /* a picture can have a placeholder in it */
+
+/* The option gpu (offscreen_sdl3.c). start: SDL runs without a desktop; false: it can't, bare__offscreen_error says why. A window is
+ * only what SDL's renderer wants to be given, nothing is ever drawn into it. */
+bool         bare__offscreen_start(void);
+void         bare__offscreen_stop(void);
+void        *bare__offscreen_window(int w, int h);        /* an SDL_Window */
+void         bare__offscreen_close(void *window);
+const char  *bare__offscreen_error(void);
+const char  *bare__headless_refusal(void);               /* why the renderer couldn't start, or NULL */
 
 /* What a user does with windows. A window that closed is never another one's address again, so a driver can keep it. */
 bool         bare__headless_shown(const void *window);   /* it is on the screen: open, and not hidden by the app */

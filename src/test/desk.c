@@ -358,7 +358,7 @@ static BareActResult shot(BareActEvents *e) {
     if (why && !strcmp(why, "can't write")) bare__test_fail("can't write %s: is the path right?", d.c->text);
     else if (why) return fail(why);
     if (why) return BARE_ACT_FAILED;
-    if (*bare__picture_mark()) bare__test_line("note the CPU can't draw canvases, so they are only marked in the picture: %s", d.c->source);
+    if (*bare__picture_mark()) bare__test_line("note canvases are only marked in the picture without --gpu: %s", d.c->source);
     return BARE_ACT_DONE;
 }
 

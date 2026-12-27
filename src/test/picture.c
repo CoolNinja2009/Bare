@@ -28,7 +28,7 @@ static void put_png(void *user, void *data, int size) {
     if (fwrite(data, 1, (size_t)size, o->file) != (size_t)size) o->ok = false;
 }
 
-const char *bare__picture_mark(void) { return bare__headless_used_canvas() ? "   ! canvases are only marked in it: the CPU can't draw them" : ""; }
+const char *bare__picture_mark(void) { return bare__headless_used_canvas() ? "   ! canvases are only marked in it without --gpu" : ""; }
 
 const char *bare__picture_save(void *window, const char *path) {
     int w = 0, h = 0;

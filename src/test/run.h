@@ -18,6 +18,7 @@
  *     note TEXT
  *     tree               and indented lines
  *     mark NAME SECONDS  on bare__clock
+ *     refused WHY        this computer can't run the test: --gpu without a GPU. Only `done` follows
  *     done               nothing comes after it, and the app ends */
 #pragma once
 
@@ -26,6 +27,7 @@ struct BareTarget;
 
 void bare__test_start(void);   /* from bare.c, before the first headless window: reads the environment and sets the driver */
 void bare__test_quit(void);    /* from bare_quit */
+void bare__test_refuse(const char *why);   /* from bare.c: the first window couldn't be opened, and that isn't the app's fault */
 void bare__test_watch(struct BareContext *root);   /* from bare.c, before there are others: what Bare says about the app is for the report too */
 
 /* For the commands (act.c). One line of the report, whatever is in it: control characters are escaped. */

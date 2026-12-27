@@ -1,0 +1,7 @@
+# examples/widgets.c, in both themes and with what a user can bring onto the screen
+shot "gpu-start.png"
+click slider "Volume"
+click checkbox "Dark theme"
+click button "Save"
+wait 1
+shot "gpu-light.png"
