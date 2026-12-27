@@ -81,16 +81,16 @@ bool bare__aim_find(const BareTarget *t, bool seen, BareHold lost, void **window
     if (!*window) { bare__test_fail("no window is open"); return false; }
     BareContext *ctx = bare__window_ctx(*window);
     *l = bare__inspect(ctx, false);
-    int n = bare__pick(ctx, l, t, seen, found);
-    if (n == 1) return true;
+    int n = bare__pick(ctx, l, t, seen, at, MATCHES);
+    if (n == 1) { *found = at[0]; return true; }
     if (!n) return no_match(ctx, l, t, lost);
-    bare__find(l, t, at, MATCHES);
     bare__test_fail("%d elements match, and it must be one: add an #id or in and what it is in", n);
     for (int i = 0; i < n && i < MATCHES; i++) {
         char hint[BARE_SEEN_LINE];
         bare__seen_hint(l, at[i], hint, sizeof hint);
         bare__sight_mark(ctx, l, at[i], mark, sizeof mark);
-        bare__test_line("  match    %s%s%s", printed(l, at[i]), mark, hint);
+        const char *write = strstr(hint, ": ");   /* without how many are alike: that can be another number than n */
+        bare__test_line("  match    %s%s%s%s", printed(l, at[i]), mark, write ? "   ! " : "", write ? write + 2 : "");
     }
     if (n > MATCHES) bare__test_line("  and %d more", n - MATCHES);
     return false;
@@ -408,7 +408,7 @@ static int over(const BareContext *ctx, const BareSpot *s, BareVec2 p, const Bar
 static bool end_now(BareSpot *s, BareSeenList *l, int *i) {
     *l = bare__inspect(bare__window_ctx(s->window), false);
     *i = known(s, l);
-    return *i >= 0 || bare__pick(bare__window_ctx(s->window), l, s->target, false, i) == 1;
+    return *i >= 0 || bare__pick(bare__window_ctx(s->window), l, s->target, false, i, 1) == 1;
 }
 
 static bool end_refused(BareSpot *s, const BareSeenList *l, int i, BareVec2 *at) {

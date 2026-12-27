@@ -125,33 +125,35 @@ void bare__sight_mark(const BareContext *ctx, const BareSeenList *l, int i, char
     snprintf(out, size, "%s%s", why ? "   ! " : "", why ? why : "");
 }
 
-int bare__pick(const BareContext *ctx, const BareSeenList *l, const BareTarget *t, bool seen, int *out) {
-    int n = bare__find(l, t, out, 1), count = 0, one = 0;
+int bare__pick(const BareContext *ctx, const BareSeenList *l, const BareTarget *t, bool seen, int *out, int max) {
+    int n = bare__find(l, t, out, max), count = 0;
     int *at = n > 1 ? malloc((size_t)n * sizeof *at) : NULL;
     if (!at) return n;
     bare__find(l, t, at, n);
-    for (int k = 0; k < n && count < 2; k++) {
+    for (int k = 0; k < n; k++) {
         const BareSeen *s = &l->at[at[k]];
         bool counts = seen ? !bare__unseen(ctx, l, at[k], true) : ctx->elems[s->hit].opacity >= 0.01f && s->rect.w > 0 && s->rect.h > 0;
-        if (counts) one = at[k], count++;
+        if (counts) at[count++] = at[k];
+    }
+    if (count == 1 || (count && !seen)) {   /* a check that can't tell lists all of them, with what hides some */
+        n = count;
+        for (int k = 0; k < n && k < max; k++) out[k] = at[k];
     }
     free(at);
-    if (count != 1) return n;
-    *out = one;
-    return 1;
+    return n;
 }
 
 /* ---- long lists ----------------------------------------------------------------------------- */
+
+static bool in_elem(const BareContext *ctx, int i, int of) {
+    while (i > of) i = ctx->elems[i].parent;
+    return i == of;
+}
 
 static bool leaves_out(const BareElem *e) { return e->virt && (e->lead > 0 || e->tail > 0); }
 
 bool bare__rows_left_out(const BareContext *ctx) {
     for (int e = 0; e < ctx->elem_count; e++) if (leaves_out(&ctx->elems[e])) return true;
-    return false;
-}
-
-bool bare__in_scroll(const BareContext *ctx, const BareSeen *s) {
-    for (int e = ctx->elems[s->hit].parent; e >= 0; e = ctx->elems[e].parent) if (ctx->elems[e].box.scroll) return true;
     return false;
 }
 
@@ -168,9 +170,8 @@ static bool may_have(const BareContext *ctx, const BareSeenList *l, const BareTa
     bool may = !t->id[0];
     *list = -1;
     for (int k = 0; k < l->count; k++) {
-        int in = l->at[k].hit, of = e;
-        while (in > e) in = ctx->elems[in].parent;
-        if (in == e && l->at[k].hit != e && like_it(&l->at[k], t)) may = true;
+        int of = e;
+        if (l->at[k].hit != e && in_elem(ctx, l->at[k].hit, e) && like_it(&l->at[k], t)) may = true;
         while (of >= 0 && of != l->at[k].hit) of = ctx->elems[of].parent;
         if (of >= 0 && bare__seen_listed(&l->at[k])) *list = k;   /* the last one is the nearest */
     }
@@ -189,7 +190,16 @@ void bare__say_rows(const BareContext *ctx, const BareSeenList *l, const BareTar
         if (at < 0 || place) at = e, list = of;
     }
     if (at < 0) return;
-    if (list < 0) { bare__test_line("  a long list has only the rows in view. Give it an .id, and scroll it to the row first: scroll #ID to N"); return; }
+    if (list < 0) {   /* scroll ... to needs a target for the list; for pixels, a row in it will do */
+        int row = 0;
+        while (row < l->count && !(in_elem(ctx, l->at[row].hit, at) && !bare__unseen(ctx, l, row, true))) row++;
+        name[0] = 0;
+        if (row < l->count) bare__seen_short(&l->at[row], name, sizeof name);
+        bare__test_line("  a long list has only the rows in view, and this may be another: scroll it by pixels on a row%s%s%s", name[0] ? ", as in scroll " : "",
+                        name, name[0] ? " 500" : "");
+        if (place) bare__test_line("  or give the list an .id: if the row's number is its place in it, scroll #ID to %u gets there", (unsigned)t->index);
+        return;
+    }
     bare__seen_short(&l->at[list], name, sizeof name);
     if (place) {
         bare__test_line("  a long list has only the rows in view. If its number is its place in the list, write this in the line before: scroll %s to %u", name,

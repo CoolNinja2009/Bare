@@ -26,7 +26,6 @@ enum { START, FAST, REAL };
 typedef struct Past {
     bool sighted;           /* it was there */
     bool recent;            /* the same, since the last command that did something */
-    bool inside, outside;   /* it was in something that scrolls; it was in nothing that does */
 } Past;
 
 static struct {
@@ -97,12 +96,7 @@ void bare__check_watch(int from) {
         Past *p = &k.past[i];
         if (!says_gone(c)) continue;
         if (!ctx && !look(&ctx, &l)) return;
-        int n = count_there(ctx, &l, &c->target);
-        if (n > 0) p->sighted = p->recent = true;
-        for (int j = 0; j < n; j++) {
-            if (bare__in_scroll(ctx, &l.at[k.at[j]])) p->inside = true;
-            else p->outside = true;
-        }
+        if (count_there(ctx, &l, &c->target) > 0) p->sighted = p->recent = true;
     }
 }
 
@@ -110,13 +104,6 @@ void bare__check_acted(const BareCommand *c) {
     if (c->kind == BARE_CMD_EXPECT || c->kind == BARE_CMD_TREE || !k.past) return;
     for (int i = 0; i < k.script->count; i++) k.past[i].recent = false;
     k.acted = true;
-}
-
-/* The target of the running check may be a row that isn't declared now, whatever its ID or number is: a list can be sorted or filtered. Only what
- * was seen in this run, and never in anything that scrolls, is taken for something else. A note too many does no harm. */
-static bool may_be_a_row(const BareContext *ctx) {
-    const Past *p = k.past ? &k.past[k.c - k.script->at] : NULL;
-    return bare__rows_left_out(ctx) && !(p && p->outside && !p->inside);
 }
 
 /* ---- one element's state --------------------------------------------------------------- */
@@ -225,7 +212,7 @@ static bool is_true(void) {
         if (c->want == BARE_WANT_COUNT) return n == (int)c->x;
         return n == 0 && (c->want == BARE_WANT_ABSENT || (k.past && k.past[c - k.script->at].sighted));
     }
-    return bare__pick(ctx, &l, &c->target, true, &i) == 1 && !not_so(ctx, &l, i, c);
+    return bare__pick(ctx, &l, &c->target, true, &i, 1) == 1 && !not_so(ctx, &l, i, c);
 }
 
 static const char *printed(const BareSeenList *l, int i) {
@@ -327,7 +314,7 @@ static BareActResult pass(void) {
         bare__test_line("note it was there after %s and went away: use gone if that is right: %s", k.acted ? "the last command" : "the start", c->source);
     else if (p && !p->sighted)
         bare__test_line("note it was never there in this test, so make sure that the target is right: %s", c->source);
-    if (may_be_a_row(ctx))
+    if (bare__rows_left_out(ctx))   /* always: what was seen elsewhere says nothing about rows that nobody saw */
         bare__test_line("note rows of a long list that are out of view aren't looked for, so this proves nothing about them: %s", c->source);
     return BARE_ACT_DONE;
 }

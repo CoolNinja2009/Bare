@@ -1,6 +1,7 @@
 /* A long list whose rows don't have their place as their number, and pairs of elements that read the same. The first argument says how the
  * rows are told apart: names (each has its own ID), sorted (the last number comes first) or far (numbers higher than there are rows).
- * With "none" there is no list. */
+ * With "none" there is no list. With "moved" a heading and a pinned task are outside the list until Dismiss is clicked, and row 900, which
+ * is never in view, reads the same as the heading and has the task's ID. */
 #include "bare.h"
 #include <stdio.h>
 #include <string.h>
@@ -17,6 +18,10 @@ static void list(void) {
             char label[32];
             int n = is("sorted") ? ROWS - 1 - i : is("far") ? 5000 + i : i;
             snprintf(label, sizeof label, "fruit-%d", n);
+            if (is("moved")) {
+                bare_row(.id = BARE_IDI("task", i == 900 ? 5 : 1000 + i), .height = 30) { bare_text(i == 900 ? "Zoe" : label, .size = 14); }
+                continue;
+            }
             bare_list_item(label, false, .id = is("names") ? bare_id(label) : bare_id_index("row", (uint32_t)n), .height = 30);
         }
     }
@@ -39,10 +44,15 @@ static void pair(float x, const char *label, const char *field, const char *othe
 int main(int argc, char **argv) {
     if (argc > 1) how = argv[1];
     if (!bare_window(700, 400, "Rows")) return 1;
-    bool open = true;
+    bool open = true, moved = false;
     while (bare_frame()) {
         bare_stack(.width = BARE_GROW, .height = BARE_GROW) {
             if (!is("none")) list();
+            if (is("moved") && !moved) {
+                bare_text("Zoe", .size = 14, .position = BARE_ABSOLUTE, .x = 10, .y = 320);
+                bare_row(.id = BARE_IDI("task", 5), .position = BARE_ABSOLUTE, .x = 10, .y = 350, .width = 100, .height = 30) { bare_text("Pinned", .size = 14); }
+                moved = bare_button("Dismiss", .position = BARE_ABSOLUTE, .x = 120, .y = 350).clicked;
+            }
             pair(230, "Away", "Away field", "away");
             pair(350, "Covered", "Covered field", "covered");
             pair(470, "Clear", "Clear field", "transparent");

@@ -381,7 +381,7 @@ expect #rows contains "Row 3"
     cli_test(half_is_visible 0 ${form} "DO=scroll #few 20\; expect button \"Few 0\"")
     not_so(visible_scrolled "button \"Few 12\"" "\n  it is out of sight. A hover of it" "found    button \"Few 12\"")
     not_so(visible_transparent "text \"Faint\"" "\n  it is fully transparent\n" "found    text \"Faint\"")
-    not_so(visible_twice "button \"Delete\"" "\n  3 elements match" "match    button \"Delete\" " "   ! one of 3: write button \"Delete\" in box #todo[0]\n")
+    not_so(visible_twice "button \"Delete\"" "\n  3 elements match" "match    button \"Delete\" " "   ! write button \"Delete\" in box #todo[0]\n")
     not_so(named_so "text \"Plus\"" "no element matches\n  instead  button \"Plus\" #plus" "write button and that name")
     not_so(in_nothing "button \"Delete\" in #todo[7]" "no element matches what follows in\n" "near     box #todo[")
     not_so(in_there "button \"Plus\" in #todo[1]" "no element matches in there, only elsewhere\n  found    button \"Plus\"")
@@ -449,12 +449,21 @@ expect #rows contains "Row 3"
             "MATCH=${blind} ${any} gone.*${blind} ${any} absent.*${blind} ${any} count 0")
     endforeach()
     cli_test(row_by_name_gone 0 ${rows} "DO=expect list-item \"fruit-996\"\; scroll #rows 3000\; expect list-item \"fruit-996\" gone" "MATCH=${blind} list-item")
-    cli_test(gone_outside_the_list 0 ${rows} "DO=click button \"Close\"\; expect button \"Close\" gone" "NOT_MATCH=note")
+    cli_test(gone_outside_the_list 0 ${rows} "DO=click button \"Close\"\; expect button \"Close\" gone" "MATCH=${blind} button \"Close\" gone")
+    # What was outside the list can be in the part of it that nobody saw.
+    cli_test(gone_but_a_row_reads_the_same 0 ${rows} "ARGS=--\;moved" "DO=expect text \"Zoe\"\; click button \"Dismiss\"\; expect text \"Zoe\" gone\; expect text \"Zoe\" absent\; expect text \"Zoe\" count 0\; scroll #rows to 900\; expect text \"Zoe\""
+        "MATCH=${blind} text \"Zoe\" gone.*${blind} text \"Zoe\" absent.*${blind} text \"Zoe\" count 0")
+    cli_test(gone_but_moved_into_the_list 0 ${rows} "ARGS=--\;moved" "DO=expect #task[5]\; click button \"Dismiss\"\; expect #task[5] gone\; scroll #rows to 900\; expect #task[5]"
+        "MATCH=${blind} #task.5. gone")
     cli_test(gone_without_a_list 0 ${rows} "ARGS=--\;none" "DO=expect text \"Nope\" absent" "NOT_MATCH=long list")
     cli_test(row_far_hint 1 ${rows} "ARGS=--\;far" "DO=click #row[5900]"
         "MATCH=\n  a long list has only the rows in view, and this may be another: scroll #rows by pixels, as in scroll #rows 500, or filter it\n" "NOT_MATCH=scroll #rows to")
     cli_test(row_named_hint 1 ${rows} "ARGS=--\;names" "DO=click #fruit-900" "MATCH=\n  a long list has only the rows in view, and this may be another")
+    cli_test(twins_that_compete 1 ${seen} "DO=click text \"both\"" "MATCH=\n  2 elements match[^\n]*\n  match    text \"both\" .10,220 [^\n]*\n  match    text \"both\" .90,220 " "NOT_MATCH=transparent|one of 3")
+    cli_test(twins_all_transparent 1 ${seen} "DO=click text \"ok\" in #mark[0]" "MATCH=\n  it is fully transparent\n")
     if(BARE_BUILD_EXAMPLES)
+        cli_test(row_hint_without_an_id 1 APP=$<TARGET_FILE_DIR:bare_cli>/editor${CMAKE_EXECUTABLE_SUFFIX} "DO=click #row[1169]"
+            "MATCH=\n  a long list has only the rows in view, and this may be another: scroll it by pixels on a row, as in scroll #row.0. 500\n  or give the list an .id: if the row's number is its place in it, scroll #ID to 1169 gets there\n")
         cli_test(row_of_a_filtered_list 0 APP=$<TARGET_FILE_DIR:bare_cli>/editor${CMAKE_EXECUTABLE_SUFFIX}
             "DO=type \"man\" in edit \"Type to filter 5,000 rows\"\; scroll text \"mango 11\" 2160\; expect #row[1169]\; scroll #row[1169] -2160\; expect #row[1169] gone\; expect #row[1169] absent\; expect #row[1169] count 0"
             "MATCH=${blind} #row.1169. gone.*${blind} #row.1169. absent.*${blind} #row.1169. count 0")
