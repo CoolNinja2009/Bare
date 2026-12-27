@@ -4,6 +4,7 @@
 #define _POSIX_C_SOURCE 200809L   /* clock_gettime, unsetenv */
 #endif
 #include "run.h"
+#include "sight.h"
 #include "act.h"
 #include "aim.h"
 #include "check.h"
@@ -282,12 +283,14 @@ static void explain(void) {
     if (t.running && t.at > 0) bare__test_line("  after    %s", t.script.at[t.at - 1].source);
     void *w = t.near_to ? bare__aim_window() : NULL;
     if (w) {
-        static char line[BARE_SEEN_LINE];
+        static char line[BARE_SEEN_LINE], mark[BARE_SEEN_LINE + 100];
+        const BareContext *ctx = bare__window_ctx(w);
         BareSeenList l = bare__inspect(bare__window_ctx(w), false);
         int at[BARE_NEAR], n = bare__near(&l, t.near_to, t.near_but, at, BARE_NEAR);
         for (int i = 0; i < n; i++) {
             bare__seen_print(&l, at[i], false, line, sizeof line);
-            bare__test_line("  near     %s", line);
+            bare__sight_mark(ctx, &l, at[i], mark, sizeof mark);
+            bare__test_line("  near     %s%s", line, mark);
         }
     }
     t.near_to = NULL;

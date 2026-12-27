@@ -292,9 +292,9 @@ int bare__near(const BareSeenList *l, const BareTarget *t, int but, int *out, in
     if (max > BARE_NEAR) max = BARE_NEAR;
     for (int i = 0; i < l->count; i++) {
         const BareSeen *s = &l->at[i];
-        if (i == but || is(s, t, ids) || !bare__seen_listed(s) || !(s->visible.w > 0 && s->visible.h > 0)) continue;
+        if (i == but || is(s, t, ids) || !bare__seen_listed(s)) continue;
         int d = far_from(s, t, id, ids), at = n;
-        if (d < 0) continue;
+        if (d < 0 || (d > 0 && !(s->visible.w > 0 && s->visible.h > 0))) continue;   /* its very ID counts out of view too */
         while (at > 0 && far[at - 1] > d) at--;
         if (at >= max) continue;
         if (n < max) n++;

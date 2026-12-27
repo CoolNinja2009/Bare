@@ -55,5 +55,5 @@ void          bare__aim_hold(const BareSpot *dragged);
 bool          bare__aim_lost(const BareSpot *s);        /* fails: tried often enough. Always false */
 
 /* The one element of the window that t means. false: failed. The list is that of bare__inspect. */
-bool          bare__aim_find(const BareTarget *t, BareHold lost, void **window, BareSeenList *l, int *found);
+bool          bare__aim_find(const BareTarget *t, bool seen, BareHold lost, void **window, BareSeenList *l, int *found);
 const char   *bare__aim_focused(BareContext *ctx);      /* the element with the focus, printed; NULL: none */

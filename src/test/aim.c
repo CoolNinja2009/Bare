@@ -74,14 +74,14 @@ static bool no_match(const BareContext *ctx, const BareSeenList *l, const BareTa
     return false;
 }
 
-bool bare__aim_find(const BareTarget *t, BareHold lost, void **window, BareSeenList *l, int *found) {
+bool bare__aim_find(const BareTarget *t, bool seen, BareHold lost, void **window, BareSeenList *l, int *found) {
     int at[MATCHES];
     char mark[BARE_SEEN_LINE + 100];
     *window = bare__aim_window();
     if (!*window) { bare__test_fail("no window is open"); return false; }
     BareContext *ctx = bare__window_ctx(*window);
     *l = bare__inspect(ctx, false);
-    int n = bare__pick(ctx, l, t, found);
+    int n = bare__pick(ctx, l, t, seen, found);
     if (n == 1) return true;
     if (!n) return no_match(ctx, l, t, lost);
     bare__find(l, t, at, MATCHES);
@@ -221,7 +221,7 @@ BareActResult bare__aim(BareSpot *s) {
     int i, top;
     s->window = bare__aim_window();
     l = bare__inspect(bare__window_ctx(s->window), false);
-    if ((i = known(s, &l)) < 0 && !bare__aim_find(s->target, s->lost, &s->window, &l, &i)) return BARE_ACT_FAILED;
+    if ((i = known(s, &l)) < 0 && !bare__aim_find(s->target, false, s->lost, &s->window, &l, &i)) return BARE_ACT_FAILED;
     BareContext *ctx = bare__window_ctx(s->window);
     const BareSeen *e = &l.at[i];
     const char *why = NULL;
@@ -408,7 +408,7 @@ static int over(const BareContext *ctx, const BareSpot *s, BareVec2 p, const Bar
 static bool end_now(BareSpot *s, BareSeenList *l, int *i) {
     *l = bare__inspect(bare__window_ctx(s->window), false);
     *i = known(s, l);
-    return *i >= 0 || bare__pick(bare__window_ctx(s->window), l, s->target, i) == 1;
+    return *i >= 0 || bare__pick(bare__window_ctx(s->window), l, s->target, false, i) == 1;
 }
 
 static bool end_refused(BareSpot *s, const BareSeenList *l, int i, BareVec2 *at) {

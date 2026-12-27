@@ -125,51 +125,79 @@ void bare__sight_mark(const BareContext *ctx, const BareSeenList *l, int i, char
     snprintf(out, size, "%s%s", why ? "   ! " : "", why ? why : "");
 }
 
-int bare__pick(const BareContext *ctx, const BareSeenList *l, const BareTarget *t, int *out) {
-    int n = bare__find(l, t, out, 1), seen = 0, one = 0;
+int bare__pick(const BareContext *ctx, const BareSeenList *l, const BareTarget *t, bool seen, int *out) {
+    int n = bare__find(l, t, out, 1), count = 0, one = 0;
     int *at = n > 1 ? malloc((size_t)n * sizeof *at) : NULL;
     if (!at) return n;
     bare__find(l, t, at, n);
-    for (int k = 0; k < n && seen < 2; k++) if (!bare__unseen(ctx, l, at[k], true)) one = at[k], seen++;
+    for (int k = 0; k < n && count < 2; k++) {
+        const BareSeen *s = &l->at[at[k]];
+        bool counts = seen ? !bare__unseen(ctx, l, at[k], true) : ctx->elems[s->hit].opacity >= 0.01f && s->rect.w > 0 && s->rect.h > 0;
+        if (counts) one = at[k], count++;
+    }
     free(at);
-    if (seen != 1) return n;
+    if (count != 1) return n;
     *out = one;
     return 1;
 }
 
 /* ---- long lists ----------------------------------------------------------------------------- */
 
-/* "#row[3]" for the target #row[4000]. */
-static bool same_family(const BareSeen *s, const BareTarget *t) {
-    size_t n = strlen(t->id);
-    return s->id_name && !strncmp(s->id_name + 1, t->id, n) && (!s->id_name[n + 1] || s->id_name[n + 1] == '[');
-}
+static bool leaves_out(const BareElem *e) { return e->virt && (e->lead > 0 || e->tail > 0); }
 
-bool bare__rows_left_out(const BareContext *ctx, const BareSeenList *l, const BareTarget *t, int *list, int *count) {
-    for (int e = 0; e < ctx->elem_count; e++) {
-        const BareElem *run = &ctx->elems[e];
-        if (!run->virt || !(run->lead > 0 || run->tail > 0)) continue;
-        bool may = !t->id[0];   /* with an ID, only if the rows in view, or what is in them, have the like */
-        *list = -1;
-        for (int k = 0; k < l->count; k++) {
-            int in = l->at[k].hit, of = e;
-            while (in > e) in = ctx->elems[in].parent;
-            if (in == e && l->at[k].hit != e && same_family(&l->at[k], t)) may = true;
-            while (of >= 0 && of != l->at[k].hit) of = ctx->elems[of].parent;
-            if (of >= 0 && bare__seen_listed(&l->at[k])) *list = k;   /* the last one is the nearest */
-        }
-        *count = run->virt_count;
-        if (may && !(t->has_index && t->index >= (uint32_t)run->virt_count)) return true;
-    }
+bool bare__rows_left_out(const BareContext *ctx) {
+    for (int e = 0; e < ctx->elem_count; e++) if (leaves_out(&ctx->elems[e])) return true;
     return false;
 }
 
+bool bare__in_scroll(const BareContext *ctx, const BareSeen *s) {
+    for (int e = ctx->elems[s->hit].parent; e >= 0; e = ctx->elems[e].parent) if (ctx->elems[e].box.scroll) return true;
+    return false;
+}
+
+/* #row[4000] may be a row when there is a #row[3], and #anna when there is a #bob. */
+static bool like_it(const BareSeen *s, const BareTarget *t) {
+    size_t n = strlen(t->id);
+    if (!s->id_name) return false;
+    if (!t->has_index && !strchr(s->id_name, '[')) return true;
+    return !strncmp(s->id_name + 1, t->id, n) && (!s->id_name[n + 1] || s->id_name[n + 1] == '[');
+}
+
+/* The rows of e may have t. *list: the element of the list that has a line of its own, -1 if there is none. */
+static bool may_have(const BareContext *ctx, const BareSeenList *l, const BareTarget *t, int e, int *list) {
+    bool may = !t->id[0];
+    *list = -1;
+    for (int k = 0; k < l->count; k++) {
+        int in = l->at[k].hit, of = e;
+        while (in > e) in = ctx->elems[in].parent;
+        if (in == e && l->at[k].hit != e && like_it(&l->at[k], t)) may = true;
+        while (of >= 0 && of != l->at[k].hit) of = ctx->elems[of].parent;
+        if (of >= 0 && bare__seen_listed(&l->at[k])) *list = k;   /* the last one is the nearest */
+    }
+    return may;
+}
+
+/* A number is only a guess at the place: a list can be sorted or filtered. */
 void bare__say_rows(const BareContext *ctx, const BareSeenList *l, const BareTarget *t) {
     static char name[BARE_SEEN_LINE];
-    int list, count;
-    if (!bare__rows_left_out(ctx, l, t, &list, &count)) return;
+    int list = -1, at = -1;
+    bool place = false;
+    for (int e = 0; e < ctx->elem_count && !place; e++) {
+        int of;
+        if (!leaves_out(&ctx->elems[e]) || !may_have(ctx, l, t, e, &of)) continue;
+        place = t->has_index && t->index < (uint32_t)ctx->elems[e].virt_count;
+        if (at < 0 || place) at = e, list = of;
+    }
+    if (at < 0) return;
     if (list < 0) { bare__test_line("  a long list has only the rows in view. Give it an .id, and scroll it to the row first: scroll #ID to N"); return; }
     bare__seen_short(&l->at[list], name, sizeof name);
-    if (t->has_index) bare__test_line("  a long list has only the rows in view. Write this in the line before: scroll %s to %u", name, (unsigned)t->index);
-    else bare__test_line("  a long list has only the rows in view. If it is one of them, write this in the line before, with its place from 0: scroll %s to N", name);
+    if (place) {
+        bare__test_line("  a long list has only the rows in view. If its number is its place in the list, write this in the line before: scroll %s to %u", name,
+                        (unsigned)t->index);
+        bare__test_line("  if not, scroll the list by pixels, or filter it");
+    } else if (t->id[0]) {
+        bare__test_line("  a long list has only the rows in view, and this may be another: scroll %s by pixels, as in scroll %s 500, or filter it", name, name);
+    } else {
+        bare__test_line("  a long list has only the rows in view. If it is one of them, write this in the line before, with its place from 0: scroll %s to N", name);
+    }
 }

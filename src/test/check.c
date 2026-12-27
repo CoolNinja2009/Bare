@@ -11,7 +11,6 @@
 #include "sight.h"
 #include "../backend/headless/headless.h"
 #include "../core/internal.h"
-#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,10 +22,16 @@
 
 enum { START, FAST, REAL };
 
+/* What was seen of the target of a check that says that something isn't there. */
+typedef struct Past {
+    bool sighted;           /* it was there */
+    bool recent;            /* the same, since the last command that did something */
+    bool inside, outside;   /* it was in something that scrolls; it was in nothing that does */
+} Past;
+
 static struct {
     const BareScript *script;
-    bool   *sighted;        /* by command: what must be gone was there */
-    bool   *recent;         /* the same, since the last command that did something */
+    Past   *past;           /* by command */
     bool    all, acted;     /* acted: there was one */
     int    *at, room;       /* the elements that match */
     /* the running expect */
@@ -48,15 +53,13 @@ void bare__check_script(const BareScript *s, bool all) {
     k.script = s;
     k.all = all;
     k.acted = false;
-    k.sighted = s->count ? calloc((size_t)s->count, sizeof *k.sighted) : NULL;
-    k.recent = s->count ? calloc((size_t)s->count, sizeof *k.recent) : NULL;
+    k.past = s->count ? calloc((size_t)s->count, sizeof *k.past) : NULL;
 }
 
 void bare__check_free(void) {
-    free(k.sighted);
-    free(k.recent);
+    free(k.past);
     free(k.at);
-    k.sighted = k.recent = NULL, k.at = NULL, k.room = 0, k.script = NULL;
+    k.past = NULL, k.at = NULL, k.room = 0, k.script = NULL;
 }
 
 /* ---- what is there --------------------------------------------------------------- */
@@ -89,23 +92,31 @@ static bool look(BareContext **ctx, BareSeenList *l) {
 void bare__check_watch(int from) {
     BareContext *ctx = NULL;
     BareSeenList l;
-    for (int i = from; k.sighted && k.recent && i < k.script->count; i++) {
-        if (!says_gone(&k.script->at[i])) continue;
+    for (int i = from; k.past && i < k.script->count; i++) {
+        const BareCommand *c = &k.script->at[i];
+        Past *p = &k.past[i];
+        if (!says_gone(c)) continue;
         if (!ctx && !look(&ctx, &l)) return;
-        if (count_there(ctx, &l, &k.script->at[i].target) > 0) k.sighted[i] = k.recent[i] = true;
+        int n = count_there(ctx, &l, &c->target);
+        if (n > 0) p->sighted = p->recent = true;
+        for (int j = 0; j < n; j++) {
+            if (bare__in_scroll(ctx, &l.at[k.at[j]])) p->inside = true;
+            else p->outside = true;
+        }
     }
 }
 
 void bare__check_acted(const BareCommand *c) {
-    if (c->kind == BARE_CMD_EXPECT || c->kind == BARE_CMD_TREE || !k.recent) return;
-    memset(k.recent, 0, (size_t)k.script->count * sizeof *k.recent);
+    if (c->kind == BARE_CMD_EXPECT || c->kind == BARE_CMD_TREE || !k.past) return;
+    for (int i = 0; i < k.script->count; i++) k.past[i].recent = false;
     k.acted = true;
 }
 
-/* Can the target be a row that isn't declared? */
-static bool in_long_list(const BareContext *ctx, const BareSeenList *l, const BareTarget *t) {
-    int list, count;
-    return bare__rows_left_out(ctx, l, t, &list, &count);
+/* The target of the running check may be a row that isn't declared now, whatever its ID or number is: a list can be sorted or filtered. Only what
+ * was seen in this run, and never in anything that scrolls, is taken for something else. A note too many does no harm. */
+static bool may_be_a_row(const BareContext *ctx) {
+    const Past *p = k.past ? &k.past[k.c - k.script->at] : NULL;
+    return bare__rows_left_out(ctx) && !(p && p->outside && !p->inside);
 }
 
 /* ---- one element's state --------------------------------------------------------------- */
@@ -150,7 +161,7 @@ static bool can_be_selected(const BareSeen *s) {
     }
 }
 
-/* A user can do something with it. Of all the rest "enabled" would be true, and say nothing. */
+/* Something says that a user can use it. Bare can't know who reads .clicked. Of all the rest "enabled" would be true, and say nothing. */
 static bool can_be_used(const BareSeen *s) {
     if (s->clickable) return true;
     switch (s->role) {
@@ -185,7 +196,7 @@ static const char *not_so(const BareContext *ctx, const BareSeenList *l, int i, 
     case BARE_WANT_ENABLED: case BARE_WANT_DISABLED:
         if (s->only_a11y_disabled) return "it says that it is disabled, but clicks still go through: the app has to use .disabled";
         if (s->disabled) return c->want == BARE_WANT_DISABLED ? NULL : "";
-        if (!can_be_used(s)) return "nobody can use it, so it is neither enabled nor disabled: check the control";
+        if (!can_be_used(s)) return "nothing shows that it can be used, so it is neither enabled nor disabled. If it can be clicked, the app has to say so: .a11y.role";
         return c->want == BARE_WANT_DISABLED ? "it isn't disabled" : NULL;
     case BARE_WANT_VALUE:
         if (s->password) return "a password field never shows its value: check what the app does with it";
@@ -212,9 +223,9 @@ static bool is_true(void) {
     if (says_gone(c) || c->want == BARE_WANT_COUNT) {
         int n = count_there(ctx, &l, &c->target);
         if (c->want == BARE_WANT_COUNT) return n == (int)c->x;
-        return n == 0 && (c->want == BARE_WANT_ABSENT || (k.sighted && k.sighted[c - k.script->at]));
+        return n == 0 && (c->want == BARE_WANT_ABSENT || (k.past && k.past[c - k.script->at].sighted));
     }
-    return bare__pick(ctx, &l, &c->target, &i) == 1 && !not_so(ctx, &l, i, c);
+    return bare__pick(ctx, &l, &c->target, true, &i) == 1 && !not_so(ctx, &l, i, c);
 }
 
 static const char *printed(const BareSeenList *l, int i) {
@@ -241,7 +252,7 @@ static void say_count(BareContext *ctx, const BareSeenList *l) {
         else bare__test_fail("%d elements match", n);
         list(ctx, l, n);
         if (!n) bare__say_rows(ctx, l, &c->target);
-        else if (in_long_list(ctx, l, &c->target)) bare__test_line("  a long list has only the rows in view, and no others are counted");
+        else if (bare__rows_left_out(ctx)) bare__test_line("  a long list has only the rows in view, and no others are counted");
         if (!n) bare__test_near(&c->target, -1);
     } else if (n > 0 && c->want == BARE_WANT_ABSENT) {
         bare__test_fail("it is there. absent looks at once: for what should leave, use gone");
@@ -271,7 +282,7 @@ static BareActResult fail(void) {
     int i;
     if (!look(&ctx, &l)) { bare__test_fail(bare__aim_window() ? "the elements of the window can't be read" : "no window is open"); return r; }
     if (says_gone(c) || c->want == BARE_WANT_COUNT) { say_count(ctx, &l); return r; }
-    if (!bare__aim_find(&c->target, BARE_HOLDS, &window, &l, &i)) return r;
+    if (!bare__aim_find(&c->target, true, BARE_HOLDS, &window, &l, &i)) return r;
     const char *why = not_so(ctx, &l, i, c);
     if (why && *why) {
         bare__test_fail("%s", why);
@@ -304,19 +315,19 @@ static BareActResult pass(void) {
     BareContext *ctx = NULL;
     BareSeenList l;
     if ((!says_gone(c) && c->want != BARE_WANT_COUNT) || !look(&ctx, &l)) return BARE_ACT_DONE;
-    ptrdiff_t at = c - k.script->at;
+    const Past *p = k.past ? &k.past[c - k.script->at] : NULL;
     int i;
     if (!says_gone(c)) {
-        if (in_long_list(ctx, &l, &c->target)) bare__test_line("note rows of a long list that are out of view aren't counted: %s", c->source);
+        if (bare__rows_left_out(ctx)) bare__test_line("note rows of a long list that are out of view aren't counted: %s", c->source);
         return BARE_ACT_DONE;
     }
     if (bare__find(&l, &c->target, &i, 1))
         bare__test_line("note it is there, but %s: %s", bare__unseen(ctx, &l, i, true), c->source);
-    else if (c->want != BARE_WANT_GONE && k.recent && k.recent[at])
+    else if (c->want != BARE_WANT_GONE && p && p->recent)
         bare__test_line("note it was there after %s and went away: use gone if that is right: %s", k.acted ? "the last command" : "the start", c->source);
-    else if (k.sighted && !k.sighted[at])
+    else if (p && !p->sighted)
         bare__test_line("note it was never there in this test, so make sure that the target is right: %s", c->source);
-    if (in_long_list(ctx, &l, &c->target))
+    if (may_be_a_row(ctx))
         bare__test_line("note rows of a long list that are out of view aren't looked for, so this proves nothing about them: %s", c->source);
     return BARE_ACT_DONE;
 }
