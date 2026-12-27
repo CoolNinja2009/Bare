@@ -240,8 +240,12 @@ static char *picture_start(const Options *o) {
  * on every system: apps that came from another one look for its. */
 static const char *const profile_folders[] = {   /* a folder is after the one that it is in */
     "", "/AppData", "/AppData/Roaming", "/AppData/Local", "/.config", "/.cache", "/.local", "/.local/share", "/.local/state",
+    "/Documents", "/Desktop", "/Downloads", "/Pictures", "/Music",   /* no variables, but every account has them, and Windows denies those that aren't there */
 #ifdef __APPLE__
-    "/Library", "/Library/Caches", "/Library/Application Support", "/Library/Preferences",   /* no variables: apps add them to HOME */
+    "/Movies",
+    "/Library", "/Library/Caches", "/Library/Application Support", "/Library/Preferences",
+#else
+    "/Videos",
 #endif
 };
 static const char *const profile_variables[][2] = {

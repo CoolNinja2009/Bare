@@ -136,6 +136,8 @@ desk_test(gone_with_its_window 0 "two" [[window "Second"; close; window "Desk"; 
 desk_test(gone_but_its_window_is_open 1 "two" [[expect text "Only here" gone]] "MATCH=it was in the window \"Second\", which is still open" "NOT_MATCH=never there")
 desk_test(gone_but_its_window_is_hidden 1 "two" [[window "Second"; click button "Hide me"; window "Desk"; expect text "Only here" gone]] "MATCH=it was in the window \"Second\", which is hidden, but not closed")
 desk_test(gone_there_but_here 1 "two same-text" [[window "Second"; close; window "Desk"; expect text "Only here" gone]] "MATCH=it is still there")
+desk_test(gone_but_its_window_came_back_hidden 1 "" [[click button "Second"; window "Second"; expect text "Only here"; close; window "Desk"; click button "Second"; window "Second"; click button "Hide me"; window "Desk"; expect text "Only here" gone]]
+    "MATCH=it was in the window \"Second\", which is hidden, but not closed" NOT_MATCH=passed)
 desk_test(gone_but_its_window_came_back 1 "" [[click button "Second"; window "Second"; expect text "Only here"; close; window "Desk"; click button "Second"; window "Second"; expect text "Only here"; window "Desk"; expect text "Only here" gone]]
     "MATCH=it was in the window \"Second\", which is still open" NOT_MATCH=passed)
 desk_test(gone_in_another_window 0 "two" [[window "Second"; expect text "Only here"; window "Desk"; expect text "Only here" absent; expect text "Clicks 1" absent; click button "Count"; click button "Count"; expect text "Clicks 1" gone]])

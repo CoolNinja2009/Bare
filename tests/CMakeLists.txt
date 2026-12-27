@@ -520,17 +520,20 @@ expect #rows contains "Row 3"
     cli_test(mistake_font 1 ${mistake} "ARGS=--\;font" "MATCH=mistake in the app: bare_font_load: can't read \"no/such.ttf\"")
     cli_test(harmless_notes_pass 0 ${mistake} "ARGS=--\;harmless" "DO=expect text \"Hello\"" "MATCH=passed.*note bare: bare_image_free: image 12345 isn't alive")
 
+    if(WIN32)
+        target_link_libraries(app_home PRIVATE shell32)   # SHGetFolderPath
+    endif()
     # The user's files. The app writes into every folder that a variable leads to, and links to the real home from there.
     set(home APP=$<TARGET_FILE:app_home> REAL_HOME=ON)
     foreach(name HOME USERPROFILE APPDATA LOCALAPPDATA XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME)
         string(APPEND new "${name} is new\\;")
         list(APPEND real "${name} is real")
     endforeach()
-    string(APPEND new "wrote 8 files and more")
+    string(APPEND new "wrote 8 files and more\\;wrote in 6 usual folders\\;Documents is new")
     string(REPLACE ";" "\\;" real "${real}")
     cli_test(profile 0 ${home} "ARGS=--\;write" "SAW=${new}" MATCH=passed "NOT_MATCH=couldn't delete")
     cli_test(profile_of_a_crash 2 ${home} "ARGS=--\;write\;crash" "SAW=${new}" MATCH=crashed)
-    cli_test(profile_of_a_timeout 2 ${home} "ARGS=--timeout\;2\;--\;write\;hang" "SAW=${new}" "MATCH=timed out")
+    cli_test(profile_of_a_timeout 2 ${home} "ARGS=--timeout\;10\;--\;write\;hang" "SAW=${new}" "MATCH=timed out")
     cli_test(profile_when_interrupted 2 ${home} "LAUNCH=${launch}\;interrupt" "ARGS=--\;write\;hang" "SAW=${new}" MATCH=interrupted)
     cli_test(profile_kept 0 ${home} "ARGS=--keep-profile\;--" "SAW=${real}" MATCH=passed)
 
