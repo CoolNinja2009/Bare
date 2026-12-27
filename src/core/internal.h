@@ -680,6 +680,7 @@ void bare__scroll_into_view(BareContext *ctx, int hit);           /* scroll ance
 /* edit.c: the editing engine of a field */
 typedef struct BareEditState BareEditState;
 BareEditAction bare__edit_lookup(BareContext *ctx, int key, int mods, bool *extend);
+uint8_t bare__edit_mods(const BareContext *ctx, int mods);              /* BARE_MOD_SHORTCUT becomes Ctrl or, on macOS, Cmd */
 bool bare__edit_types(const BareContext *ctx, int key, int mods);       /* a key that types text (consumed by a focused field) */
 void bare__edit_release(BareContext *ctx, BareEditState *ed);
 

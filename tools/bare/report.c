@@ -67,15 +67,34 @@ bool bare_report_done(void *path) {
     return done;
 }
 
-void bare_report_print(const BareReport *r) {
-    const char *at = r->text, *s;
-    int n;
+/* settings.test:3  click #save, from the line `start 1 3 click #save` */
+static void print_command(const char *start, int n, const char *script) {
+    int number, line, used = 0;
+    if (!start || sscanf(start, "start %d %d%n", &number, &line, &used) != 2) { printf("a command\n"); return; }
+    if (strcmp(script, "-c")) printf("%s:%d", script, line);
+    else printf("-c");
+    if (used < n) used++;
+    printf("  %.*s\n", n - used, start + used);
+}
+
+void bare_report_print(const BareReport *r, const char *script) {
+    const char *at = r->text, *s, *start = NULL;
+    int n, start_n = 0;
     bool failure = false;   /* the indented lines are a failure's */
     while (at && (s = next_line(&at, &n))) {
         if (*s != ' ') failure = !strncmp(s, "fail ", 5);
-        if (failure) printf("%.*s\n", n, s);
+        if (!strncmp(s, "start ", 6)) start = s, start_n = n;
+        else if (failure && *s != ' ') printf("FAIL "), print_command(start, start_n, script);
+        else if (failure) printf("%.*s\n", n, s);
         else if (!strncmp(s, "note ", 5)) printf("  %.*s\n", n, s);
     }
+}
+
+void bare_report_running(const BareReport *r, const char *script) {
+    const char *at = r->text, *s, *start = NULL;
+    int n, start_n = 0;
+    while (r->running && at && (s = next_line(&at, &n))) if (!strncmp(s, "start ", 6)) start = s, start_n = n;
+    if (start) printf("  during "), print_command(start, start_n, script);
 }
 
 void bare_print_tail(const char *path) {

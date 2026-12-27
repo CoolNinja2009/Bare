@@ -1,0 +1,14 @@
+key shortcut+s
+key a
+click edit "Name"   # from here on the letters are the field's
+key a
+key shift+b
+key shortcut+s
+key space
+key minus
+key shift+1
+key shortcut+a
+key shift+c
+key enter
+hover #bin
+click #plus

@@ -5,6 +5,8 @@
  * Apart from a crash, a report with `done` decides alone. Without `done`, the way the process ended does. */
 #include "report.h"
 #include "spawn.h"
+#include "../../src/backend/headless/headless.h"
+#include "../../src/test/script.h"
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,19 +15,31 @@
 #include <windows.h>
 #endif
 
+#define NUMBER_(x) #x
+#define NUMBER(x) NUMBER_(x)
+#define LARGEST NUMBER(BARE_HEADLESS_W) "x" NUMBER(BARE_HEADLESS_H)
+
 enum { PASSED, FAILED, COULD_NOT_RUN };
 
 static const char *const usage =
-    "usage: bare test APP [SCRIPT | -c COMMANDS] [--timeout SECONDS] [-- arguments for the app]\n"
+    "usage: bare test APP [SCRIPT | -c COMMANDS] [--size WxH] [--scale N] [--timeout SECONDS] [-- arguments for the app]\n"
     "\n"
-    "Runs a Bare app with nothing on the desktop and says how it ended.\n"
-    "  SCRIPT, -c   the commands to run (not supported yet: must be empty)\n"
+    "Runs a Bare app with nothing on the desktop, uses it as the commands say, and says how it ended.\n"
+    "  SCRIPT, -c   a file with a command on each line, or commands with ; between them. Without any the app only starts\n"
+    "                 click TARGET, double-click TARGET, right-click TARGET, hover TARGET\n"
+    "                 type \"text\" [in TARGET], key ctrl+s\n"
+    "                 scroll TARGET PIXELS, scroll TARGET to ITEM\n"
+    "                 drag TARGET to TARGET, drag TARGET by X Y, wait SECONDS\n"
+    "               TARGET: button \"Save\", #save, #row[3], button \"Delete\" in #dialog\n"
+    "  --size       the window's size, in place of the app's own\n"
+    "  --scale      physical pixels for a logical one, 0.5 to 4, 1 by default\n"
     "  --timeout    real seconds for the whole run, 30 by default\n"
     "Exit code: 0 passed, 1 a check failed, 2 the test couldn't run or the app crashed\n";
 
 typedef struct Options {
     const char *app, *script, *commands;
-    double timeout;
+    double timeout, scale;      /* scale and width 0: not given */
+    int width, height;
     const char *const *args;
     int arg_count;
 } Options;
@@ -41,6 +55,19 @@ static char *join(const char *a, const char *b) {
     if (!s) { fprintf(stderr, "bare: out of memory\n"); exit(COULD_NOT_RUN); }
     snprintf(s, n, "%s%s", a, b);
     return s;
+}
+
+static const char *script_name(const Options *o) { return o->script ? o->script : "-c"; }
+
+/* `--size 760x560`: digits, one x, digits. */
+static bool read_size(const char *s, int *w, int *h) {
+    int *into[2] = { w, h };
+    for (int k = 0; k < 2; k++) {
+        int digits = 0;
+        for (*into[k] = 0; isdigit((unsigned char)*s) && digits < 5; s++, digits++) *into[k] = *into[k] * 10 + (*s - '0');
+        if (!digits || *into[k] == 0 || (k == 0 && *s++ != 'x')) return false;
+    }
+    return !*s && *w <= BARE_HEADLESS_W && *h <= BARE_HEADLESS_H;
 }
 
 static int read_arguments(int argc, char **argv, Options *o) {
@@ -59,6 +86,13 @@ static int read_arguments(int argc, char **argv, Options *o) {
             o->timeout = ++i < argc ? strtod(argv[i], &end) : 0;
             if (!end || end == argv[i] || *end || !(o->timeout > 0 && o->timeout < 1e9))
                 return refuse("--timeout needs a number of seconds above 0", "");
+        } else if (!strcmp(a, "--size")) {
+            if (++i == argc || !read_size(argv[i], &o->width, &o->height))
+                return refuse("--size needs a width and a height like 760x560, up to " LARGEST, "");
+        } else if (!strcmp(a, "--scale")) {
+            char *end = NULL;
+            o->scale = ++i < argc ? strtod(argv[i], &end) : 0;
+            if (!end || end == argv[i] || *end || !(o->scale >= 0.5 && o->scale <= 4)) return refuse("--scale needs a number from 0.5 to 4", "");
         } else if (*a == '-') {
             return refuse("unknown option ", a);
         } else if (!o->app) {
@@ -71,20 +105,55 @@ static int read_arguments(int argc, char **argv, Options *o) {
     }
     if (!o->app) { fputs(usage, stderr); return COULD_NOT_RUN; }
     if (o->script && o->commands) return refuse("a script or -c, not both", "");
+    if (o->width && o->scale && (o->width * o->scale > BARE_HEADLESS_W || o->height * o->scale > BARE_HEADLESS_H))
+        return refuse("--size times --scale is more than the largest window, " LARGEST, "");
     return PASSED;
 }
 
-/* Commands come later. Until then nobody may believe that theirs ran. */
-static int check_script(const Options *o) {
-    bool empty = true;
-    for (const char *c = o->commands; c && *c; c++) empty = empty && isspace((unsigned char)*c);
-    if (o->script) {
-        FILE *f = bare_is_file(o->script) ? bare_open(o->script, "rb") : NULL;
-        if (!f) return refuse("can't read the script ", o->script);
-        for (int c; (c = fgetc(f)) != EOF;) empty = empty && isspace(c);
-        fclose(f);
+/* The script's text, with a 0 after it; NULL: it can't be read. One that is too long is cut just past the limit, which the parser
+ * refuses. */
+static char *read_script(const Options *o, size_t *size) {
+    if (!o->script) {
+        const char *text = o->commands ? o->commands : "";
+        *size = strlen(text);
+        return join(text, "");
     }
-    return empty ? PASSED : refuse("commands are not supported yet, only an empty script", "");
+    FILE *f = bare_is_file(o->script) ? bare_open(o->script, "rb") : NULL;
+    char *text = f ? malloc(BARE_SCRIPT_BYTES + 2) : NULL;
+    *size = text ? fread(text, 1, BARE_SCRIPT_BYTES + 1, f) : 0;
+    if (text && ferror(f)) free(text), text = NULL;
+    if (text) text[*size] = 0;
+    if (f) fclose(f);
+    return text;
+}
+
+static bool blank(const char *s) {
+    while (isspace((unsigned char)*s)) s++;
+    return !*s;
+}
+
+/* Before the app is started: a mistake in the last line shouldn't take a run to find. */
+static int check_script(const Options *o, const char *text, size_t size) {
+    BareScript s;
+    bool ok = bare__script_parse(text, size, !o->script, &s);
+    char where[24] = "";
+    int bad = PASSED;
+    if (!ok) {
+        if (o->script) snprintf(where, sizeof where, ":%d", s.error_line);
+        fprintf(stderr, "%s%s: %s\n", script_name(o), where, s.error);
+        bad = COULD_NOT_RUN;
+    } else if (!s.count && (o->script || !blank(text))) {   /* a file that was meant to test something. -c '' only starts the app */
+        fprintf(stderr, "%s: no commands\n", script_name(o));
+        bad = COULD_NOT_RUN;
+    }
+    for (int i = 0; i < s.count && !bad; i++) {
+        if (s.at[i].kind <= BARE_CMD_WAIT) continue;
+        if (o->script) snprintf(where, sizeof where, ":%d", s.at[i].line);
+        fprintf(stderr, "%s%s: %s: not supported yet\n", script_name(o), where, s.at[i].source);
+        bad = COULD_NOT_RUN;
+    }
+    bare__script_free(&s);
+    return bad;
 }
 
 /* How it ended, in words, and the exit code. */
@@ -93,11 +162,11 @@ static int judge(const Options *o, const BareSpawnResult *end, const BareReport 
     if (r->done && end->crashed) {   /* passed would hide it from everyone who only looks at the exit code */
         verdict = COULD_NOT_RUN;
         printf("crashed  %s: %s, while closing, after the script was done\n", o->app, end->why);
-        bare_report_print(r);
+        bare_report_print(r, script_name(o));
     } else if (r->done) {
         verdict = r->failed ? FAILED : PASSED;
         printf("%s  %s\n", r->failed ? "failed" : "passed", o->app);
-        bare_report_print(r);
+        bare_report_print(r, script_name(o));
         if (end->timed_out) printf("  note the app didn't end within 5 s after the script was done, and was killed\n");
         else if (end->exit_code) printf("  note the app ended with exit code %d\n", end->exit_code);
     } else {
@@ -107,15 +176,15 @@ static int judge(const Options *o, const BareSpawnResult *end, const BareReport 
         if (end->timed_out) printf("timed out  %s: killed after %g s, %s\n", o->app, o->timeout, when);
         else if (end->crashed) printf("crashed  %s: %s, %s\n", o->app, end->why, when);
         else printf("failed  %s: the app ended %s, with exit code %d\n", o->app, when, end->exit_code);
-        if (r->running) printf("  during command %d\n", r->running);
+        bare_report_running(r, script_name(o));
         if (end->timed_out && !r->text) printf("  is it a Bare app, built with a version that has bare test?\n");
-        bare_report_print(r);
+        bare_report_print(r, script_name(o));
     }
     if (*end->note) printf("  note %s\n", end->note);
     return verdict;
 }
 
-static int run_test(const Options *o) {
+static int run_test(const Options *o, const char *commands, size_t size) {
     char *exe = join(o->app, bare_is_file(o->app) ? "" : ".exe");   /* build/bin/widgets, on every system */
     if (!bare_is_file(exe)) {
         free(exe);
@@ -129,16 +198,24 @@ static int run_test(const Options *o) {
         return refuse("can't make a temporary folder", "");
     }
     char *script = join(folder, "/script.test"), *report = join(folder, "/report.txt"), *output = join(folder, "/output.txt");
-    char *env[] = { join("BARE_TEST=", script), join("BARE_TEST_REPORT=", report), "BARE_TEST_OPTIONS=",
+    char options[80] = "BARE_TEST_OPTIONS=";
+    size_t n = strlen(options);
+    if (o->width) n += (size_t)snprintf(options + n, sizeof options - n, "size=%dx%d;", o->width, o->height);
+    if (o->scale) {   /* four digits after the point: that is how run.c reads it */
+        int part = (int)(o->scale * 10000 + 0.5);
+        snprintf(options + n, sizeof options - n, "scale=%d.%04d", part / 10000, part % 10000);
+    }
+    char *env[] = { join("BARE_TEST=", script), join("BARE_TEST_REPORT=", report), options,
                     /* Linux: a window that the app opens itself finds no screen. Without WAYLAND_DISPLAY libwayland would try
                      * wayland-0, which is often the user's, so it gets a name that isn't there. */
                     "DISPLAY=", "WAYLAND_DISPLAY=bare-test-no-display" };
     int verdict = COULD_NOT_RUN;
     FILE *f = bare_open(script, "wb");
-    if (!f) {
+    bool written = f && fwrite(commands, 1, size, f) == size;
+    if (f && fclose(f)) written = false;
+    if (!written) {
         refuse("can't write to ", folder);
     } else {
-        fclose(f);
         BareSpawn s = { .exe = exe, .args = o->args, .arg_count = o->arg_count, .env = (const char *const *)env,
                         .env_count = (int)(sizeof env / sizeof env[0]), .output = output, .timeout = o->timeout,
                         .over = bare_report_done, .user = report };
@@ -170,8 +247,14 @@ static int run(int argc, char **argv) {
     if (strcmp(word, "test")) { fputs(usage, stderr); return COULD_NOT_RUN; }
     Options o;
     int bad = read_arguments(argc - 2, argv + 2, &o);
-    if (!bad) bad = check_script(&o);
-    return bad ? bad : run_test(&o);
+    if (bad) return bad;
+    size_t size;
+    char *commands = read_script(&o, &size);
+    if (!commands) return refuse("can't read the script ", o.script);
+    bad = check_script(&o, commands, size);
+    if (!bad) bad = run_test(&o, commands, size);
+    free(commands);
+    return bad;
 }
 
 int main(int argc, char **argv) {

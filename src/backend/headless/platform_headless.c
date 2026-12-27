@@ -10,8 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MONITOR_W 3840
-#define MONITOR_H 2160
+#define MONITOR_W BARE_HEADLESS_W
+#define MONITOR_H BARE_HEADLESS_H
 #define FRAME_S   (1.0 / 60)
 
 typedef struct Window {
@@ -69,6 +69,7 @@ void bare__headless_drive(BareHeadlessTurn turn, void *user) {
 }
 
 void bare__headless_advance(double seconds) { if (seconds > 0) h.clock += seconds; }
+double bare__headless_clock(void) { return h.clock; }
 
 void *bare__headless_window(int i) {
     Window *w = i >= 0 ? h.windows : NULL;

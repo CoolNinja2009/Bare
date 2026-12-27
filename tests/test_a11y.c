@@ -339,6 +339,31 @@ static const BareA11yTree *tiles_frame(void) {
     return end();
 }
 
+/* Rows that don't say which they are: they are counted, also when the list is scrolled already. */
+static const BareA11yTree *plain_rows_frame(void) {
+    begin();
+    bare_column(.id = BARE_ID("plain"), .height = 100, .scroll = BARE_SCROLL_Y, .a11y = { .role = BARE_ROLE_LIST, .label = "Plain" }) {
+        bare_visible(i, 1000, 20) {
+            bare_box(.id = BARE_IDI("prow", (uint32_t)i), .width = 40, .height = 20, .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = "r" });
+        }
+    }
+    return end();
+}
+
+TEST(rows_without_an_index_scroll_to_the_right_row) {
+    reset();
+    plain_rows_frame();
+    plain_rows_frame();
+    static const int to[] = { 601, 11, 901 };
+    for (int k = 0; k < 3; k++) {
+        bare_ctx_a11y_show_item(ctx, bare_id("plain"), to[k]);
+        plain_rows_frame();
+        const BareA11yTree *t = plain_rows_frame();
+        int r = bare_a11y_find(t, bare_id_index("prow", (uint32_t)to[k] - 1));
+        CHECK(r >= 0 && !t->nodes[r].offscreen);
+    }
+}
+
 TEST(rows_of_tiles_scroll_to_the_right_row) {
     reset();
     tiles_frame();
@@ -571,6 +596,7 @@ int main(void) {
     RUN(nothing_is_built_until_asked);
     RUN(a_style_never_carries_a_role);
     RUN(tables_and_rows_not_declared);
+    RUN(rows_without_an_index_scroll_to_the_right_row);
     RUN(rows_of_tiles_scroll_to_the_right_row);
     RUN(a_dialog_is_named_by_its_title);
     RUN(a_screen_reader_sets_a_slider);

@@ -1,0 +1,9 @@
+scroll #rows 300
+scroll list "Rows" -100
+scroll #rows to 4000
+click #row[4000]
+scroll #rows to 7
+click list-item "Row 7"
+scroll #few to 12
+click #few[12]
+click #few[0]

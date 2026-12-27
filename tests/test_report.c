@@ -19,7 +19,7 @@ static bool reads(const char *text, bool begun, bool done, int running, int fail
 TEST(reads_a_report) {
     CHECK(reads("", false, false, 0, 0));
     CHECK(reads("begin\ndone\n", true, true, 0, 0));
-    CHECK(reads("begin\nstart 1\nok 1\nstart 2\nfail 2\n  found    done\ndone\n", true, true, 0, 1));
+    CHECK(reads("begin\nstart 1 1 click #a\nok 1\nstart 2 4 click #b\nfail 2\n  found    done\ndone\n", true, true, 0, 1));
     CHECK(reads("mark window 1.5\nbegin\nstart 12\nnote done\n", true, false, 12, 0));
 }
 
@@ -33,7 +33,8 @@ TEST(half_a_line_does_not_count) {
 TEST(no_file_is_an_empty_report) {
     BareReport r = bare_report_load("no_such_report.txt");
     CHECK(!r.text && !r.begun && !r.done);
-    bare_report_print(&r);
+    bare_report_print(&r, "-c");
+    bare_report_running(&r, "-c");
     CHECK(!bare_report_done("no_such_report.txt"));
 }
 

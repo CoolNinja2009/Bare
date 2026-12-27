@@ -6,6 +6,10 @@
 #pragma once
 #include "bare/bare_backend.h"
 
+/* The one monitor, physical pixels. No window is larger. */
+#define BARE_HEADLESS_W 3840
+#define BARE_HEADLESS_H 2160
+
 typedef struct BareHeadlessOptions { int width, height; float scale; bool gpu, draw_always; } BareHeadlessOptions; /* 0 = the app's */
 
 /* Called by poll_events. Returns how many events it wrote. wait is poll_events' own (0 = a frame is due, < 0 = nothing is), but
@@ -20,6 +24,7 @@ BarePlatform bare__headless_platform(void);
 BareRenderer bare__headless_renderer(void);
 void         bare__headless_drive(BareHeadlessTurn turn, void *user);   /* NULL: none. Then a frame takes 1/60 s, and a timer is jumped to */
 void         bare__headless_advance(double seconds);     /* the virtual clock */
+double       bare__headless_clock(void);
 bool         bare__headless_rest(double real_seconds);   /* true: bare_wake came. It stays: the coming frame is its answer */
 void        *bare__headless_window(int i);               /* the open windows (BarePlatform.self), oldest first; NULL past the last */
 void         bare__headless_draw_next(void);             /* the next frame is drawn, not only its resources: each window's */

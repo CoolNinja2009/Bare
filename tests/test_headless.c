@@ -456,8 +456,12 @@ static void set_env(const char *name, const char *value) {
 
 /* The driver of `bare test` (src/test/run.c), with its report compared to `want`. */
 static bool reports(const char *want, bool endless) {
-    const char *path = "test_headless_report.txt";   /* in this build's own folder */
+    const char *path = "test_headless_report.txt", *script = "test_headless_script.test";   /* in this build's own folder */
     remove(path);
+    FILE *empty = fopen(script, "wb");
+    if (!empty) return false;
+    fclose(empty);
+    set_env("BARE_TEST", script);
     set_env("BARE_TEST_REPORT", path);
     set_env("BARE_TEST_OPTIONS", "all;size=320x240;scale=2;time");
     bare_quit();
@@ -478,7 +482,10 @@ static bool reports(const char *want, bool endless) {
     remove(path);
     ok = ok && frames < 1000 && scale == 2 && width == 320 && height == 240 && !strcmp(text, want);
     if (!ok) printf("       %d frames, %gx%g at %g, report:\n%s", frames, (double)width, (double)height, (double)scale, text);
-    return ok && bare_window(200, 100, "Again") && !bare_frame();   /* opened again after the end, it ends again */
+    ok = ok && bare_window(200, 100, "Again") && !bare_frame();   /* opened again after the end, it ends again */
+    bare_quit();
+    remove(script);
+    return ok;
 }
 
 TEST(the_test_driver_settles_and_ends_the_app) {

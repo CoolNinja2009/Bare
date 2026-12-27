@@ -1,0 +1,3 @@
+drag slider "Volume" by 50 0
+drag #card to #bin
+drag #card by 20 5

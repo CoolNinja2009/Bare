@@ -521,7 +521,7 @@ void bare_ctx_a11y_show_item(BareContext *ctx, BareId list, int index) {
     /* Which run element holds which items: one declared run element and the items in it (a row of tiles
      * holds several). Run elements are the box's children from lead_at, the first at `first`. */
     int first = (int)(e->lead / e->virt_stride + 0.5f);
-    int at = first, base = 1, per = 1, ord = 0;
+    int at = 0, base = 1, per = 1, ord = 0;   /* no item says its index: they are what bare_visible counts */
     bool found = false;
     for (int c = li + 1, end = subtree_end(ctx, li); c < end && !found; c = subtree_end(ctx, c), ord++) {
         if (ord < e->lead_at || (e->tail_at >= 0 && ord >= e->tail_at)) continue;

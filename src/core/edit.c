@@ -68,7 +68,7 @@ static const struct { uint8_t plat; int key; uint8_t mods; uint8_t action; } edi
     { MAC, BARE_KEY_G, SC, BARE_EDIT_FIND_NEXT },          { MAC, BARE_KEY_G, SC | SH, BARE_EDIT_FIND_PREV },
 };
 
-static uint8_t resolve_mods(const BareContext *ctx, int mods) {
+uint8_t bare__edit_mods(const BareContext *ctx, int mods) {
     if (mods & BARE_MOD_SHORTCUT) mods = (mods & ~BARE_MOD_SHORTCUT) | (ctx->shared->mac_keys ? BARE_MOD_SUPER : BARE_MOD_CTRL);
     return (uint8_t)(mods & 15);
 }
@@ -79,13 +79,13 @@ static bool load_defaults(BareContext *ctx) {
     if (!bare__grow(&ctx->alloc, (void **)&ctx->shared->binds, &ctx->shared->bind_cap, n + m, sizeof *ctx->shared->binds)) return false;
     for (int i = 0; i < n; i++) {
         if (defaults[i].plat == (ctx->shared->mac_keys ? PC : MAC)) continue;
-        ctx->shared->binds[ctx->shared->bind_count++] = (BareKeyBinding){ defaults[i].key, resolve_mods(ctx, defaults[i].mods),
+        ctx->shared->binds[ctx->shared->bind_count++] = (BareKeyBinding){ defaults[i].key, bare__edit_mods(ctx, defaults[i].mods),
                                                           defaults[i].action, 0 };
     }
     for (int i = 0; i < m; i++) {
         if (editor_defaults[i].plat == (ctx->shared->mac_keys ? PC : MAC)) continue;
         ctx->shared->binds[ctx->shared->bind_count++] = (BareKeyBinding){ editor_defaults[i].key,
-                                                          resolve_mods(ctx, editor_defaults[i].mods),
+                                                          bare__edit_mods(ctx, editor_defaults[i].mods),
                                                           editor_defaults[i].action, 1 };
     }
     return true;
@@ -118,7 +118,7 @@ BareEditAction bare__edit_lookup(BareContext *ctx, int key, int mods, bool *exte
 void bare_edit_bind(int key, int mods, BareEditAction action) {
     BareContext *ctx = bare_ctx_current();
     if (!ctx || key <= BARE_KEY_NONE || key >= BARE_KEY_COUNT_ || !load_defaults(ctx)) return;
-    uint8_t m = resolve_mods(ctx, mods);
+    uint8_t m = bare__edit_mods(ctx, mods);
     /* The key does only this from now on, in fields and editors alike (editor
      * actions are bound for editors only). */
     for (int i = 0; i < ctx->shared->bind_count;) {

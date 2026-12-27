@@ -1,0 +1,8 @@
+# the button is disabled until the field has something in it
+type "Ada" in edit "Name"
+click button "Save" #save
+click checkbox "News"
+click #plus
+click #plus
+double-click #plus
+right-click #plus
