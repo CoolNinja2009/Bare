@@ -514,7 +514,7 @@ static bool reports(const char *want, bool endless) {
     fclose(empty);
     set_env("BARE_TEST", script);
     set_env("BARE_TEST_REPORT", path);
-    set_env("BARE_TEST_OPTIONS", "all;size=320x240;scale=2;time");
+    set_env("BARE_TEST_OPTIONS", "all;size=320x240;scale=2");
     bare_quit();
     bool ok = bare_window(200, 100, "Test");
     float scale = bare_pixel_scale(), width = bare_window_size().x, height = bare_window_size().y;

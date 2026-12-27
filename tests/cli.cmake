@@ -7,7 +7,8 @@
 #              as the last argument
 #   LAUNCH     a command that starts the tool, a list (tests/apps/launch.c)
 #   ARGS       more arguments, a list
-#   WORD       "tree" for `bare tree`. Default: test
+#   WORD       "tree" for `bare tree`, "time" for `bare time`, which takes no commands. Default: test
+#   UNPRIVILEGED  what is tested would touch the whole computer if this account may do that. Then it isn't run, and says "skipped"
 #   SAME       a file with exactly the expected output, in which APP and SCRIPT stand for their paths
 #   BLOCK      there is a file where the folder of the pictures should be
 #   FILES      files to make in WORK before, a list; one that ends in / is a folder
@@ -17,17 +18,38 @@
 #   EXIT       the exit code to expect
 #   MATCH      regular expressions that the output must have, a list; NOT_MATCH: must not have
 #   WORK       an empty folder for this test alone. The tool's temporary files go into it, and none may be left
+#   LOOK       the program that looks at pictures (tests/test_pictures.c), for the next two
+#   PIXELS     pixels to look at, a list of "FILE X Y RRGGBB"
+#   LIKE       pictures that must be like those of the same run without --gpu, a list. SAME_AS_CPU: and the output too
+#   ENVIRONMENT  NAME=value, for the tool and the app
 #   COPY       a folder name in WORK: the app is copied there first, and started without its .exe
 #   TRICKY     pass arguments that are hard to quote, which the app prints in []
 #   STILL      a file in WORK (also given to the app, as the last argument) that must not grow after the tool ended
 #   REAL_HOME  a folder in WORK plays the user's home: every variable leads into it, and nothing in it may change. The app gets its path
 #              as the first argument
 cmake_minimum_required(VERSION 3.24)
+if(UNPRIVILEGED)
+    if(CMAKE_HOST_WIN32)
+        execute_process(COMMAND "$ENV{SystemRoot}/System32/whoami.exe" /priv OUTPUT_VARIABLE rights RESULT_VARIABLE bad)
+        string(REGEX MATCH "SeProfileSingleProcessPrivilege" may "${rights}")
+    else()
+        execute_process(COMMAND id -u OUTPUT_VARIABLE rights RESULT_VARIABLE bad OUTPUT_STRIP_TRAILING_WHITESPACE)
+        string(REGEX MATCH "^0$" may "${rights}")
+    endif()
+    if(bad OR may)   # also when it isn't known
+        message("skipped: this account could really empty the computer's file cache")
+        return()
+    endif()
+endif()
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}/tmp ü")
 foreach(name TMP TEMP TMPDIR)
     set(ENV{${name}} "${WORK}/tmp ü")
 endforeach()
+
+if(ENVIRONMENT MATCHES "^([^=]+)=(.*)$")
+    set(ENV{${CMAKE_MATCH_1}} "${CMAKE_MATCH_2}")
+endif()
 
 foreach(file IN LISTS FILES)
     if(file MATCHES "/$")
@@ -82,6 +104,8 @@ if(TRICKY)
     endforeach()
 elseif(SCRIPT)
     execute_process(COMMAND ${LAUNCH} "${BARE}" ${WORD} "${APP}" "${SCRIPT}" ${ARGS} ${out})
+elseif(WORD STREQUAL "time")
+    execute_process(COMMAND "${BARE}" time "${APP}" ${ARGS} ${out})
 elseif(APP)
     execute_process(COMMAND ${LAUNCH} "${BARE}" ${WORD} "${APP}" -c "${DO}" ${ARGS} ${out})
 else()
@@ -129,6 +153,28 @@ elseif(PICTURE)
     if(PICTURE_IS AND NOT head MATCHES "${PICTURE_IS}$")
         message(SEND_ERROR "the picture isn't ${PICTURE_IS}: ${head}")
     endif()
+endif()
+foreach(look IN LISTS PIXELS)
+    separate_arguments(look)
+    execute_process(COMMAND "${LOOK}" pixel ${look} WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE bad COMMAND_ECHO STDERR)
+    if(bad)
+        message(SEND_ERROR "not the right colour: ${look}")
+    endif()
+endforeach()
+if(SAME_AS_CPU)
+    list(REMOVE_ITEM ARGS --gpu)
+    file(MAKE_DIRECTORY "${WORK}/cpu")
+    execute_process(COMMAND "${BARE}" ${WORD} "${APP}" "${SCRIPT}" ${ARGS} OUTPUT_VARIABLE cpu ERROR_VARIABLE cpu
+                    TIMEOUT 50 WORKING_DIRECTORY "${WORK}/cpu")
+    if(NOT cpu STREQUAL said)
+        message(SEND_ERROR "without --gpu it says something else:\n${cpu}")
+    endif()
+    foreach(file IN LISTS LIKE)
+        execute_process(COMMAND "${LOOK}" like ${file} cpu/${file} 2 WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE bad)
+        if(bad)
+            message(SEND_ERROR "${file} isn't what the CPU draws")
+        endif()
+    endforeach()
 endif()
 foreach(file IN LISTS LEFT)
     if(NOT EXISTS "${WORK}/${file}")

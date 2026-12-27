@@ -134,7 +134,7 @@ add_test(NAME place COMMAND test_place)
 # The bare tool on small apps of its own (tests/apps). They go beside the tests, not into bin, which CI packs. The dummy driver is
 # there in case an app ever got past BARE_TEST.
 if(TARGET bare_cli)
-    set(apps plain crash hang early noisy launch form tricky lively loader mistake seen rows desk home)
+    set(apps plain crash hang early noisy launch form tricky lively loader mistake seen rows desk home shaders)
     if(WIN32)
         list(APPEND apps rude)
     endif()
@@ -583,4 +583,6 @@ expect #rows contains "Row 3"
     cli_test(all_is_for_tree 2 ${never} ARGS=--all "MATCH=unknown option --all")
 
     include(${CMAKE_CURRENT_SOURCE_DIR}/desk.cmake)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/gpu.cmake)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/time.cmake)
 endif()

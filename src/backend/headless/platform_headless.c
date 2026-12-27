@@ -32,6 +32,7 @@ typedef struct Window {
     unsigned flags;              /* BARE_WINDOW_* */
     unsigned shown_at;           /* h.shows when it was last shown */
     bool resized;                /* its BARE_EVENT_RESIZE is due */
+    void *sdl;                   /* the option gpu: what the renderer was given */
 } Window;
 
 static struct {
@@ -270,12 +271,12 @@ static int poll_events(BareEvent *out, void **windows, int max, double wait) {
     h.chosen = NULL;
     int n = collect(out, windows, max, wait);
     /* A real frame always takes time, and apps divide by bare_dt(). */
-    if (h.clock == h.polled) h.clock += FRAME_S;
+    if (h.clock == h.polled && !h.options.timed) h.clock += FRAME_S;
     h.polled = h.clock;
     return n;
 }
 
-static double now(void *self) { (void)self; return h.clock; }
+static double now(void *self) { (void)self; return h.options.timed ? real_seconds() : h.clock; }
 
 /* ---- windows ----------------------------------------------------------------- */
 
@@ -360,6 +361,8 @@ static void close_window(void *self) {
         if (*at == w) { *at = w->next; break; }
     for (const Dialog *d = h.dialogs; d; d = d->next) if (d->ask.window == w && !d->answered) h.lost = true;
     drop_dialogs(w);
+    if (w->sdl) bare__offscreen_close(w->sdl);
+    w->sdl = NULL;
     w->next = h.closed;
     h.closed = w;
 }
@@ -379,6 +382,7 @@ static void quit(void) {
     free(h.clipboard);
     h.clipboard = NULL;
     h.opened = false;
+    bare__offscreen_stop();
     lock(&h.lock);
     h.woken = false;
     unlock(&h.lock);
@@ -471,7 +475,15 @@ static void clipboard_set(void *self, const char *text) {
     h.clipboard = copy;
 }
 
-/* What is missing here is optional for bare.c: no native window, nothing behind the window, no pace. */
+/* For the renderer alone: an app that asks for its HWND has none here. */
+static void *native(void *self, BareNativeKind what) {
+    Window *w = self;
+    if (what != BARE_NATIVE_SDL_WINDOW || !h.options.gpu) return NULL;
+    if (!w->sdl) w->sdl = bare__offscreen_window(w->w, w->h);
+    return w->sdl;
+}
+
+/* What is missing here is optional for bare.c: nothing behind the window, no pace. */
 BarePlatform bare__headless_platform(void) {
     get_ready();
     BarePlatform p = {
@@ -488,6 +500,7 @@ BarePlatform bare__headless_platform(void) {
         .set_title = set_title,
         .clipboard_get = clipboard_get,
         .clipboard_set = clipboard_set,
+        .native = native,
         .file_dialog = file_dialog,
         .maximize = maximize,
         .maximized = maximized,

@@ -336,10 +336,11 @@ static void choose_probe(Win *w, const char *title) {
 /* The first frames can come from the CPU while the driver starts (src/backend/sdl3/soft.c). Not for runs that must be the same
  * every time. BARE_SOFT=0 turns it off. BARE_SOFT=only never uses the GPU, also in captures: to compare the two. */
 static bool first_frames_on_cpu(const Win *w, const BareWindowOptions *o) {
+    bool shows = app.platform.show_picture || bare__headless();   /* headless it only answers what a normal start would do */
     const char *soft = getenv("BARE_SOFT");
     if (soft && !strcmp(soft, "only")) return true;
-    if (bare__renderer_cpu_wanted()) return !w->hidden && !o->transparent && !o->parent && app.platform.show_picture;
-    return !(soft && !strcmp(soft, "0")) && !w->prepared && !w->hidden && !o->transparent && !o->parent && app.platform.show_picture &&
+    if (bare__renderer_cpu_wanted()) return !w->hidden && !o->transparent && !o->parent && shows;
+    return !(soft && !strcmp(soft, "0")) && !w->prepared && !w->hidden && !o->transparent && !o->parent && shows &&
            !getenv("BARE_CAPTURE") && !getenv("BARE_RECORD") && !getenv("BARE_FIXED_DT") && !getenv("BARE_EVENTS");
 }
 
@@ -353,15 +354,16 @@ static void end_start(Win *w) {   /* the first window failed: as if nothing was 
 static Win *window_make(const BareWindowOptions *o, bool is_main) {
     bool first = !app.open;
     if (first) {
+        if (bare__headless()) bare__test_mark("window", NULL);
 #ifdef BARE_RENDERER_DILIGENT
         if (bare__headless()) { fprintf(stderr, "bare: BARE_TEST: tests don't work with bare_rt; link bare\n"); return NULL; }
 #endif
-        app.platform = pick_platform();
-        app.renderer = pick_renderer();
         if (bare__headless()) {
-            bare__test_start();
+            bare__test_start();          /* before the renderer: its options say which one */
             bare__sound_virtual(true);   /* choose_probe may never come: BARE_WINDOW */
         }
+        app.platform = pick_platform();
+        app.renderer = pick_renderer();
     }
     Win *w = calloc(1, sizeof *w);
     if (!w) return NULL;
@@ -419,11 +421,21 @@ static Win *window_open(const BareWindowOptions *o, bool is_main) {
     app.early = NULL;
     if (!w) return NULL;
     bool ok;
-    if (first) ok = app_start(&w->platform, &w->target, first_frames_on_cpu(w, o));
-    else ok = (w->target = app.renderer.add_window(&w->platform)) != NULL;
+    if (first) {
+        bool soon = first_frames_on_cpu(w, o);
+#ifdef _WIN32   /* init_early does it nowhere else */
+        if (bare__headless()) bare__test_first(soon);
+#endif
+        ok = app_start(&w->platform, &w->target, soon);
+    } else {
+        ok = (w->target = app.renderer.add_window(&w->platform)) != NULL;
+    }
     if (ok) ok = (w->ctx = bare_ctx_create_shared(app.root)) != NULL;
     if (!ok) {
         if (first) {
+#ifndef BARE_RENDERER_DILIGENT
+            if (bare__headless() && bare__headless_refusal()) bare__test_refuse(bare__headless_refusal());
+#endif
             if (app.root) bare_ctx_destroy(app.root);
             app.renderer.shutdown(w->target);
             end_start(w);
@@ -858,6 +870,7 @@ static void end_frame(void) {
         bool wait = !w->see_through && waits(w);
         if (app.renderer.render(w->target, list, wait ? 0 : BARE_RENDER_NO_WAIT)) app.presented = true;
         else w->dirty = true;   /* no free image yet: again next time */
+        if (bare__headless()) bare__test_mark("frame", w->platform.self);
         if (wait) app.paced = true;
         if (w->blur_on) app.platform.blur(w->platform.self, w->blur, place_blur(w));
     } else {

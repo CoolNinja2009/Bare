@@ -4,7 +4,8 @@
  *     test_unseen_win32 EXIT WINDOWS COMMAND...
  *
  * EXIT is the exit code to expect. WINDOWS: how many windows the app opens by itself. They have to be seen on the tool's private
- * desktop, which also shows that this test can see windows at all. */
+ * desktop, which also shows that this test can see windows at all. 0: not even there may one be visible. A graphics driver makes hidden
+ * ones for itself (--gpu), which are fine there. */
 #undef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00
 #define WIN32_LEAN_AND_MEAN
@@ -58,11 +59,14 @@ static void complain(const char *what, HWND window, DWORD id) {
     w.bad++;
 }
 
+static bool none_visible;   /* WINDOWS is 0 */
+
 static BOOL CALLBACK on_window(HWND window, LPARAM unused) {
     (void)unused;
     DWORD id;
     if (!is_ours(window, &id)) return TRUE;
     if (!w.is_private) complain(w.desktop, window, id);
+    else if (IsWindowVisible(window) && none_visible) complain("a visible window on the private desktop", window, id);
     else if (IsWindowVisible(window)) w.hidden++;
     return w.bad < 10;
 }
@@ -133,6 +137,7 @@ int main(int argc, char **argv) {
     if (argc < 4) return 100;
     DWORD want = (DWORD)atoi(argv[1]), code = 0;
     int windows = atoi(argv[2]);
+    none_visible = !windows;
     /* An app that blocks gets 3 s. A slow machine may need more to come that far. */
     static const char *const times[] = { "3", "10", "25" };
     for (int i = 0; i < 3; i++) {

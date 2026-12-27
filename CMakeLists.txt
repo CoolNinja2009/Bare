@@ -142,12 +142,14 @@ if(BARE_BACKEND STREQUAL "SDL3")
             src/backend/sdl3/see_through_mac.c
             src/backend/sdl3/see_through_win32.c
             src/backend/headless/platform_headless.c
+            src/backend/headless/offscreen_sdl3.c
             src/test/run.c
             src/test/act.c
             src/test/aim.c
             src/test/check.c
             src/test/desk.c
             src/test/events.c
+            src/test/faults.c
             src/test/guard.c
             src/test/paths.c
             src/test/picture.c
@@ -290,7 +292,7 @@ bare_add_shaders(bare_core OUTPUT ${PROJECT_SOURCE_DIR}/shaders/generated/denois
 # is compiled into both. The library has the target name already.
 # ---------------------------------------------------------------------------
 if(BARE_BUILD_CLI)
-    add_executable(bare_cli tools/bare/main.c tools/bare/report.c tools/bare/spawn_$<IF:$<BOOL:${WIN32}>,win32,posix>.c
+    add_executable(bare_cli tools/bare/main.c tools/bare/launch.c tools/bare/report.c tools/bare/time.c tools/bare/spawn_$<IF:$<BOOL:${WIN32}>,win32,posix>.c
                    src/test/script.c src/test/command.c src/test/element.c src/test/expect.c src/test/read.c
                    src/test/suggest.c src/test/words.c)
     target_include_directories(bare_cli PRIVATE include)
@@ -300,7 +302,7 @@ if(BARE_BUILD_CLI)
         target_compile_definitions(bare_cli PRIVATE _CRT_SECURE_NO_WARNINGS)
     endif()
     if(WIN32)
-        target_link_libraries(bare_cli PRIVATE user32 shell32)   # the private desktop, CommandLineToArgvW
+        target_link_libraries(bare_cli PRIVATE user32 shell32 advapi32)   # the private desktop, CommandLineToArgvW, rights
     endif()
 endif()
 

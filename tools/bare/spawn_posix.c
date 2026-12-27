@@ -133,8 +133,33 @@ static bool watch(const BareSpawn *s, pid_t pid, BareSpawnResult *r) {
     return true;
 }
 
+#ifdef __APPLE__
+bool bare_may_empty_cache(void) { return geteuid() == 0; }
+
+bool bare_empty_cache(void) {
+    char *args[] = { "purge", NULL };
+    pid_t pid, got;
+    int status = 0;
+    if (posix_spawn(&pid, "/usr/sbin/purge", NULL, NULL, args, environ)) return false;
+    do got = waitpid(pid, &status, 0);
+    while (got < 0 && errno == EINTR && !stop);
+    return got == pid && WIFEXITED(status) && !WEXITSTATUS(status);
+}
+#else
+#define DROP "/proc/sys/vm/drop_caches"
+bool bare_may_empty_cache(void) { return geteuid() == 0 && !access(DROP, W_OK); }   /* in a container root may not */
+
+bool bare_empty_cache(void) {
+    sync();   /* what isn't written yet would stay */
+    int fd = open(DROP, O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    bool ok = write(fd, "3", 1) == 1;
+    return !close(fd) && ok;
+}
+#endif
+
 BareSpawnResult bare_spawn(const BareSpawn *s) {
-    BareSpawnResult r = { .hard_faults = -1 };
+    BareSpawnResult r = { 0 };
     if (stop) { r.interrupted = true; return r; }
     /* A parent can leave SIGCHLD ignored, and exec keeps that. Then the system throws the app's exit code away. */
     struct sigaction normal, child;

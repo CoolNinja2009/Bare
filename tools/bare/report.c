@@ -23,13 +23,20 @@ static bool is(const char *s, int length, const char *word) {
 }
 
 BareReport bare_report_parse(char *text) {
-    BareReport r = { .text = text };
+    BareReport r = { .text = text, .disk_reads = -1 };
     const char *at = text, *s;
     int n;
     while (at && !r.done && (s = next_line(&at, &n))) {
         if (is(s, n, "begin")) r.begun = true;
         else if (is(s, n, "done")) r.done = true;
         else if (is(s, n, "over")) r.over = true;
+        else if (!strncmp(s, "refused ", 8)) r.refused = s + 8;
+        else if (!strncmp(s, "unfinished ", 11)) r.unfinished = s + 11;
+        else if (!strncmp(s, "mark window ", 12)) r.window_at = strtod(s + 12, NULL);
+        else if (!strncmp(s, "mark frame ", 11)) r.frame_at = strtod(s + 11, NULL);
+        else if (!strncmp(s, "disk-reads ", 11)) r.disk_reads = atol(s + 11);
+        else if (is(s, n, "build debug")) r.debug = true;
+        else if (is(s, n, "first cpu")) r.first_cpu = true;
         else if (!strncmp(s, "start ", 6)) r.running = atoi(s + 6);
         else if (!strncmp(s, "ok ", 3)) r.running = 0;
         else if (!strncmp(s, "fail ", 5)) r.running = 0, r.failed++;

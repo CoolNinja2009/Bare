@@ -109,7 +109,9 @@ int main(int argc, char **argv) {
         const char *wrong = documents_wrong(getenv("HOME"));
         say("Documents is %s", wrong ? wrong : "new");
     }
-    if (log_file == stdout || fclose(log_file) || rename(part, argv[argc - 1])) return 8;
+    if (log_file == stdout || fclose(log_file)) return 8;
+    remove(argv[argc - 1]);   /* an earlier start's: Windows renames over nothing */
+    if (rename(part, argv[argc - 1])) return 8;
     if (!bare_window(200, 100, "Home")) return 1;
     while (bare_frame()) {
         if (!strcmp(how, "crash")) { volatile int *nowhere = NULL; *nowhere = 1; }

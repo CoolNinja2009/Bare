@@ -21,7 +21,6 @@ typedef struct BareSpawnResult {
     bool started, timed_out, crashed;   /* timed_out: it was still running and got killed */
     int exit_code;
     double started_at;          /* bare__clock, right before the start */
-    long hard_faults;           /* -1 = unknown */
     bool interrupted;           /* Ctrl+C and the like: the app was killed, or not even started */
     bool perhaps_abort;         /* Windows, exit code 3: a crash if the app hadn't opened a window yet. `why` is set */
     char why[200];              /* why it didn't start, or what kind of crash */
@@ -36,6 +35,11 @@ BareSpawnResult bare_spawn(const BareSpawn *s);
  * temporary folder stays behind. Only kill -9 and its like still can do that. */
 void bare_hold_stop(void);
 void bare_release_stop(void);
+
+/* The computer's file cache (bare time --cold). bare_may_empty_cache changes nothing outside this process and asks nobody for rights.
+ * bare_empty_cache slows every program for a while: only when the user asked for it and the first one said yes. False: it failed. */
+bool bare_may_empty_cache(void);
+bool bare_empty_cache(void);
 
 char **bare_arguments(int *argc, char **argv);        /* main's, in UTF-8; never freed */
 FILE  *bare_open(const char *path, const char *mode);
