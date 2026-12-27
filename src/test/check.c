@@ -446,28 +446,14 @@ BareActResult bare__check(double wait, BareActEvents *e) {
 /* ---- the tree ------------------------------------------------------------------------------ */
 
 void bare__show_tree(void) {
-    static char line[BARE_SEEN_LINE], more[BARE_SEEN_LINE], hidden[BARE_SEEN_LINE + 100];
+    static char line[BARE_TREE_LINE];
     void *w = bare__aim_window();
     BareContext *ctx = w ? bare__window_ctx(w) : NULL;
     BareSeenList l = bare__inspect(ctx, k.all);
     bare__test_line("tree");
     if (!l.count) bare__test_line("  (%s)", w ? "nothing" : bare__aim_no_window_short());
     for (int i = 0; i < l.count; i++) {
-        const BareSeen *s = &l.at[i];
-        bare__sight_mark(ctx, &l, i, hidden, sizeof hidden);
-        if (bare__seen_listed(s)) {
-            bare__seen_print(&l, i, true, line, sizeof line);
-            bare__seen_hint(&l, i, more, sizeof more);
-            bare__test_line("  %s%s%s", line, hidden, more);
-            continue;
-        }
-        /* In brackets, as no target can mean it: only the source says what it is. */
-        size_t in = 0;
-        for (int p = s->parent; p >= 0 && in + 3 < sizeof more; p = l.at[p].parent) more[in++] = ' ', more[in++] = ' ';
-        more[in] = 0;
-        const char *file = s->file ? s->file : "?";
-        for (const char *c = file; *c; c++) if (*c == '/' || *c == '\\') file = c + 1;
-        const char *place = strrchr(printed(&l, i), '[');
-        bare__test_line("  %s(box) %s   from %s:%d%s", more, place ? place : "", file, s->line, hidden);
+        bare__tree_line(ctx, &l, i, k.all, line, sizeof line);
+        bare__test_line("  %s", line);
     }
 }

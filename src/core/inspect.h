@@ -27,6 +27,10 @@ typedef struct BareSeen {
     float       now, min, max;
     const char *file; int line;     /* where the app declared it */
     int         hit;                /* index in ctx->hits */
+    /* Mistakes in the layout. Only in a list of all elements: */
+    float       shown;              /* the part of it, 0..1, that nothing cuts off. What a scroll box can bring into view counts */
+    bool        cut_text;           /* letters are missing: an ellipsis, .max_lines, or a narrower box that clips it */
+    float       overflow;           /* how far what is in it sticks out, 0 = not */
 } BareSeen;
 typedef struct BareSeenList { const BareSeen *at; int count; } BareSeenList;
 

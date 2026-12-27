@@ -125,6 +125,59 @@ void bare__sight_mark(const BareContext *ctx, const BareSeenList *l, int i, char
     snprintf(out, size, "%s%s", why ? "   ! " : "", why ? why : "");
 }
 
+/* Bare's own scrollbar that is hidden now, a box that only makes room, and the layers of one thing (the track of a slider under what fills it)
+ * are as they should be. That is only for boxes that no target can mean. */
+static bool on_purpose(const BareContext *ctx, const BareSeenList *l, int i, bool same_thing) {
+    const BareSeen *s = &l->at[i];
+    if (bare__seen_listed(s)) return false;
+    if (s->own) return true;
+    const BareElem *e = &ctx->elems[s->hit];
+    if (e->opacity < 0.01f || e->text) return false;
+    if (!(s->rect.w > 0 && s->rect.h > 0)) return e->first_child < 0;
+    if (!same_thing) return false;
+    int thing = s->parent, by = cover_of(ctx, s->hit, s->visible);
+    while (thing >= 0 && !bare__seen_listed(&l->at[thing])) thing = l->at[thing].parent;
+    while (by >= 0 && thing >= 0 && by != l->at[thing].hit) by = ctx->elems[by].parent;
+    return by >= 0 && thing >= 0;
+}
+
+/* What is wrong with where it is, for a list of all elements. size: BARE_SEEN_LINE + 100 holds them all. */
+static void layout_marks(const BareContext *ctx, const BareSeenList *l, int i, char *out, size_t size) {
+    const BareSeen *s = &l->at[i];
+    const char *why = bare__unseen(ctx, l, i, true);
+    bool covered = why && !strncmp(why, "covered", 7);
+    int n = 0;
+    out[0] = 0;
+    if (why && !on_purpose(ctx, l, i, covered)) n = snprintf(out, size, "   ! %s", why);
+    if (s->cut_text) n += snprintf(out + n, size - (size_t)n, "   ! cut");
+    else if (s->shown < 1 && (!why || covered)) {
+        int percent = (int)((1 - s->shown) * 100 + 0.5f);
+        n += snprintf(out + n, size - (size_t)n, "   ! clipped %d%%", percent < 1 ? 1 : percent > 99 ? 99 : percent);
+    }
+    if (s->overflow > 0) snprintf(out + n, size - (size_t)n, "   ! overflows by %.0f px", (double)s->overflow);
+}
+
+void bare__tree_line(const BareContext *ctx, const BareSeenList *l, int i, bool all, char *out, size_t size) {
+    static char line[BARE_SEEN_LINE], more[BARE_SEEN_LINE], hidden[BARE_SEEN_LINE + 100];
+    const BareSeen *s = &l->at[i];
+    (all ? layout_marks : bare__sight_mark)(ctx, l, i, hidden, sizeof hidden);
+    if (bare__seen_listed(s)) {
+        bare__seen_print(l, i, true, line, sizeof line);
+        bare__seen_hint(l, i, more, sizeof more);
+        snprintf(out, size, "%s%s%s", line, hidden, more);
+        return;
+    }
+    /* In brackets, as no target can mean it: only the source says what it is. */
+    size_t in = 0;
+    for (int p = s->parent; p >= 0 && in + 3 < sizeof more; p = l->at[p].parent) more[in++] = ' ', more[in++] = ' ';
+    more[in] = 0;
+    const char *file = s->file ? s->file : "?";
+    for (const char *c = file; *c; c++) if (*c == '/' || *c == '\\') file = c + 1;
+    bare__seen_print(l, i, false, line, sizeof line);
+    const char *place = strrchr(line, '[');
+    snprintf(out, size, "%s(box) %s   from %s:%d%s", more, place ? place : "", file, s->line, hidden);
+}
+
 int bare__pick(const BareContext *ctx, const BareSeenList *l, const BareTarget *t, bool seen, int *out, int max) {
     int n = bare__find(l, t, out, max), count = 0;
     int *at = n > 1 ? malloc((size_t)n * sizeof *at) : NULL;

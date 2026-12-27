@@ -4,7 +4,9 @@
 #include "bare.h"
 #include "internal.h"
 #include "inspect.h"
+#include "test/run.h"
 #include "test/script.h"
+#include "test/sight.h"
 #include "test/target.h"
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +22,8 @@ static void *count_realloc(void *user, void *p, size_t old_size, size_t size) {
     return realloc(p, size);
 }
 static void count_free(void *user, void *p, size_t size) { (void)user; heap_now -= size; free(p); }
+
+void bare__test_line(const char *fmt, ...) { (void)fmt; }   /* sight.c's advice goes to a report (run.c), which these tests don't have */
 
 static void quiet(void *user, const char *message) { (void)user; (void)message; }
 
@@ -987,6 +991,185 @@ TEST(roles_have_names) {
     CHECK(!bare__role_from("box") && !bare__role_from("Button") && !bare__role_from("") && !bare__role_from(NULL));
 }
 
+/* ---- mistakes in the layout: `bare tree --all` ---- */
+
+/* The line of the tree is want. An exact line: a mark that is there by mistake fails too. */
+static bool tree_says(const char *want) {
+    static char line[BARE_TREE_LINE];
+    BareSeenList l = bare__inspect(ctx, true);
+    for (int i = 0; i < l.count; i++) {
+        bare__tree_line(ctx, &l, i, true, line, sizeof line);
+        if (!strcmp(line, want)) return true;
+    }
+    printf("       want %s\n", want);
+    for (int i = 0; i < l.count; i++) {
+        bare__tree_line(ctx, &l, i, true, line, sizeof line);
+        printf("       got  %s\n", line);
+    }
+    return false;
+}
+/* No line has a mark. */
+static bool tree_is_clean(void) {
+    static char line[BARE_TREE_LINE];
+    BareSeenList l = bare__inspect(ctx, true);
+    bool clean = l.count > 0;
+    for (int i = 0; i < l.count; i++) {
+        bare__tree_line(ctx, &l, i, true, line, sizeof line);
+        if (strstr(line, "   ! ")) { printf("       marked %s\n", line); clean = false; }
+    }
+    return clean;
+}
+static void box_at(int line, BareBox b) { bare_box_(&b, "src/app.c", line); }
+
+TEST(all_says_what_is_clipped) {
+    start(true);
+    begin();
+    bare_row(.width = 200, .height = 100, .clip = true) {
+        bare_row(.width = 200, .height = 200, .position = BARE_ABSOLUTE) {
+            box_at(12, (BareBox){ .width = 40, .height = 200 });
+            bare_box(.id = BARE_ID("whole"), .width = 40, .height = 100);
+        }
+        bare_row(.id = BARE_ID("side"), .width = 100, .height = 40, .position = BARE_ABSOLUTE, .x = 175) { bare_box(.width = 5, .height = 5); }
+        bare_box(.id = BARE_ID("edge"), .width = 100, .height = 40, .position = BARE_ABSOLUTE, .x = 100.6f, .focusable = true);   /* rounding */
+        bare_box(.id = BARE_ID("away"), .width = 100, .height = 40, .position = BARE_ABSOLUTE, .x = 300);
+    }
+    bare_button("Save", .width = 100, .height = 40, .position = BARE_ABSOLUTE, .x = 710, .y = 300);
+    end();
+    CHECK(tree_says("      (box) [0,0 40x200]   from app.c:12   ! clipped 50%"));
+    CHECK(tree_says("      box #whole [40,0 40x100]"));
+    CHECK(tree_says("    box #side [175,0 100x40]   ! clipped 75%"));
+    CHECK(tree_says("    box #edge clickable? [101,0 100x40]   ! no role"));
+    CHECK(tree_says("    box #away [300,0 100x40]   ! out of sight"));
+    CHECK(tree_says("  button \"Save\" [710,300 100x40]   ! clipped 10%"));
+    BareSeenList l = bare__inspect(ctx, false);   /* it costs time, and says nothing in the plain tree */
+    static char line[BARE_TREE_LINE];
+    for (int i = 0; i < l.count; i++) {
+        bare__tree_line(ctx, &l, i, false, line, sizeof line);
+        CHECK(!strstr(line, "clipped"));
+    }
+    stop();
+}
+
+TEST(all_says_what_is_covered) {
+    start(true);
+    begin();
+    box_at(5, (BareBox){ .width = 100, .height = 40 });
+    bare_button("Under", .width = 100, .height = 40);
+    bare_box(.id = BARE_ID("dialog"), .width = 300, .height = 80, .position = BARE_ABSOLUTE, .color = BARE_RGB(9, 9, 9));
+    bare_column(.id = BARE_ID("bar"), .y = 200, .width = 100, .height = 10, .position = BARE_ABSOLUTE) {   /* the layers of one thing */
+        box_at(7, (BareBox){ .width = 100, .height = 10, .position = BARE_ABSOLUTE, .color = BARE_RGB(9, 9, 9) });
+        box_at(8, (BareBox){ .width = 100, .height = 10, .position = BARE_ABSOLUTE, .color = BARE_RGB(90, 9, 9) });
+    }
+    end();
+    CHECK(tree_says("  (box) [0,0 100x40]   from app.c:5   ! covered by box #dialog [0,0 300x80]"));
+    CHECK(tree_says("  button \"Under\" [0,40 100x40]   ! covered by box #dialog [0,0 300x80]"));
+    CHECK(tree_says("    (box) [0,200 100x10]   from app.c:7"));
+    stop();
+}
+
+/* Is there a line that starts like this, and does it end in the mark (NULL: it has none)? */
+static bool marked(const char *start_of, const char *mark) {
+    static char line[BARE_TREE_LINE];
+    BareSeenList l = bare__inspect(ctx, true);
+    for (int i = 0; i < l.count; i++) {
+        bare__tree_line(ctx, &l, i, true, line, sizeof line);
+        const char *at = line + strspn(line, " "), *first = strstr(at, "   ! ");
+        if (strncmp(at, start_of, strlen(start_of))) continue;
+        if (mark ? first && !strcmp(first + 5, mark) : !first) return true;
+        printf("       got  %s\n", line);
+        return false;
+    }
+    printf("       no line starts with %s\n", start_of);
+    return false;
+}
+
+TEST(all_says_what_text_is_cut) {
+    start(true);
+    begin();
+    bare_column(.width = 60) {
+        bare_text("An ellipsis for this one", .nowrap = true, .ellipsis = true);
+        bare_text("Two lines are all it gets, however long it is", .max_lines = 2);
+        bare_text("Fits", .nowrap = true, .ellipsis = true, .max_lines = 1);
+        bare_text("Ends\n", .max_lines = 1);   /* nothing that a user could read is missing */
+        bare_text("This wraps into several lines", .size = 16);
+    }
+    bare_row(.width = 60, .height = 30, .clip = true) { bare_text("Wider than what clips it", .nowrap = true); }
+    bare_row(.width = 60, .height = 30, .clip = true) { bare_text("Slides", .nowrap = true, .position = BARE_ABSOLUTE, .x = 35); }
+    bare_row(.width = 60, .height = 30, .scroll = BARE_SCROLL_X) { bare_text("Longer, but it scrolls", .nowrap = true); }
+    bare_row(.width = 60, .height = 28, .clip = true) { bare_text("Room", .line_height = 2); }   /* only blank is cut off */
+    end();
+    CHECK(marked("text \"An ellipsis", "cut"));
+    CHECK(marked("text \"Two lines", "cut"));
+    CHECK(marked("text \"Fits", NULL));
+    CHECK(marked("text \"Ends", NULL));
+    CHECK(marked("text \"This wraps", NULL));
+    CHECK(marked("text \"Wider", "cut"));
+    CHECK(marked("text \"Slides", "clipped 45%"));
+    CHECK(marked("text \"Longer", NULL));
+    CHECK(marked("text \"Room", NULL));
+    stop();
+}
+
+TEST(all_says_what_overflows) {
+    start(true);
+    begin();
+    bare_open_(&(BareBox){ .dir = BARE_ROW, .width = 200, .height = 40 }, "src/app.c", 30);
+    bare_box(.width = 120, .height = 40);
+    bare_box(.width = 120, .height = 40);
+    bare_close_();
+    bare_column(.id = BARE_ID("text"), .width = 30, .height = 40) { bare_text("Unbreakable", .size = 16); }
+    bare_column(.id = BARE_ID("tall"), .width = 100, .height = 50) { bare_box(.width = 40, .height = 75); }
+    bare_column(.id = BARE_ID("near"), .width = 100, .height = 50) { bare_box(.width = 40, .height = 50.7f); }
+    end();
+    CHECK(tree_says("  (box) [0,0 200x40]   from app.c:30   ! overflows by 40 px"));
+    CHECK(tree_says("  box #tall [0,80 100x50]   ! overflows by 25 px"));
+    CHECK(tree_says("  box #near [0,130 100x50]"));
+    BareSeenList l = bare__inspect(ctx, true);
+    CHECK(l.at[only(&l, target(0, NULL, "text"))].overflow > 20);
+    stop();
+}
+
+TEST(all_sees_the_text_of_a_field) {
+    static char name[16] = "Ada", empty[16] = "";
+    for (int squeezed = 0; squeezed < 2; squeezed++) {
+        start(true);
+        begin();
+        bare_input(name, sizeof name, .label = "Name", .width = 100, .height = squeezed ? 16.0f : 40.0f);
+        bare_input(empty, sizeof empty, .placeholder = "Much longer than the field", .width = 100, .height = 40);
+        end();
+        BareSeenList l = bare__inspect(ctx, true);
+        int clipped = 0;
+        for (int i = 0; i < l.count; i++) clipped += l.at[i].shown < 1;
+        CHECK(clipped == squeezed);
+        stop();
+    }
+}
+
+/* What an app does on purpose has no mark. */
+TEST(all_marks_no_layout_that_is_fine) {
+    start(true);
+    for (int frame = 0; frame < 2; frame++) {
+        begin();
+        bare_row(.gap = 10, .pad = { 5, 5, 5, 5 }) {
+            bare_column(.width = 100, .height = 100, .scroll = BARE_SCROLL_Y) {   /* a row is half in view */
+                for (int i = 0; i < 3; i++) bare_box(.width = 80, .height = 35, .color = BARE_RGB(9, 9, 9));
+            }
+            bare_column(.width = 100, .height = 60) {
+                bare_box(.width = 20, .height = 20, .position = BARE_ABSOLUTE, .x = 90, .y = -5);   /* a badge */
+                bare_box(.width = 100, .height = 50, .offset = { 10, 20 }, .shadow = { .blur = 30, .color = BARE_RGB(0, 0, 0) });
+                bare_box(.width = 100, .height = 10, .scale = 1.5f);
+            }
+            bare_row(.width = 60, .height = 18, .align = BARE_CENTER) { bare_text("Tight", .line_height = 1.6f); }   /* its letters fit */
+            bare_box(.width = 90, .height = 90, .position = BARE_ABSOLUTE, .x = -40, .y = -40, .color = BARE_RGB(9, 9, 99));   /* a glow */
+            bare_column(.width = 50, .height = 50, .border = 3, .clip = true) { bare_box(.width = BARE_GROW, .height = BARE_GROW); }
+            bare_box(.width = 30);                                                           /* only for its room */
+        }
+        end();
+    }
+    CHECK(tree_is_clean());
+    stop();
+}
+
 int main(void) {
     RUN(prints_like_the_spec);
     RUN(prints_states_and_numbers);
@@ -1024,5 +1207,11 @@ int main(void) {
     RUN(a_mistake_is_logged_and_told);
     RUN(what_is_printed_can_be_read);
     RUN(roles_have_names);
+    RUN(all_says_what_is_clipped);
+    RUN(all_says_what_is_covered);
+    RUN(all_says_what_text_is_cut);
+    RUN(all_says_what_overflows);
+    RUN(all_sees_the_text_of_a_field);
+    RUN(all_marks_no_layout_that_is_fine);
     return test_report();
 }
