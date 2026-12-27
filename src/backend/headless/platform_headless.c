@@ -271,12 +271,12 @@ static int poll_events(BareEvent *out, void **windows, int max, double wait) {
     h.chosen = NULL;
     int n = collect(out, windows, max, wait);
     /* A real frame always takes time, and apps divide by bare_dt(). */
-    if (h.clock == h.polled) h.clock += FRAME_S;
+    if (h.clock == h.polled && !h.options.timed) h.clock += FRAME_S;
     h.polled = h.clock;
     return n;
 }
 
-static double now(void *self) { (void)self; return h.clock; }
+static double now(void *self) { (void)self; return h.options.timed ? real_seconds() : h.clock; }
 
 /* ---- windows ----------------------------------------------------------------- */
 

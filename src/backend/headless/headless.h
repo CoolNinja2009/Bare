@@ -10,7 +10,12 @@
 #define BARE_HEADLESS_W 3840
 #define BARE_HEADLESS_H 2160
 
-typedef struct BareHeadlessOptions { int width, height; float scale; bool gpu, draw_always; } BareHeadlessOptions; /* 0 = the app's */
+typedef struct BareHeadlessOptions {
+    int   width, height;   /* 0 = the app's */
+    float scale;
+    bool  gpu, draw_always;
+    bool  timed;           /* bare time: the clock is the real one, every frame is drawn and no picture of it is kept */
+} BareHeadlessOptions;
 
 /* Called by poll_events. Returns how many events it wrote. wait is poll_events' own (0 = a frame is due, < 0 = nothing is), but
  * 0 when the platform has events already: a wake, a new size, the focus. The app draws one frame after each turn.

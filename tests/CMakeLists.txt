@@ -582,4 +582,5 @@ expect #rows contains "Row 3"
 
     include(${CMAKE_CURRENT_SOURCE_DIR}/desk.cmake)
     include(${CMAKE_CURRENT_SOURCE_DIR}/gpu.cmake)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/time.cmake)
 endif()

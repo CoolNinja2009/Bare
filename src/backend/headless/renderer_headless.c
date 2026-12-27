@@ -121,7 +121,7 @@ static void keep(Picture *p, const uint32_t *px, int w, int h) {
 
 static bool is_drawn(const Picture *p, const BareDrawList *list, unsigned flags) {
     return !(flags & BARE_RENDER_RESOURCES) && list->width > 0 && list->height > 0 &&
-           (bare__headless_asked()->draw_always || p->drawn != r.asked);
+           (bare__headless_asked()->draw_always || bare__headless_asked()->timed || p->drawn != r.asked);
 }
 
 static bool render(void *self, const BareDrawList *list, unsigned flags) {
@@ -134,7 +134,7 @@ static bool render(void *self, const BareDrawList *list, unsigned flags) {
     const uint32_t *px = bare__soft_frame(r.soft, &l);
     if (draw) {
         p->drawn = r.asked;
-        if (px) keep(p, px, l.width, l.height);
+        if (px && !bare__headless_asked()->timed) keep(p, px, l.width, l.height);
     }
     for (int i = 0; i < list->op_count; i++)   /* an app may wait for its answer */
         if (list->ops[i].kind == BARE_GPU_READ) list->ops[i].as.read.done(list->ops[i].as.read.user, &(BarePixels){ 0 });
@@ -195,6 +195,7 @@ static bool gpu_render(void *self, const BareDrawList *list, unsigned flags) {
     if (!draw) return true;
     const char *why = bare__sdl3gpu_failure();
     snprintf(p->failure, sizeof p->failure, "the GPU failed: %s", why ? why : "");
+    if (!why && bare__headless_asked()->timed) { *p->failure = 0; return true; }   /* it is finished: offscreen, render waits for the GPU */
     if (!why) r.gpu.last_frame(p->target, take_frame, p);   /* it empties `failure`, unless it fails too */
     if (!*p->failure) return true;
     if (!why) snprintf(p->failure, sizeof p->failure, "the GPU failed: %s", bare__offscreen_error());

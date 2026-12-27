@@ -17,15 +17,24 @@
  *                        dialog used fails at the end, after a second start N
  *     note TEXT
  *     tree               and indented lines
- *     mark NAME SECONDS  on bare__clock
+ *     mark NAME SECONDS  on bare__clock. time only, as are the next four; all come when the first frame is finished, before `done`
+ *     unfinished WHY     in place of `mark frame`: that frame isn't what the app wants to show
+ *     disk-reads N       how often the app had waited for the disk by then, -1: unknown (faults.h)
+ *     build WHICH        release or debug: how Bare was compiled
+ *     first WHO          cpu or gpu: who draws this app's first frame in a normal start
  *     refused WHY        this computer can't run the test: --gpu without a GPU. Only `done` follows
  *     done               nothing comes after it, and the app ends */
 #pragma once
+#include <stdbool.h>
 
 struct BareContext;
 struct BareTarget;
 
 void bare__test_start(void);   /* from bare.c, before the first headless window: reads the environment and sets the driver */
+/* From bare.c, for `time`. window: bare_window and its like were called, before anything else is done. frame: a frame of `window` was
+ * drawn and is finished. The first of each counts, and the first frame ends the test. */
+void bare__test_mark(const char *name, void *window);
+void bare__test_first(bool cpu);   /* from bare.c, for `time`: who draws the first frame in a normal start */
 void bare__test_quit(void);    /* from bare_quit */
 void bare__test_refuse(const char *why);   /* from bare.c: the first window couldn't be opened, and that isn't the app's fault */
 void bare__test_watch(struct BareContext *root);   /* from bare.c, before there are others: what Bare says about the app is for the report too */

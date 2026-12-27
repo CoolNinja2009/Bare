@@ -11,6 +11,7 @@
 #include "clock.h"
 #include "desk.h"
 #include "events.h"
+#include "faults.h"
 #include "guard.h"
 #include "paths.h"
 #include "picture.h"
@@ -51,7 +52,9 @@ static struct {
     bool   said_animating, said_loading;
     bool   said_gpu, said_needs_gpu;   /* that --gpu would help; why this app can't do without it */
     bool   over;             /* `over` was written */
-    bool   tree, numbered;   /* of BARE_TEST_OPTIONS */
+    bool   tree, numbered, time;   /* of BARE_TEST_OPTIONS */
+    double window_at;        /* bare__clock; bare__test_mark */
+    bool   first_cpu;
     char   picture[BARE_PATH_BYTES];   /* how the paths of pictures start */
     bool   has_picture;
     const BareTarget *near_to;   /* bare__test_near */
@@ -409,8 +412,52 @@ static int take_turn(double wait, BareEvent *out, void **windows, int max) {
     return e.count;
 }
 
+/* ---- bare time ----------------------------------------------------------------- */
+
+/* Two whole numbers: an app may have set a locale in which 1.5 is written 1,5. */
+static void write_mark(const char *name, double at) {
+    long long us = (long long)(at * 1e6 + 0.5);
+    bare__test_line("mark %s %lld.%06lld", name, us / 1000000, us % 1000000);
+}
+
+void bare__test_first(bool cpu) { t.first_cpu = cpu; }
+
+void bare__test_mark(const char *name, void *window) {
+    double at = bare__clock();
+    if (!strcmp(name, "window")) {   /* the report isn't open yet, and nothing may take time before the frame */
+        if (t.window_at == 0) t.window_at = at;
+        return;
+    }
+    if (!t.time || t.done || !t.report) return;
+    bare__guard_take();
+    const char *why = bare__headless_needs_gpu(), *broken = bare__headless_gpu_failure(window);
+    if (broken) bare__test_line("unfinished %s", broken);
+    else if (why) bare__test_line("unfinished it needs the GPU: %s", why);
+    else if (bare__headless_used_canvas()) bare__test_line("unfinished its first frame has a canvas, which only the GPU can draw");
+    else write_mark("window", t.window_at), write_mark(name, at);
+    bare__test_line("disk-reads %ld", bare__hard_faults());
+#ifdef NDEBUG
+    bare__test_line("build release");
+#else
+    bare__test_line("build debug");
+#endif
+    bare__test_line("first %s", t.first_cpu ? "cpu" : "gpu");
+    bare__test_line("done");
+    t.done = true;
+    bare_quit_loop();
+    bare__guard_give();
+}
+
+/* Nothing but the wait: what else a test does would be in the time. An app whose window is still hidden waits for real. */
+static int time_turn(double wait) {
+    if (t.done || !t.report) bare_quit_loop();
+    else if (wait != 0) bare__headless_rest(wait < 0 ? 60 : wait);
+    return 0;
+}
+
 static int turn(void *user, double wait, BareEvent *out, void **windows, int max) {
     (void)user;
+    if (t.time) return time_turn(wait);
     bare__guard_take();
     int n = take_turn(wait, out, windows, max);
     bare__guard_give();
@@ -424,7 +471,7 @@ static bool is_option(const char *s, const char *word) {
     return !strncmp(s, word, n) && (!s[n] || s[n] == ';');
 }
 
-/* size=760x560;scale=1.5000;gpu. time is for a command that comes later. The scale is read in two parts, always with four digits
+/* size=760x560;scale=1.5000;gpu. The scale is read in two parts, always with four digits
  * after the point: an app may have set a locale in which 1.5 is written 1,5. */
 static BareHeadlessOptions read_options(const char *s, bool *all) {
     BareHeadlessOptions o = { 0 };
@@ -434,6 +481,7 @@ static BareHeadlessOptions read_options(const char *s, bool *all) {
         if (sscanf(s, "size=%dx%d", &w, &h) == 2) o.width = w, o.height = h;
         else if (sscanf(s, "scale=%d.%4d", &whole, &part) >= 1) o.scale = (float)whole + (float)part / 10000;
         else if (is_option(s, "gpu")) o.gpu = true;
+        else if (is_option(s, "time")) o.timed = t.time = true;
         else if (is_option(s, "tree")) t.tree = true;
         else if (is_option(s, "all")) *all = true;
         else if (is_option(s, "numbered")) t.numbered = true;
@@ -498,7 +546,7 @@ static void start(void) {
         t.on = true, t.over = t.begun = t.done = t.running = t.acted = t.gave_up = false, t.at = 0;
         t.said_animating = t.said_loading = t.said_gpu = t.said_needs_gpu = false;
         settle_again();
-        t.tree = t.numbered = false, t.said_count = 0, t.near_to = NULL;
+        t.tree = t.numbered = t.time = false, t.said_count = 0, t.near_to = NULL;
         memset(t.wrong, 0, sizeof t.wrong);
         t.has_picture = bare__path_env("BARE_TEST_PICTURE", t.picture, sizeof t.picture);
         bare__path_start();

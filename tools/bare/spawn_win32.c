@@ -234,8 +234,29 @@ static void watch(const BareSpawn *s, HANDLE process, BareSpawnResult *r) {
     }
 }
 
+typedef LONG (NTAPI *Set)(int what, void *in, ULONG size);
+
+bool bare_may_empty_cache(void) {
+    HANDLE token;
+    TOKEN_PRIVILEGES want = { .PrivilegeCount = 1 };
+    want.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    if (!LookupPrivilegeValueW(NULL, L"SeProfileSingleProcessPrivilege", &want.Privileges[0].Luid)) return false;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) return false;
+    /* It turns on a right that this account has already, for this process alone. Without it the call works and the error says so. */
+    bool ok = AdjustTokenPrivileges(token, FALSE, &want, 0, NULL, NULL) && GetLastError() == ERROR_SUCCESS;
+    CloseHandle(token);
+    return ok;
+}
+
+bool bare_empty_cache(void) {
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    Set set = ntdll ? (Set)(void (*)(void))GetProcAddress(ntdll, "NtSetSystemInformation") : NULL;
+    int purge_standby_list = 4;
+    return set && set(80 /* SystemMemoryListInformation */, &purge_standby_list, sizeof purge_standby_list) >= 0;
+}
+
 BareSpawnResult bare_spawn(const BareSpawn *s) {
-    BareSpawnResult r = { .hard_faults = -1 };
+    BareSpawnResult r = { 0 };
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);   /* the app inherits it: no crash dialogs */
     if (stop && WaitForSingleObject(stop, 0) == WAIT_OBJECT_0) { r.interrupted = true; return r; }
     wchar_t name[64], *path = wide(s->output);

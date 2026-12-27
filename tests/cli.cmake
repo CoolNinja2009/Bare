@@ -7,7 +7,8 @@
 #              as the last argument
 #   LAUNCH     a command that starts the tool, a list (tests/apps/launch.c)
 #   ARGS       more arguments, a list
-#   WORD       "tree" for `bare tree`. Default: test
+#   WORD       "tree" for `bare tree`, "time" for `bare time`, which takes no commands. Default: test
+#   UNPRIVILEGED  what is tested would touch the whole computer if this account may do that. Then it isn't run, and says "skipped"
 #   SAME       a file with exactly the expected output, in which APP and SCRIPT stand for their paths
 #   BLOCK      there is a file where the folder of the pictures should be
 #   FILES      files to make in WORK before, a list; one that ends in / is a folder
@@ -27,6 +28,19 @@
 #   REAL_HOME  a folder in WORK plays the user's home: every variable leads into it, and nothing in it may change. The app gets its path
 #              as the first argument
 cmake_minimum_required(VERSION 3.24)
+if(UNPRIVILEGED)
+    if(CMAKE_HOST_WIN32)
+        execute_process(COMMAND "$ENV{SystemRoot}/System32/whoami.exe" /priv OUTPUT_VARIABLE rights RESULT_VARIABLE bad)
+        string(REGEX MATCH "SeProfileSingleProcessPrivilege" may "${rights}")
+    else()
+        execute_process(COMMAND id -u OUTPUT_VARIABLE rights RESULT_VARIABLE bad OUTPUT_STRIP_TRAILING_WHITESPACE)
+        string(REGEX MATCH "^0$" may "${rights}")
+    endif()
+    if(bad OR may)   # also when it isn't known
+        message("skipped: this account could really empty the computer's file cache")
+        return()
+    endif()
+endif()
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}/tmp ü")
 foreach(name TMP TEMP TMPDIR)
@@ -90,6 +104,8 @@ if(TRICKY)
     endforeach()
 elseif(SCRIPT)
     execute_process(COMMAND ${LAUNCH} "${BARE}" ${WORD} "${APP}" "${SCRIPT}" ${ARGS} ${out})
+elseif(WORD STREQUAL "time")
+    execute_process(COMMAND "${BARE}" time "${APP}" ${ARGS} ${out})
 elseif(APP)
     execute_process(COMMAND ${LAUNCH} "${BARE}" ${WORD} "${APP}" -c "${DO}" ${ARGS} ${out})
 else()

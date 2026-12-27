@@ -9,6 +9,12 @@ typedef struct BareReport {
     int   running;     /* the command that was started and has no result; 0 = none */
     int   failed;      /* commands that failed */
     const char *refused;   /* why this computer can't run the test, up to the \n; NULL: it can */
+    /* bare time. On bare__clock, 0 = it never came */
+    double window_at, frame_at;
+    long disk_reads;           /* until then; -1: unknown */
+    const char *unfinished;    /* why the first frame doesn't count, up to the \n; NULL: it does */
+    bool debug;                /* Bare was built without optimization */
+    bool first_cpu;            /* in a normal start the CPU draws this app's first frame */
 } BareReport;
 
 BareReport bare_report_load(const char *path);     /* free with bare_report_free */
