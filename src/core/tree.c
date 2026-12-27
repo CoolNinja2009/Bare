@@ -62,6 +62,19 @@ void bare__tree_begin(BareContext *ctx) {
     ctx->stack[ctx->depth++] = i;
 }
 
+/* Disabled this frame: what it had goes. Its focus, and the presses that went
+ * down on it or in it, so letting go doesn't click it even if it's enabled
+ * again by then. */
+static void drop_input(BareContext *ctx, BareId id) {
+    if (id == ctx->focus_id) {
+        ctx->focus_id = 0;
+        ctx->focus_kind = 0;
+    }
+    for (int s = 0; s < BARE__PRESS_COUNT; s++)
+        if (bare__chain_has(&ctx->press[s], id)) ctx->press[s].count = 0;
+    if (bare__chain_has(&ctx->press_began, id)) ctx->press_began.count = 0;
+}
+
 /* Appends an element under the innermost open container; returns its index. */
 int bare__tree_push(BareContext *ctx, const BareBox *in, const char *file, int line) {
     if (!bare__grow(&ctx->alloc, (void **)&ctx->elems, &ctx->elem_cap, ctx->elem_count + 1, sizeof *ctx->elems)) {
@@ -86,6 +99,7 @@ int bare__tree_push(BareContext *ctx, const BareBox *in, const char *file, int l
     if (e->parent >= 0) {
         BareElem *p = &ctx->elems[e->parent];
         parent_id = p->id;
+        e->disabled = p->disabled;
         /* Absolute children stay out of the sibling chain, so the flex passes
          * never see them; layout sizes and places them on their parent. */
         if (e->box.position != BARE_ABSOLUTE) {
@@ -96,8 +110,10 @@ int bare__tree_push(BareContext *ctx, const BareBox *in, const char *file, int l
         }
     }
     e->id = make_id(ctx, index, parent_id);
+    if (box->disabled) e->disabled = true;
+    if (e->disabled) drop_input(ctx, e->id);
     if (ctx->a11y_value_id && e->id == ctx->a11y_value_id && e->box.a11y.role == BARE_ROLE_SLIDER &&
-        !e->box.a11y.disabled && !e->box.a11y.read_only) {   /* a screen reader set it: the node has it now */
+        !e->disabled && !e->box.a11y.disabled && !e->box.a11y.read_only) {   /* a screen reader set it: the node has it now */
         double v = ctx->a11y_value, a = BARE__MIN(e->box.a11y.min, e->box.a11y.max);
         double z = BARE__MAX(e->box.a11y.min, e->box.a11y.max);
         e->box.a11y.now = (float)(v < a ? a : v > z ? z : v);
@@ -107,13 +123,13 @@ int bare__tree_push(BareContext *ctx, const BareBox *in, const char *file, int l
 
     /* Focus: a focusable element tells focus.c it's still there. */
     bool focused = e->id == ctx->focus_id;
-    if (box->focusable) {
+    if (box->focusable && !e->disabled) {
         e->focus = BARE__FOCUS_ABLE;
         if (focused) { ctx->focus_declared = true; ctx->focus_kind = e->focus; }
     }
 
     /* Looks apply in the same frame the state is known: hover, focus, then press on top. */
-    bool hovered = bare__chain_has(&ctx->hover, e->id);
+    bool hovered = !e->disabled && bare__chain_has(&ctx->hover, e->id);
     if (hovered) bare__apply_look(&e->box, &hover);
     if (focused) bare__apply_look(&e->box, &focus);
     if (bare__chain_has(&ctx->press[BARE__PRESS_LEFT], e->id)) bare__apply_look(&e->box, &press);
@@ -161,17 +177,19 @@ BareState bare__state_of(BareContext *ctx, int index) {
     if (index < 0) return s;
     const BareElem *e = &ctx->elems[index];
     s.id = e->id;
-    s.hovered = bare__chain_has(&ctx->hover, e->id);
-    s.pressed = bare__chain_has(&ctx->press[BARE__PRESS_LEFT], e->id);
-    s.clicked = bare__chain_has(&ctx->clicked[BARE__PRESS_LEFT], e->id);
-    s.double_clicked = s.clicked && ctx->click_count == 2;
-    s.right_clicked = bare__chain_has(&ctx->clicked[BARE__PRESS_RIGHT], e->id);
-    s.right_pressed = bare__chain_has(&ctx->press[BARE__PRESS_RIGHT], e->id);
-    s.middle_clicked = bare__chain_has(&ctx->clicked[BARE__PRESS_MIDDLE], e->id);
-    s.focused = e->id == ctx->focus_id;
-    if (ctx->a11y_click && e->id == ctx->a11y_click) {   /* a screen reader pressed it */
-        s.clicked = true;
-        s.double_clicked = ctx->a11y_double;
+    if (!e->disabled) {
+        s.hovered = bare__chain_has(&ctx->hover, e->id);
+        s.pressed = bare__chain_has(&ctx->press[BARE__PRESS_LEFT], e->id);
+        s.clicked = bare__chain_has(&ctx->clicked[BARE__PRESS_LEFT], e->id);
+        s.double_clicked = s.clicked && ctx->click_count == 2;
+        s.right_clicked = bare__chain_has(&ctx->clicked[BARE__PRESS_RIGHT], e->id);
+        s.right_pressed = bare__chain_has(&ctx->press[BARE__PRESS_RIGHT], e->id);
+        s.middle_clicked = bare__chain_has(&ctx->clicked[BARE__PRESS_MIDDLE], e->id);
+        s.focused = e->id == ctx->focus_id;
+        if (ctx->a11y_click && e->id == ctx->a11y_click) {   /* a screen reader pressed it */
+            s.clicked = true;
+            s.double_clicked = ctx->a11y_double;
+        }
     }
     if (e->node >= 0) {
         s.rect = ctx->store.nodes[e->node].rect;   /* last frame's */
@@ -257,6 +275,20 @@ int bare_close_(void) {
         ctx->depth--;
     }
     return 0;
+}
+
+bool bare__disabled_here(const BareContext *ctx) {
+    return ctx && ctx->depth > 0 && ctx->elems[ctx->stack[ctx->depth - 1]].disabled;
+}
+
+/* On the pushed element, not through the widget's options: there .disabled and
+ * .opacity may still sit in a style. Only the widget itself is dimmed, never the
+ * box that disabled it, so a widget in a disabled panel isn't dimmed twice. */
+void bare__dim_disabled(BareContext *ctx) {
+    if (!ctx || !ctx->in_frame || ctx->overflow || !bare__disabled_here(ctx)) return;
+    BareElem *e = &ctx->elems[ctx->stack[ctx->depth - 1]];
+    e->box.opacity *= 0.5f;
+    e->opacity *= 0.5f;
 }
 
 BareState bare_this(void) {

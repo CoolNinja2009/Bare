@@ -6,7 +6,8 @@
  * release, the elements in both that chain and the one under the mouse now
  * are clicked (the DOM's rule: a click goes to the nearest common ancestor of
  * the down and up targets, and bubbles). So pressing a button's icon presses
- * the button, and dragging off and back on still clicks it. */
+ * the button, and dragging off and back on still clicks it. A disabled element
+ * swallows both ends: its chain is empty, so its ancestors don't click either. */
 #include "internal.h"
 #include <string.h>
 
@@ -15,9 +16,9 @@ static int press_slot(int button) {
          : button == BARE_MOUSE_MIDDLE ? BARE__PRESS_MIDDLE : -1;
 }
 
-static void chain_at(const BareContext *ctx, BareVec2 p, BareChain *out) {
-    int i = bare__hit_find(ctx, p);
-    if (i >= 0) bare__hit_chain(ctx, i, out);
+/* What a button at hit i (-1: nothing) goes to. */
+static void click_chain(const BareContext *ctx, int i, BareChain *out) {
+    if (i >= 0 && !ctx->hits[i].disabled) bare__hit_chain(ctx, i, out);
     else out->count = 0;
 }
 
@@ -53,8 +54,7 @@ static void button(BareContext *ctx, int b, bool down, BareVec2 p, double t) {
     if (down) {
         ctx->held[s] = true;
         int i = bare__hit_find(ctx, p);
-        if (i >= 0) bare__hit_chain(ctx, i, &ctx->press[s]);
-        else ctx->press[s].count = 0;
+        click_chain(ctx, i, &ctx->press[s]);
         if (s == BARE__PRESS_LEFT) {
             count_click(ctx, p, t);
             ctx->press_began = ctx->press[s];
@@ -66,7 +66,7 @@ static void button(BareContext *ctx, int b, bool down, BareVec2 p, double t) {
     if (s == BARE__PRESS_LEFT) ctx->drag_id = 0;
     if (!ctx->held[s]) return;   /* the press started outside the window */
     BareChain now;
-    chain_at(ctx, p, &now);
+    click_chain(ctx, bare__hit_find(ctx, p), &now);
     BareChain *out = &ctx->clicked[s];
     for (int i = 0; i < ctx->press[s].count; i++) {
         BareId id = ctx->press[s].ids[i];
@@ -126,7 +126,9 @@ void bare_ctx_event(BareContext *ctx, const BareEvent *e) {
 void bare__input_begin(BareContext *ctx) {
     ctx->cursor = BARE_CURSOR_DEFAULT;
     ctx->hover.count = 0;
-    if (ctx->mouse_in) chain_at(ctx, ctx->mouse, &ctx->hover);
+    /* Disabled elements are in it too (tree.c skips them): their ancestors are hovered. */
+    int i = ctx->mouse_in ? bare__hit_find(ctx, ctx->mouse) : -1;
+    if (i >= 0) bare__hit_chain(ctx, i, &ctx->hover);
     ctx->hover_top = ctx->hover.count ? ctx->hover.ids[0] : 0;
 }
 

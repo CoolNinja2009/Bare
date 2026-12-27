@@ -1165,6 +1165,8 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
     v->self = id;
     BareId mm = in->minimap ? bare__hash_str(id, "bare.editor.minimap") : 0;
     BareId ov = in->overview ? bare__hash_str(id, "bare.editor.overview") : 0;
+    bool off = ctx->elems[oi].disabled;
+    if (off && bare_editor_focused(doc)) bare__focus_set(ctx, 0, 0);   /* before its keys run below */
     if (ctx->focus_id == id) bare__focus_set(ctx, v->area, ctx->focus_how);   /* bare_focus / bare_edit by the editor's id */
     int an = bare__store_find(ctx, v->area);
     BareNode *node = an >= 0 ? &ctx->store.nodes[an] : NULL;
@@ -1252,7 +1254,7 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
     /* Escape in a bar field closes the bar and comes back to the text. */
     bool in_bar = ctx->focus_id && (ctx->focus_id == v->find_field || ctx->focus_id == v->replace_field ||
                                     ctx->focus_id == v->goto_field);
-    if (v->was_in_bar && !ctx->focus_id && ctx->key_down[BARE_KEY_ESCAPE]) {
+    if (v->was_in_bar && !off && !ctx->focus_id && ctx->key_down[BARE_KEY_ESCAPE]) {
         close_bars(w);
         bare__focus_set(ctx, v->area, 3);
         focused = true;
@@ -1322,7 +1324,7 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
     }
     int ai = bare__tree_push(ctx, &area, file, line);
     if (ai >= 0) {
-        ctx->elems[ai].focus = kind;
+        ctx->elems[ai].focus = off ? 0 : kind;
         if (ctx->focus_id == v->area) ctx->focus_kind = kind;   /* the push made it a plain focusable box */
         if (ctx->depth < BARE__MAX_DEPTH) ctx->stack[ctx->depth++] = ai;
         float vis_h = node && node->view.y > 0 ? node->view.y : 1200;

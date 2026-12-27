@@ -291,7 +291,8 @@ typedef struct BareA11y {
     const char *status;         /* a passing state read after the name: "Sorted ascending", "Copying" */
     bool selected;              /* list items, rows, tabs, tree items */
     bool checked, mixed;        /* check boxes, radio buttons, toggle buttons and menu items */
-    bool disabled;
+    bool disabled;              /* only tells a screen reader: the mouse and keys still work. BareBox.disabled is
+                                   what an app wants (it says this too) */
     bool read_only;
     bool multiple;              /* a list, table or tree where several items can be selected */
     bool focused;               /* keyboard focus is here, for apps that move focus themselves (a file list's
@@ -894,6 +895,9 @@ typedef struct BareBox {
     BareCursor cursor;
     bool focusable;             /* takes keyboard focus: a click or Tab / Shift+Tab moves it here (see bare_focus) */
     bool passthrough;           /* the mouse goes through it (CSS pointer-events: none); children still get it */
+    bool disabled;              /* it and everything in it take no mouse, keys or focus, and a click on it goes nowhere:
+                                   not to what is under it, not to its parents. The wheel still scrolls. Bare's
+                                   widgets draw at half opacity; a box of yours gets the look you give it */
     bool window_drag;           /* frameless windows: dragging here moves the window, double-click maximises
                                    (CSS app-region: drag). Children that react to the mouse (a hover or press
                                    look, a cursor, focusable) stay clickable */

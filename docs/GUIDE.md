@@ -482,6 +482,18 @@ A look field left at 0 means "unchanged" (`BARE_ZERO` for a real zero). The pres
   Its children still get the mouse.
 - Rounded corners count: the mouse in the empty corner of a round button misses it.
 
+**Disabled** (`disabled`, and `<fieldset disabled>`): `.disabled = true` turns off a box and everything in it.
+
+```c
+if (bare_button("Save", .disabled = !name[0]).clicked) save();
+bare_column(.disabled = busy, .gap = 8) { bare_input(name, sizeof name); bare_checkbox("Wrap", &wrap); }
+```
+
+It gets no hover, press, click, keys or focus (it loses the focus it had), and screen readers say so. It still covers
+what is under it, and a click on it doesn't reach its parents either. The wheel still scrolls. Bare's widgets draw at
+half opacity; give a box of your own the look you want. `bare_input` takes it from a box around it, as above, or from
+its `.style`.
+
 **Keys:** `bare_key_down(BARE_KEY_SHIFT)` is true while held; `bare_key_pressed(BARE_KEY_S)` is true in the frame it
 goes down (and again on auto-repeat, like `keydown`). Letters follow the user's keyboard layout. A shortcut:
 

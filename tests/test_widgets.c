@@ -159,6 +159,112 @@ TEST(list_item_selection_follows_clicks) {
     reset();
 }
 
+/* ---- .disabled ------------------------------------------------------------- */
+
+TEST(disabled_button_ignores_space) {
+    for (int off = 0; off < 2; off++) {
+        for (int frame = 0; frame < 3; frame++) {
+            begin();
+            BareState s = bare_button("Save", .id = BARE_ID("button"), .disabled = off && frame > 0);
+            end();
+            CHECK(s.clicked == (frame == 2 && !off));
+            if (frame == 0) bare_focus(bare_id("button"));
+            if (frame == 1) key(BARE_KEY_SPACE);
+        }
+        reset();
+    }
+}
+
+static char text[32];
+
+static BareState name_field(bool off) {
+    BareState s = { 0 };
+    begin();
+    bare_column(.disabled = off) s = bare_input(text, sizeof text, .id = BARE_ID("name"), .width = 200);
+    end();
+    return s;
+}
+
+static void type(const char *s) {
+    BareEvent e = { .kind = BARE_EVENT_TEXT };
+    e.as.text.utf8 = s;
+    e.as.text.len = (int)strlen(s);
+    bare_ctx_event(ctx, &e);
+}
+
+TEST(disabled_input_ignores_text) {
+    memcpy(text, "Ada", 4);
+    name_field(false);
+    click(50, 15);
+    type("!");
+    BareState s = name_field(false);
+    CHECK(s.focused && !strcmp(text, "Ada!"));
+    type("?");                       /* typed before the frame that disables it */
+    s = name_field(true);
+    CHECK(!s.focused && !s.changed && !strcmp(text, "Ada!"));
+    click(50, 15);
+    type("?");
+    s = name_field(true);
+    CHECK(!s.focused && !s.hovered && !strcmp(text, "Ada!"));
+    CHECK(bare_focused() == 0);
+    CHECK(bare_ctx_text_input(ctx, NULL) == BARE_TEXT_INPUT_NONE);
+    bare_ctx_a11y_act(ctx, bare_id("name"), BARE_A11Y_SET_TEXT, "Eve");
+    name_field(true);
+    CHECK(!strcmp(text, "Ada!"));
+    reset();
+}
+
+static float opacity_of(const char *id) {
+    for (int i = 0; i < ctx->elem_count; i++)
+        if (ctx->elems[i].id == bare_id(id)) return ctx->elems[i].opacity;
+    return -1;
+}
+
+/* All five widgets, each disabled by itself (the field by its style) or by the panel around them. */
+static void all(bool panel, bool each, float opacity) {
+    static const BareBox off = { .disabled = true };
+    begin();
+    bare_column(.disabled = panel) {
+        bare_button("Save", .id = BARE_ID("button"), .disabled = each, .opacity = opacity);
+        bare_checkbox("Wrap", &check, .id = BARE_ID("check"), .disabled = each, .opacity = opacity);
+        bare_slider(&value, 0, 100, .id = BARE_ID("slider"), .disabled = each, .opacity = opacity);
+        bare_list_item("One", false, .id = BARE_ID("item"), .disabled = each, .opacity = opacity);
+        bare_input(text, sizeof text, .id = BARE_ID("name"), .style = each ? &off : NULL);
+    }
+    end();
+}
+
+TEST(disabled_widgets_are_dimmed_once) {
+    static const char *const ids[] = { "button", "check", "slider", "item", "name" };
+    for (int how = 0; how < 4; how++) {   /* bit 0: the panel, bit 1: each widget */
+        all(how & 1, (how & 2) != 0, 0);
+        for (int i = 0; i < 5; i++) CHECK_NEAR(opacity_of(ids[i]), how ? 0.5f : 1.0f, 1e-6);
+        reset();
+    }
+    all(true, true, 0.4f);                /* the app's own opacity still applies */
+    for (int i = 0; i < 4; i++) CHECK_NEAR(opacity_of(ids[i]), 0.2f, 1e-6);
+    reset();
+}
+
+TEST(disabled_widgets_keep_their_values) {
+    check = false;
+    value = 50;
+    all(true, false, 0);
+    BareRect r;
+    const char *const ids[] = { "check", "slider" };
+    for (int i = 0; i < 2; i++) {
+        CHECK(bare_ctx_rect(ctx, bare_id(ids[i]), &r));
+        click(r.x + 12, r.y + r.h / 2);
+        key(BARE_KEY_RIGHT);              /* over the slider the arrows would move it */
+        all(true, false, 0);
+        CHECK(!check && value == 50);
+    }
+    bare_ctx_a11y_set_value(ctx, bare_id("slider"), 80);
+    all(true, false, 0);
+    CHECK(value == 50);
+    reset();
+}
+
 int main(void) {
     RUN(button_click_returns_true_once);
     RUN(button_is_pressed_by_enter_and_space_when_focused);
@@ -166,5 +272,9 @@ int main(void) {
     RUN(slider_maps_the_mouse_and_clamps);
     RUN(slider_takes_arrow_keys_when_focused);
     RUN(list_item_selection_follows_clicks);
+    RUN(disabled_button_ignores_space);
+    RUN(disabled_input_ignores_text);
+    RUN(disabled_widgets_are_dimmed_once);
+    RUN(disabled_widgets_keep_their_values);
     return test_report();
 }

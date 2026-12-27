@@ -276,7 +276,8 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
     uint8_t kind = BARE__FOCUS_ABLE | BARE__FOCUS_FIELD | (in->multiline ? 0 : BARE__FOCUS_LINE) |
                    (in->multiline && in->tabs ? BARE__FOCUS_TABS : 0) |
                    (!in->multiline && in->keep_tab ? BARE__FOCUS_KEEP_TAB : 0);
-    fe->focus = kind;
+    bool disabled = fe->disabled;
+    fe->focus = disabled ? 0 : kind;
     fe->a11y_password = in->password;
     if (focused) ctx->focus_kind = kind;
     fe->no_bars = !in->multiline;
@@ -285,7 +286,10 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
         float size = st.size > 0 ? st.size : 16.0f, lh = size * (st.line_height > 0 ? st.line_height : 1.3f);
         fe->box.height = (float)(in->lines > 0 ? in->lines : 4) * lh + fe->box.pad.top + fe->box.pad.bottom;
     }
-    if (ctx->depth < BARE__MAX_DEPTH) ctx->stack[ctx->depth++] = fi;
+    if (ctx->depth < BARE__MAX_DEPTH) {
+        ctx->stack[ctx->depth++] = fi;
+        bare__dim_disabled(ctx);
+    }
 
     /* Retained editing state, made when it first gets focus. */
     BareNode *node = fe->node >= 0 ? &ctx->store.nodes[fe->node] : NULL;
@@ -346,7 +350,7 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
         }
     }
     /* A screen reader set the text (UI Automation's Value pattern). */
-    if (ctx->a11y_text_id == id && ctx->a11y_text && !in->read_only) {
+    if (ctx->a11y_text_id == id && ctx->a11y_text && !in->read_only && !disabled) {
         int n = (int)strlen(ctx->a11y_text);
         if (n > cap - 1) n = cap - 1;
         while (n > 0 && (ctx->a11y_text[n] & 0xC0) == 0x80) n--;   /* not inside a UTF-8 sequence */
@@ -357,7 +361,7 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
         ctx->a11y_text_id = 0;
     }
     /* A screen reader moved the caret (UI Automation's Text pattern): whole UTF-8 characters only. */
-    if (ctx->a11y_sel_id == id && ed) {
+    if (ctx->a11y_sel_id == id && ed && !disabled) {
         int a = ctx->a11y_sel_anchor < 0 ? 0 : ctx->a11y_sel_anchor > e.len ? e.len : ctx->a11y_sel_anchor;
         int c = ctx->a11y_sel_caret < 0 ? 0 : ctx->a11y_sel_caret > e.len ? e.len : ctx->a11y_sel_caret;
         while (a > 0 && (buf[a] & 0xC0) == 0x80) a--;

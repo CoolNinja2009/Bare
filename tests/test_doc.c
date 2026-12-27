@@ -558,6 +558,38 @@ TEST(the_editor_types_where_it_is_clicked) {
     bare_doc_free(d);
 }
 
+static BareState frame_off(BareDoc *d, bool off) {
+    now += 0.02;
+    bare_ctx_begin(ctx, 400, 300, 1.0f, now);
+    BareState s = { 0 };
+    bare_column(.width = BARE_GROW, .height = BARE_GROW, .disabled = off)
+        s = bare_editor(d, .id = BARE_ID("editor"), .style = &flat, .font = font, .size = 10);
+    last = bare_ctx_end(ctx, &again);
+    return s;
+}
+
+TEST(a_disabled_editor_takes_no_mouse_keys_or_focus) {
+    fresh();
+    BareDoc *d = doc_of("hello");
+    frame_off(d, false);
+    frame_off(d, false);
+    click(10, 10);
+    CHECK(frame_off(d, false).focused);
+    type("-");                      /* typed before the frame that disables it */
+    BareState s = frame_off(d, true);
+    CHECK(!s.focused && !s.changed && text_is(d, "hello"));
+    click(10, 10);
+    type("-");
+    key(BARE_KEY_DELETE, 0);
+    s = frame_off(d, true);
+    CHECK(!s.focused && !s.hovered && text_is(d, "hello") && bare_focused() == 0);
+    bare_focus(bare_id("editor"));  /* by the app: refused when it is declared */
+    type("-");
+    frame_off(d, true);
+    CHECK(bare_focused() == 0 && text_is(d, "hello"));
+    bare_doc_free(d);
+}
+
 TEST(only_the_lines_on_screen_are_declared) {
     fresh();
     char *s = malloc(200000 * 4);
@@ -836,6 +868,7 @@ int main(void) {
     RUN(a_finder_finds_and_replaces_without_a_frame);
     RUN(replace_all_is_all_or_nothing);
     RUN(the_editor_types_where_it_is_clicked);
+    RUN(a_disabled_editor_takes_no_mouse_keys_or_focus);
     RUN(only_the_lines_on_screen_are_declared);
     RUN(wrapped_lines_take_rows_and_down_walks_them);
     RUN(spans_get_the_line_number_and_win_over_highlight);

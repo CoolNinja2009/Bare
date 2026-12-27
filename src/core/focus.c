@@ -221,7 +221,7 @@ void bare__focus_end(BareContext *ctx) {
 void bare__focus_press(BareContext *ctx, int hit) {
     if (hit >= 0 && ctx->hits[hit].bar) return;   /* scrollbars don't take focus */
     BareId to = 0;
-    for (int i = hit; i >= 0; i = ctx->hits[i].parent) {
+    for (int i = hit; i >= 0 && !ctx->hits[hit].disabled; i = ctx->hits[i].parent) {   /* disabled: nor its parents */
         if (ctx->hits[i].focus & BARE__FOCUS_ABLE) { to = ctx->hits[i].id; break; }
     }
     if (to != ctx->focus_id) {

@@ -4,8 +4,12 @@
  * Every widget takes a BareBox of options: .style replaces the theme's look,
  * and any field set on the call overrides that style (as for any element).
  * All are focusable: Tab reaches them, Space (and Enter for buttons) presses
- * them, a slider takes the arrow keys. */
+ * them, a slider takes the arrow keys.
+ *
+ * One exception to "public": a disabled widget is drawn dimmed also when only
+ * something around it is disabled, which bare.h doesn't tell (internal.h does). */
 #include "bare.h"
+#include "internal.h"
 #include <string.h>
 
 static BareBox with_style(const BareBox *box, const BareBox *fallback) {
@@ -13,6 +17,11 @@ static BareBox with_style(const BareBox *box, const BareBox *fallback) {
     if (!b.style) b.style = fallback;
     b.focusable = true;
     return b;
+}
+
+static void open_widget(const BareBox *b, const char *file, int line) {
+    bare_open_(b, file, line);
+    bare__dim_disabled(bare_ctx_current());
 }
 
 static bool activated(BareState s, bool enter) {
@@ -28,7 +37,7 @@ BareState bare_button_(const char *label, const BareBox *box, const char *file, 
     if (!b.a11y.role) b.a11y.role = BARE_ROLE_BUTTON;
     BareState s;
     memset(&s, 0, sizeof s);
-    bare_open_(&b, file, line);
+    open_widget(&b, file, line);
     bare_text(label ? label : "", .style = &t->body, .nowrap = true);
     s = bare_this();
     bare_close_();
@@ -48,7 +57,7 @@ bool bare_checkbox_(const char *label, bool *value, const BareBox *box, const ch
     if (!b.a11y.role) b.a11y.role = BARE_ROLE_CHECKBOX;
     if (!b.a11y.label) b.a11y.label = label ? label : "";   /* not the tick's glyph */
     b.a11y.checked = on;
-    bare_open_(&b, file, line);
+    open_widget(&b, file, line);
     {
         BareState s = bare_this();
         if (s.clicked || activated(s, false)) {
@@ -91,7 +100,7 @@ bool bare_slider_(float *value, float lo, float hi, const BareBox *box, const ch
     b.a11y.min = lo;
     b.a11y.max = hi;
     float span = hi - lo;
-    bare_open_(&b, file, line);
+    open_widget(&b, file, line);
     {
         BareState s = bare_this();
         /* Pressed: the knob follows the mouse, even outside the slider (the
@@ -151,7 +160,7 @@ BareState bare_list_item_(const char *label, bool selected, const BareBox *box, 
         if (!b.hover.color.a) { c.a = 62; b.hover.color = c; }
     }
     BareState s;
-    bare_open_(&b, file, line);
+    open_widget(&b, file, line);
     bare_text(label ? label : "", .style = &t->body, .weight = selected ? BARE_SEMIBOLD : 0, .nowrap = true,
               .ellipsis = true);
     s = bare_this();

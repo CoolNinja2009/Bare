@@ -403,6 +403,184 @@ TEST(window_drag_areas_skip_what_reacts_to_the_mouse) {
     reset();
 }
 
+/* ---- .disabled ------------------------------------------------------------- */
+
+/* A focusable card (200x100 at 0,0) with a focusable 100x40 button at its top left. */
+typedef struct Card { BareState card, button; } Card;
+
+static Card card(bool card_off, bool button_off) {
+    Card c;
+    memset(&c, 0, sizeof c);
+    begin();
+    bare_column(.id = BARE_ID("card"), .width = 200, .height = 100, .focusable = true, .disabled = card_off) {
+        c.card = bare_this();
+        c.button = bare_box(.id = BARE_ID("button"), .width = 100, .height = 40, .focusable = true,
+                            .disabled = button_off, .cursor = BARE_CURSOR_HAND, .color = BARE_WHITE,
+                            .hover = { .color = BARE_RGB(1, 0, 0) }, .press = { .color = BARE_RGB(2, 0, 0) },
+                            .focus = { .color = BARE_RGB(3, 0, 0) });
+    }
+    end();
+    return c;
+}
+
+TEST(disabled_gets_no_click) {
+    static const int buttons[] = { BARE_MOUSE_LEFT, BARE_MOUSE_RIGHT, BARE_MOUSE_MIDDLE };
+    for (int i = 0; i < 3; i++) {
+        card(false, true);
+        move(50, 20);
+        button(buttons[i], true, 50, 20);
+        Card c = card(false, true);
+        CHECK(!c.button.hovered && !c.button.pressed && !c.button.right_pressed);
+        CHECK(ctx->elems[2].box.color.r == 255);   /* no look either */
+        CHECK(bare_ctx_cursor(ctx) == BARE_CURSOR_DEFAULT);
+        button(buttons[i], false, 50, 20);
+        c = card(false, true);
+        CHECK(!c.button.clicked && !c.button.right_clicked && !c.button.middle_clicked);
+        reset();
+    }
+}
+
+static Ui covered(void) {
+    Ui u;
+    memset(&u, 0, sizeof u);
+    begin();
+    bare_stack(.width = 100, .height = 100) {
+        u.under = bare_box(.width = 100, .height = 100);
+        u.over = bare_box(.width = 100, .height = 100, .disabled = true);
+    }
+    end();
+    return u;
+}
+
+TEST(disabled_blocks_below) {
+    covered();
+    move(50, 50);
+    button(BARE_MOUSE_LEFT, true, 50, 50);
+    button(BARE_MOUSE_LEFT, false, 50, 50);
+    Ui u = covered();
+    CHECK(!u.under.clicked && !u.under.hovered && !u.over.clicked);
+    reset();
+}
+
+TEST(disabled_child_does_not_click_parent) {
+    card(false, true);
+    move(50, 20);
+    button(BARE_MOUSE_LEFT, true, 50, 20);
+    Card c = card(false, true);
+    CHECK(c.card.hovered && !c.card.pressed);
+    CHECK(bare_focused() == 0);
+    CHECK(!again);                               /* a still mouse over it costs no frames */
+    button(BARE_MOUSE_LEFT, false, 50, 20);
+    c = card(false, true);
+    CHECK(c.card.hovered && !c.card.clicked);
+    /* let go over it after a press on the card */
+    button(BARE_MOUSE_LEFT, true, 150, 80);
+    button(BARE_MOUSE_LEFT, false, 50, 20);
+    CHECK(!card(false, true).card.clicked);
+    /* the card still works beside it */
+    button(BARE_MOUSE_LEFT, true, 150, 80);
+    button(BARE_MOUSE_LEFT, false, 150, 80);
+    CHECK(card(false, true).card.clicked);
+    reset();
+}
+
+TEST(disabled_parent_disables_children) {
+    card(true, false);
+    move(50, 20);
+    button(BARE_MOUSE_LEFT, true, 50, 20);
+    button(BARE_MOUSE_LEFT, false, 50, 20);
+    Card c = card(true, false);
+    CHECK(!c.button.clicked && !c.button.hovered && !c.card.clicked && !c.card.hovered);
+    key(BARE_KEY_TAB, true, false);
+    begin();
+    CHECK(bare_key_pressed(BARE_KEY_TAB));       /* nothing to focus: the app has Tab */
+    CHECK(bare_focused() == 0);
+    end();
+    card(false, true);                           /* only the button is off: Tab stays on the card */
+    key(BARE_KEY_TAB, true, false);
+    card(false, true);
+    key(BARE_KEY_TAB, true, false);
+    card(false, true);
+    CHECK(bare_focused() == bare_id("card"));
+    reset();
+}
+
+TEST(disabled_loses_focus) {
+    card(false, false);
+    bare_focus(bare_id("button"));
+    CHECK(card(false, false).button.focused);
+    CHECK(!card(false, true).button.focused);    /* at once, the look too */
+    CHECK(ctx->elems[2].box.color.r == 255);
+    CHECK(bare_focused() != bare_id("button"));
+    CHECK(!card(false, false).button.focused);   /* and it doesn't come back */
+    bare_focus(bare_id("button"));               /* enabled and focused together works */
+    CHECK(card(false, false).button.focused);
+    reset();
+}
+
+TEST(disabled_in_the_middle_of_a_press_does_not_click) {
+    card(false, false);
+    move(50, 20);
+    button(BARE_MOUSE_LEFT, true, 50, 20);
+    CHECK(card(false, false).button.pressed);
+    CHECK(!card(false, true).button.pressed);
+    button(BARE_MOUSE_LEFT, false, 50, 20);
+    Card c = card(false, true);
+    CHECK(!c.button.clicked && !c.card.clicked);
+    /* on again before the button comes up: that press is over */
+    button(BARE_MOUSE_LEFT, true, 50, 20);
+    card(false, false);
+    button(BARE_MOUSE_LEFT, true, 50, 20);
+    card(false, true);
+    CHECK(!card(false, false).button.pressed);
+    button(BARE_MOUSE_LEFT, false, 50, 20);
+    CHECK(!card(false, false).button.clicked);
+    /* pressed and let go between frames, then declared disabled */
+    button(BARE_MOUSE_LEFT, true, 50, 20);
+    button(BARE_MOUSE_LEFT, false, 50, 20);
+    CHECK(!card(false, true).button.clicked);
+    reset();
+}
+
+static float scrolled(bool box_off, bool child_off) {
+    float y = 0;
+    begin();
+    bare_column(.width = 100, .height = 100, .scroll = BARE_SCROLL_Y, .disabled = box_off) {
+        y = bare_this().scroll.y;
+        bare_box(.width = 100, .height = 400, .disabled = child_off);
+    }
+    end();
+    return y;
+}
+
+TEST(disabled_still_scrolls) {
+    for (int box = 0; box < 2; box++) {
+        scrolled(box, !box);
+        move(50, 50);
+        BareEvent e = { .kind = BARE_EVENT_WHEEL };
+        e.as.wheel.dy = -30;
+        e.as.wheel.precise = true;
+        bare_ctx_event(ctx, &e);
+        CHECK_NEAR(scrolled(box, !box), 30, 0.01f);
+        reset();
+    }
+}
+
+TEST(disabled_comes_from_a_style) {
+    static const BareBox off = { .disabled = true }, on_top = { .style = &off, .radius = 4 };
+    begin();
+    bare_box(.id = BARE_ID("styled"), .width = 100, .height = 40, .style = &on_top);
+    end();
+    move(50, 20);
+    button(BARE_MOUSE_LEFT, true, 50, 20);
+    button(BARE_MOUSE_LEFT, false, 50, 20);
+    begin();
+    BareState s = bare_box(.id = BARE_ID("styled"), .width = 100, .height = 40, .style = &on_top);
+    end();
+    CHECK(!s.clicked && !s.hovered);
+    reset();
+}
+
 int main(void) {
     RUN(nothing_is_hovered_before_anything_was_drawn);
     RUN(hover_picks_the_topmost_and_its_ancestors);
@@ -426,5 +604,13 @@ int main(void) {
     RUN(losing_focus_releases_keys_and_buttons);
     RUN(another_frame_when_the_ui_moves_under_a_still_mouse);
     RUN(window_drag_areas_skip_what_reacts_to_the_mouse);
+    RUN(disabled_gets_no_click);
+    RUN(disabled_blocks_below);
+    RUN(disabled_child_does_not_click_parent);
+    RUN(disabled_parent_disables_children);
+    RUN(disabled_loses_focus);
+    RUN(disabled_in_the_middle_of_a_press_does_not_click);
+    RUN(disabled_still_scrolls);
+    RUN(disabled_comes_from_a_style);
     return test_report();
 }

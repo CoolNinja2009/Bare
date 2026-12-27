@@ -502,6 +502,37 @@ TEST(a_field_reports_its_caret) {
     CHECK(!strcmp(field, "C:\\Users"));   /* moving the caret never changes the text */
 }
 
+static BareState off_button;
+
+static const BareA11yTree *off_frame(bool panel) {
+    begin();
+    bare_column(.id = BARE_ID("panel"), .disabled = panel, .a11y = { .role = BARE_ROLE_GROUP })
+        off_button = bare_button("Save", .id = BARE_ID("save"), .disabled = !panel);
+    bare_button("Other", .id = BARE_ID("other"));
+    return end();
+}
+
+TEST(disabled_a11y) {
+    for (int panel = 0; panel < 2; panel++) {   /* by itself, then by what it is in */
+        reset();
+        const BareA11yTree *t = off_frame(panel);
+        CHECK(t->nodes[find(t, "save")].disabled && !t->nodes[find(t, "save")].focusable);
+        CHECK(t->nodes[find(t, "panel")].disabled == (panel == 1));
+        CHECK(!t->nodes[find(t, "other")].disabled && t->nodes[find(t, "other")].focusable);
+        bare_ctx_a11y_act(ctx, bare_id("save"), BARE_A11Y_CLICK, NULL);
+        off_frame(panel);
+        CHECK(!off_button.clicked);
+        bare_ctx_a11y_act(ctx, bare_id("save"), BARE_A11Y_DOUBLE, NULL);
+        off_frame(panel);
+        CHECK(!off_button.clicked && !off_button.double_clicked);
+        bare_ctx_a11y_act(ctx, bare_id("other"), BARE_A11Y_SET_FOCUS, NULL);
+        off_frame(panel);
+        bare_ctx_a11y_act(ctx, bare_id("save"), BARE_A11Y_SET_FOCUS, NULL);
+        off_frame(panel);
+        CHECK(bare_focused() == bare_id("other"));   /* focus isn't taken from where it was */
+    }
+}
+
 int main(void) {
     RUN(names_roles_and_structure);
     RUN(offscreen_rows_in_a_scrolled_list);
@@ -519,6 +550,7 @@ int main(void) {
     RUN(a_focus_ring_for_the_keyboard);
     RUN(a_dialog_keeps_tab_inside);
     RUN(a_field_reports_its_caret);
+    RUN(disabled_a11y);
     reset();
     return test_report();
 }

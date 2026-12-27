@@ -259,6 +259,7 @@ typedef struct BareElem {
     int32_t     bar[2];             /* element index of its x / y rail, 0 = none */
     float       content[2];         /* content size per axis, padding included (layout) */
     uint8_t     focus;              /* BARE__FOCUS_* */
+    bool        disabled;           /* it or an ancestor is .disabled: no mouse, keys or focus */
     bool        a11y_password;      /* a password field: its text is never read out */
     float       scroll_pad;         /* added to the content (a text field's caret past the last glyph) */
     bool        no_bars;            /* a scroll box without scrollbars (single-line fields) */
@@ -373,6 +374,7 @@ typedef struct BareHit {
     float    radius;
     BareRect clip;              /* intersection of clipping ancestors */
     bool     passthrough;
+    bool     disabled;          /* it or an ancestor: takes the hit and does nothing with it */
     uint8_t  scroll;            /* BareScroll */
     uint8_t  bar;               /* 1 / 2: the x / y scrollbar rail of its parent */
     uint8_t  focus;             /* BARE__FOCUS_* */
@@ -581,6 +583,8 @@ void bare__apply_look(BareBox *b, const BareLook *l);
 int  bare__tree_push(BareContext *ctx, const BareBox *box, const char *file, int line);
 int  bare__text_push(BareContext *ctx, const char *str, int len, const BareTextStyle *style, const char *file, int line);
 BareState bare__state_of(BareContext *ctx, int index);
+bool bare__disabled_here(const BareContext *ctx);   /* the open container is disabled, by itself or an ancestor */
+void bare__dim_disabled(BareContext *ctx);          /* Bare's widgets, just opened: half opacity when disabled */
 void bare__tree_begin(BareContext *ctx);
 void bare__tree_end(BareContext *ctx);
 

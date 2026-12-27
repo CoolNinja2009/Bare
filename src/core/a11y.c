@@ -277,6 +277,7 @@ const BareA11yTree *bare_ctx_a11y_update(BareContext *ctx) {
         nd->container = -1;
         nd->role = role;
         nd->rect = r;
+        nd->disabled = e->disabled || a->disabled;
         nd->offscreen = e->opacity < 0.01f || clip_rect(r, clip[i]).w <= 0 || clip_rect(r, clip[i]).h <= 0;
         nd->name = nd->value = nd->help = nd->keys = nd->status = -1;
         nd->header = -1;
@@ -304,7 +305,6 @@ const BareA11yTree *bare_ctx_a11y_update(BareContext *ctx) {
         nd->selected = a->selected;
         nd->checked = a->checked;
         nd->mixed = a->mixed;
-        nd->disabled = a->disabled;
         nd->read_only = a->read_only;
         nd->multiple = a->multiple;
         nd->password = e->a11y_password;
@@ -315,7 +315,7 @@ const BareA11yTree *bare_ctx_a11y_update(BareContext *ctx) {
         nd->now = a->now;
         nd->min = a->min;
         nd->max = a->max;
-        nd->focusable = e->box.focusable || interactive(role);
+        nd->focusable = !e->disabled && (e->box.focusable || interactive(role));
         nd->value = str_add(ctx, b, a->value, -1);
         nd->help = str_add(ctx, b, a->help, -1);
         nd->keys = str_add(ctx, b, a->keys, -1);
@@ -437,7 +437,11 @@ void bare_ctx_a11y_act(BareContext *ctx, BareId id, BareA11yAction action, const
     switch (action) {
     case BARE_A11Y_CLICK:     ctx->a11y_click = id; ctx->a11y_double = false; break;
     case BARE_A11Y_DOUBLE:    ctx->a11y_click = id; ctx->a11y_double = true; break;
-    case BARE_A11Y_SET_FOCUS: bare__focus_set(ctx, id, 3); break;
+    case BARE_A11Y_SET_FOCUS:   /* a disabled one leaves the focus where it is */
+        for (int i = 0; i < ctx->hit_count; i++)
+            if (ctx->hits[i].id == id && ctx->hits[i].disabled) return;
+        bare__focus_set(ctx, id, 3);
+        break;
     case BARE_A11Y_SET_TEXT:
         if (copy_text(ctx, &ctx->a11y_text, &ctx->a11y_text_size, text)) ctx->a11y_text_id = id;
         break;
@@ -470,7 +474,7 @@ bool bare_a11y_value(BareId id, float *value) {
     const BareElem *e = NULL;
     if (!id && ctx->depth > 0) e = &ctx->elems[ctx->stack[ctx->depth - 1]];
     else for (int i = 0; i < ctx->elem_count && !e; i++) if (ctx->elems[i].id == id) e = &ctx->elems[i];
-    if (!e || e->id != ctx->a11y_value_id) return false;
+    if (!e || e->disabled || e->id != ctx->a11y_value_id) return false;
     if (value) *value = e->box.a11y.role == BARE_ROLE_SLIDER ? e->box.a11y.now : (float)ctx->a11y_value;
     return true;
 }
