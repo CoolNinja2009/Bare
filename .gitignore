@@ -1,6 +1,7 @@
 build/
 build-*/
-tools/
+tools/*
+!tools/bare/
 *.bmp
 
 banner.png

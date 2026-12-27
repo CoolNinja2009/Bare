@@ -446,12 +446,48 @@ TEST(loaders_say_when_they_are_busy) {
     CHECK(bare_picture_failed(none, (BarePictureOptions){ .width = 8, .height = 8 }));
 }
 
-int main(void) {
+static void set_env(const char *name, const char *value) {
 #ifdef _WIN32
-    _putenv_s("BARE_TEST", "x");
+    _putenv_s(name, value);
 #else
-    setenv("BARE_TEST", "x", 1);
+    setenv(name, value, 1);
 #endif
+}
+
+/* The driver of `bare test` (src/test/run.c), with its report compared to `want`. */
+static bool reports(const char *want, bool endless) {
+    const char *path = "test_headless_report.txt";   /* in this build's own folder */
+    remove(path);
+    set_env("BARE_TEST_REPORT", path);
+    set_env("BARE_TEST_OPTIONS", "all;size=320x240;scale=2;time");
+    bare_quit();
+    bool ok = bare_window(200, 100, "Test");
+    float scale = bare_pixel_scale(), width = bare_window_size().x, height = bare_window_size().y;
+    int frames = 0;
+    for (; ok && bare_frame() && frames < 1000; frames++) {
+        bare_continuous(endless);
+        bare_box(.width = 50, .height = 50, .color = RED);
+    }
+    bare_quit();
+    char text[256] = "";
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        text[fread(text, 1, sizeof text - 1, f)] = 0;
+        fclose(f);
+    }
+    remove(path);
+    ok = ok && frames < 1000 && scale == 2 && width == 320 && height == 240 && !strcmp(text, want);
+    if (!ok) printf("       %d frames, %gx%g at %g, report:\n%s", frames, (double)width, (double)height, (double)scale, text);
+    return ok && bare_window(200, 100, "Again") && !bare_frame();   /* opened again after the end, it ends again */
+}
+
+TEST(the_test_driver_settles_and_ends_the_app) {
+    CHECK(reports("begin\ndone\n", false));
+    CHECK(reports("begin\nnote still animating after 5 seconds\ndone\n", true));
+}
+
+int main(void) {
+    set_env("BARE_TEST", "x");
     RUN(draws_without_a_window);
     RUN(draws_only_when_asked);
     RUN(clock_is_virtual);
@@ -472,6 +508,7 @@ int main(void) {
     RUN(many_uploads_do_not_fill_it);
     RUN(clipboard_is_its_own);
     RUN(loaders_say_when_they_are_busy);
+    RUN(the_test_driver_settles_and_ends_the_app);   /* last: the driver stays */
     bare_quit();
     return test_report();
 }

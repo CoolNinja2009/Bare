@@ -7,6 +7,7 @@ set_property(CACHE BARE_BACKEND PROPERTY STRINGS SDL3)
 # not when an app pulls it in with add_subdirectory or FetchContent.
 option(BARE_BUILD_TESTS "Build the headless unit tests" ${PROJECT_IS_TOP_LEVEL})
 option(BARE_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})
+option(BARE_BUILD_CLI "Build the bare tool (bare test: runs an app with nothing on the desktop)" ${PROJECT_IS_TOP_LEVEL})
 option(BARE_BUILD_BENCH "Build the benchmarks (bench/; needs the examples)" OFF)
 option(BARE_DEFAULT_FONT "Embed the default fonts (Inter in five faces and JetBrains Mono in two, Latin subsets, ~220 KB) so text works with no setup" ON)
 
@@ -140,6 +141,7 @@ if(BARE_BACKEND STREQUAL "SDL3")
             src/backend/sdl3/see_through_mac.c
             src/backend/sdl3/see_through_win32.c
             src/backend/headless/platform_headless.c
+            src/test/run.c
             src/backend/dxbc.c
             src/backend/media_win32.c
             src/backend/record_win32.c
@@ -264,6 +266,22 @@ bare_add_shaders(bare_core OUTPUT ${PROJECT_SOURCE_DIR}/shaders/generated/denois
                  SOURCES shaders/denoise/denoise_prepass.glsl shaders/denoise/denoise_temporal.glsl
                          shaders/denoise/denoise_fix.glsl shaders/denoise/denoise_blur.glsl
                          shaders/denoise/denoise_resolve.glsl)
+
+# ---------------------------------------------------------------------------
+# The bare tool. It needs nothing of the library: it starts apps, and they do the work (src/test/run.c). The library has the target
+# name already.
+# ---------------------------------------------------------------------------
+if(BARE_BUILD_CLI)
+    add_executable(bare_cli tools/bare/main.c tools/bare/report.c tools/bare/spawn_$<IF:$<BOOL:${WIN32}>,win32,posix>.c)
+    set_target_properties(bare_cli PROPERTIES OUTPUT_NAME bare)
+    target_compile_options(bare_cli PRIVATE ${BARE_WARNINGS})
+    if(MSVC)
+        target_compile_definitions(bare_cli PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+    if(WIN32)
+        target_link_libraries(bare_cli PRIVATE user32 shell32)   # the private desktop, CommandLineToArgvW
+    endif()
+endif()
 
 # ---------------------------------------------------------------------------
 if(BARE_BUILD_TESTS)

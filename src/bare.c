@@ -7,6 +7,7 @@
 #include "place.h"
 #include "backend/uia.h"
 #include "backend/headless/headless.h"
+#include "test/run.h"
 #ifdef _WIN32
 #include "backend/contrast.h"
 #endif
@@ -353,7 +354,10 @@ static Win *window_make(const BareWindowOptions *o, bool is_main) {
 #endif
         app.platform = pick_platform();
         app.renderer = pick_renderer();
-        if (bare__headless()) bare__sound_virtual(true);   /* choose_probe may never come: BARE_WINDOW */
+        if (bare__headless()) {
+            bare__test_start();
+            bare__sound_virtual(true);   /* choose_probe may never come: BARE_WINDOW */
+        }
     }
     Win *w = calloc(1, sizeof *w);
     if (!w) return NULL;
@@ -1237,6 +1241,7 @@ void bare_quit(void) {
     bare_ctx_destroy(app.root);
     app.renderer.shutdown(NULL);   /* with every window's part of it */
     app.platform.quit();           /* and the windows */
+    bare__test_quit();
     for (int i = 0; i < MAX_WINDOWS; i++) free(app.wins[i]);
     memset(&app, 0, sizeof app);
 }

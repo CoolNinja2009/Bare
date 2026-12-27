@@ -1,0 +1,301 @@
+/* spawn_win32.c: spawn.h on Windows 10 and newer. */
+#undef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00   /* PROC_THREAD_ATTRIBUTE_JOB_LIST; MinGW's default is Windows 7 */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shellapi.h>
+#include "spawn.h"
+#include "../../src/test/clock.h"
+#include <stdlib.h>
+#include <string.h>
+#include <wctype.h>
+
+#define END_S  5.0          /* the app's time to end once the script is done */
+#define KILLED 0x62617265u  /* the exit code of what we kill, to tell it from an app that ended at that very moment */
+
+/* ---- text ------------------------------------------------------------------- */
+
+static void *need(void *p) {
+    if (!p) { fprintf(stderr, "bare: out of memory\n"); exit(2); }
+    return p;
+}
+
+static wchar_t *wide(const char *s) {   /* free it */
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    wchar_t *w = need(calloc((size_t)n + 1, sizeof *w));
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
+    return w;
+}
+
+static char *narrow(const wchar_t *w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+    char *s = need(calloc((size_t)n + 1, 1));
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, s, n, NULL, NULL);
+    return s;
+}
+
+/* What Windows says about an error, in one line. */
+static void explain(char *out, size_t cap, const char *what, DWORD error) {
+    if (error == ERROR_BAD_EXE_FORMAT) {   /* Windows' own text has a gap for the name */
+        snprintf(out, cap, "%sit isn't a program for this computer (error %lu)", what, error);
+        return;
+    }
+    wchar_t text[300] = L"";
+    FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_MAX_WIDTH_MASK,
+                   NULL, error, 0, text, 300, NULL);
+    char *s = narrow(text);
+    size_t n = strlen(s);
+    while (n && s[n - 1] == ' ') s[--n] = 0;
+    snprintf(out, cap, "%s%s (error %lu)", what, s, error);
+    free(s);
+}
+
+/* One argument, so that the app's C runtime reads back the same: backslashes count only before a quote. Returns the new end.
+ * It needs room for twice its length and 3 more. */
+static wchar_t *quote(wchar_t *to, const wchar_t *arg) {
+    *to++ = L'"';
+    for (size_t slashes = 0;; arg++) {
+        if (*arg == L'\\') { slashes++; continue; }
+        for (size_t n = *arg && *arg != L'"' ? slashes : slashes * 2; n; n--) *to++ = L'\\';
+        slashes = 0;
+        if (!*arg) break;
+        if (*arg == L'"') *to++ = L'\\';
+        *to++ = *arg;
+    }
+    *to++ = L'"';
+    return to;
+}
+
+static wchar_t *command_line(const BareSpawn *s) {
+    size_t room = strlen(s->exe) + 4;
+    for (int i = 0; i < s->arg_count; i++) room += strlen(s->args[i]) * 2 + 4;
+    wchar_t *line = need(calloc(room, sizeof *line)), *exe = wide(s->exe), *at = line;
+    /* The program's name has rules of its own: nothing in it is escaped, and a file name can't have a quote. */
+    at += swprintf(at, room, L"\"%ls\"", exe);
+    free(exe);
+    for (int i = 0; i < s->arg_count; i++) {
+        wchar_t *arg = wide(s->args[i]);
+        *at++ = L' ';
+        at = quote(at, arg);
+        free(arg);
+    }
+    return line;
+}
+
+static bool same_name(const wchar_t *a, const wchar_t *b) {   /* of "NAME=value"; case doesn't matter here */
+    while (*a != L'=' && towupper(*a) == towupper(*b)) a++, b++;
+    return *a == L'=' && *b == L'=';
+}
+
+/* This process' environment with s->env over it. */
+static wchar_t *environment(const BareSpawn *s) {
+    wchar_t **own = need(calloc((size_t)s->env_count + 1, sizeof *own)), *all = GetEnvironmentStringsW();
+    size_t room = 2;
+    for (int i = 0; i < s->env_count; i++) own[i] = wide(s->env[i]), room += wcslen(own[i]) + 1;
+    for (const wchar_t *e = all; e && *e; e += wcslen(e) + 1) room += wcslen(e) + 1;
+    wchar_t *block = need(calloc(room, sizeof *block)), *at = block;
+    for (const wchar_t *e = all; e && *e; e += wcslen(e) + 1) {
+        bool replaced = false;   /* never for "=C:=C:\...", the current folder of each drive */
+        for (int i = 0; i < s->env_count; i++) replaced = replaced || same_name(e, own[i]);
+        if (!replaced) wcscpy(at, e), at += wcslen(e) + 1;
+    }
+    for (int i = 0; i < s->env_count; i++) {
+        size_t n = wcslen(own[i]);
+        if (own[i][n - 1] != L'=') wcscpy(at, own[i]), at += n + 1;
+        free(own[i]);
+    }
+    free(own);
+    if (all) FreeEnvironmentStringsW(all);
+    return block;
+}
+
+/* ---- how it ended ----------------------------------------------------------- */
+
+/* Windows has no word for a crash: an unhandled exception ends the process with its code. Those codes are 0xCxxxxxxx (and two of the
+ * debugger's), which exit() gives only to a program that asks for them; exit(-1) is 0xFFFFFFFF and isn't one. abort() ends
+ * with 0xC0000409 or 3, depending on the C runtime and the build, so 3 counts as a crash too. An app that returns 3 by itself is taken
+ * for one, and the text says so. */
+static bool is_crash(DWORD code, char *why, size_t cap) {
+    static const struct { DWORD code; const char *text; } known[] = {
+        { 3, "abort(), or an app that returns 3" },
+        { 0xC0000409, "abort() or a broken stack" },
+        { 0xC0000005, "access violation, a bad pointer" },
+        { 0xC00000FD, "stack overflow, endless recursion?" },
+        { 0xC0000374, "the heap is corrupted" },
+        { 0xC0000094, "integer division by zero" },
+        { 0xC000001D, "illegal instruction" },
+        { 0xC0000135, "a DLL that it needs is missing" },
+        { 0xC0000139, "a DLL that it needs is another version" },
+        { 0x80000003, "a breakpoint or a failed assertion" },
+        { 0xE06D7363, "a C++ exception that nobody caught" },
+    };
+    const char *text = code >> 28 == 0xC ? "an exception" : NULL;
+    for (size_t i = 0; i < sizeof known / sizeof known[0]; i++) if (known[i].code == code) text = known[i].text;
+    if (text) snprintf(why, cap, "%s (0x%08lX)", text, code);
+    return text != NULL;
+}
+
+/* ---- the launch ------------------------------------------------------------- */
+
+static HANDLE stop;   /* set by Ctrl+C */
+static BOOL WINAPI on_ctrl(DWORD kind) { (void)kind; SetEvent(stop); return TRUE; }
+
+static HANDLE open_inherited(const wchar_t *path, DWORD access, DWORD how) {
+    SECURITY_ATTRIBUTES inherit = { sizeof inherit, NULL, TRUE };
+    DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    HANDLE h = CreateFileW(path, access, share, &inherit, how, FILE_ATTRIBUTE_NORMAL, NULL);
+    return h == INVALID_HANDLE_VALUE ? NULL : h;
+}
+
+static void close(HANDLE h) { if (h) CloseHandle(h); }
+
+/* A job takes the app's children along, and ends them all if this tool dies. */
+static HANDLE make_job(void) {
+    HANDLE job = CreateJobObjectW(NULL, NULL);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit = { 0 };
+    limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+    if (job && !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limit, sizeof limit)) close(job), job = NULL;
+    return job;
+}
+
+static void kill_all(HANDLE job) {
+    TerminateJobObject(job, KILLED);
+    /* It returns before they are gone, and their files can't be deleted until then. */
+    for (int i = 0; i < 500; i++) {
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION now;
+        if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &now, sizeof now, NULL) || !now.ActiveProcesses) return;
+        Sleep(10);
+    }
+}
+
+static bool start(const BareSpawn *s, HANDLE job, HANDLE in, HANDLE out, wchar_t *desktop, PROCESS_INFORMATION *p) {
+    STARTUPINFOEXW si = { 0 };
+    si.StartupInfo.cb = sizeof si;
+    si.StartupInfo.lpDesktop = desktop;
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_FORCEOFFFEEDBACK;   /* the second: no busy cursor on the user's desktop */
+    si.StartupInfo.hStdInput = in;
+    si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = out;
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(NULL, 2, 0, &size);
+    si.lpAttributeList = need(malloc(size));
+    HANDLE files[] = { in, out };
+    bool ok = InitializeProcThreadAttributeList(si.lpAttributeList, 2, 0, &size);
+    if (ok) {
+        ok = UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, files, sizeof files, NULL, NULL) &&
+             UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof job, NULL, NULL);
+        wchar_t *exe = wide(s->exe), *line = command_line(s), *env = environment(s);
+        ok = ok && CreateProcessW(exe, line, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                                  env, NULL, &si.StartupInfo, p);
+        DWORD error = GetLastError();
+        free(exe), free(line), free(env);
+        DeleteProcThreadAttributeList(si.lpAttributeList);
+        SetLastError(error);
+    }
+    DWORD error = GetLastError();
+    free(si.lpAttributeList);
+    SetLastError(error);
+    return ok;
+}
+
+/* Until it ends or may not go on. */
+static void watch(const BareSpawn *s, HANDLE process, BareSpawnResult *r) {
+    double end = r->started_at + s->timeout;
+    bool over = false;
+    HANDLE both[] = { process, stop };
+    for (;;) {
+        double left = end - bare__clock();
+        DWORD got = WaitForMultipleObjects(stop ? 2 : 1, both, FALSE, left <= 0 ? 0 : left < 0.05 ? (DWORD)(left * 1000) + 1 : 50);
+        if (got == WAIT_OBJECT_0) return;
+        if (got == WAIT_OBJECT_0 + 1) { r->interrupted = true; return; }
+        if (!over && s->over && s->over(s->user)) over = true, end = bare__clock() + END_S;
+        else if (left <= 0) { r->timed_out = true; return; }
+    }
+}
+
+BareSpawnResult bare_spawn(const BareSpawn *s) {
+    BareSpawnResult r = { .hard_faults = -1 };
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);   /* the app inherits it: no crash dialogs */
+    stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    SetConsoleCtrlHandler(on_ctrl, TRUE);
+    wchar_t name[64], *path = wide(s->output);
+    swprintf(name, 64, L"bare-test-%lu", GetCurrentProcessId());
+    HDESK desktop = CreateDesktopW(name, NULL, NULL, 0, GENERIC_ALL, NULL);   /* never shown: nobody switches to it */
+    if (!desktop) explain(r.note, sizeof r.note, "no private desktop, a window of the app's own could show: ", GetLastError());
+    HANDLE job = make_job(), in = open_inherited(L"NUL", GENERIC_READ, OPEN_EXISTING);
+    HANDLE out = open_inherited(path, GENERIC_WRITE, CREATE_ALWAYS);
+    PROCESS_INFORMATION p = { 0 };
+    r.started_at = bare__clock();
+    r.started = job && in && out && start(s, job, in, out, desktop ? name : NULL, &p);
+    if (!r.started) explain(r.why, sizeof r.why, "", GetLastError());
+    close(in), close(out), close(p.hThread);
+    if (r.started) {
+        watch(s, p.hProcess, &r);
+        kill_all(job);
+        DWORD code = 0;
+        WaitForSingleObject(p.hProcess, 5000);
+        GetExitCodeProcess(p.hProcess, &code);
+        if (code != KILLED) r.timed_out = false;   /* it ended by itself just before */
+        r.crashed = !r.timed_out && !r.interrupted && is_crash(code, r.why, sizeof r.why);
+        r.exit_code = (int)code;
+    }
+    close(p.hProcess), close(job);
+    if (desktop) CloseDesktop(desktop);
+    SetConsoleCtrlHandler(on_ctrl, FALSE);
+    close(stop);
+    stop = NULL;
+    free(path);
+    return r;
+}
+
+/* ---- files ------------------------------------------------------------------ */
+
+char **bare_arguments(int *argc, char **argv) {
+    int n = 0;
+    wchar_t **w = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (!w) return argv;
+    char **utf8 = need(calloc((size_t)n + 1, sizeof *utf8));
+    for (int i = 0; i < n; i++) utf8[i] = narrow(w[i]);
+    LocalFree(w);
+    *argc = n;
+    return utf8;
+}
+
+FILE *bare_open(const char *path, const char *mode) {
+    wchar_t *p = wide(path), *m = wide(mode);
+    FILE *f = _wfopen(p, m);
+    free(p), free(m);
+    return f;
+}
+
+bool bare_is_file(const char *path) {
+    wchar_t *p = wide(path);
+    DWORD a = GetFileAttributesW(p);
+    free(p);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+bool bare_make_folder(char *out, int cap) {
+    wchar_t temp[MAX_PATH + 2], full[MAX_PATH + 2], path[MAX_PATH + 64];
+    DWORD n = GetTempPathW(MAX_PATH + 2, temp), m = n ? GetFullPathNameW(temp, MAX_PATH + 2, full, NULL) : 0;
+    if (!m || m > MAX_PATH + 1) return false;
+    for (int i = 0; i < 1000; i++) {   /* one can be left from a tool that was killed */
+        swprintf(path, sizeof path / sizeof path[0], L"%lsbare-test-%lu-%d", full, GetCurrentProcessId(), i);
+        if (CreateDirectoryW(path, NULL)) return WideCharToMultiByte(CP_UTF8, 0, path, -1, out, cap, NULL, NULL) > 0;
+        if (GetLastError() != ERROR_ALREADY_EXISTS) return false;
+    }
+    return false;
+}
+
+/* A virus scanner can hold a new file for a moment. */
+static bool delete_in_time(BOOL (WINAPI *delete)(LPCWSTR), const char *path) {
+    wchar_t *p = wide(path);
+    bool gone = false;
+    for (int i = 0; i < 40 && !gone; i++) {
+        if (i) Sleep(50);
+        gone = delete(p) || GetLastError() == ERROR_FILE_NOT_FOUND;
+    }
+    free(p);
+    return gone;
+}
+void bare_delete_file(const char *path) { delete_in_time(DeleteFileW, path); }
+bool bare_delete_folder(const char *path) { return delete_in_time(RemoveDirectoryW, path); }

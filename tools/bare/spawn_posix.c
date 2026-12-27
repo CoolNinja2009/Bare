@@ -1,0 +1,170 @@
+/* spawn_posix.c: spawn.h on Linux and macOS. */
+#if !defined(__APPLE__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+#include "spawn.h"
+#include "../../src/test/clock.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define END_S 5.0   /* the app's time to end once the script is done */
+
+extern char **environ;
+
+static void *need(void *p) {
+    if (!p) { fprintf(stderr, "bare: out of memory\n"); exit(2); }
+    return p;
+}
+
+/* This process' environment with s->env over it. Only the array is new. */
+static char **environment(const BareSpawn *s) {
+    size_t n = 0, at = 0;
+    while (environ && environ[n]) n++;
+    char **all = need(calloc(n + (size_t)s->env_count + 1, sizeof *all));
+    for (size_t i = 0; i < n; i++) {
+        bool replaced = false;
+        for (int k = 0; k < s->env_count; k++) {
+            size_t name = strcspn(s->env[k], "=") + 1;
+            replaced = replaced || !strncmp(environ[i], s->env[k], name);
+        }
+        if (!replaced) all[at++] = environ[i];
+    }
+    for (int k = 0; k < s->env_count; k++)
+        if (s->env[k][strlen(s->env[k]) - 1] != '=') all[at++] = (char *)s->env[k];
+    return all;
+}
+
+/* ---- the launch ------------------------------------------------------------- */
+
+static volatile sig_atomic_t stop;
+static void on_signal(int sig) { (void)sig; stop = 1; }
+
+static const int stops[] = { SIGINT, SIGTERM, SIGHUP };
+enum { STOPS = sizeof stops / sizeof stops[0] };
+
+/* The app is in a group of its own, so Ctrl+C in the terminal doesn't reach it: this tool has to end it. */
+static void catch_signals(struct sigaction *old) {
+    struct sigaction ours;
+    memset(&ours, 0, sizeof ours);
+    ours.sa_handler = on_signal;   /* without SA_RESTART: it ends a sleep */
+    sigemptyset(&ours.sa_mask);
+    stop = 0;
+    for (int i = 0; i < STOPS; i++) {
+        sigaction(stops[i], NULL, &old[i]);
+        if (old[i].sa_handler != SIG_IGN) sigaction(stops[i], &ours, NULL);   /* nohup stays */
+    }
+}
+
+static int start(const BareSpawn *s, pid_t *pid) {
+    posix_spawn_file_actions_t files;
+    posix_spawnattr_t attr;
+    int error = posix_spawn_file_actions_init(&files);
+    if (error) return error;
+    if ((error = posix_spawnattr_init(&attr))) {
+        posix_spawn_file_actions_destroy(&files);
+        return error;
+    }
+    char **args = need(calloc((size_t)s->arg_count + 2, sizeof *args)), **env = environment(s);
+    args[0] = (char *)s->exe;
+    for (int i = 0; i < s->arg_count; i++) args[i + 1] = (char *)s->args[i];
+    sigset_t none, normal;
+    sigemptyset(&none);
+    sigemptyset(&normal);
+    for (int i = 0; i < STOPS; i++) sigaddset(&normal, stops[i]);
+    if (!error) error = posix_spawn_file_actions_addopen(&files, 0, "/dev/null", O_RDONLY, 0);
+    if (!error) error = posix_spawn_file_actions_addopen(&files, 1, s->output, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0600);
+    if (!error) error = posix_spawn_file_actions_adddup2(&files, 1, 2);
+    if (!error) error = posix_spawnattr_setpgroup(&attr, 0);
+    if (!error) error = posix_spawnattr_setsigmask(&attr, &none);
+    if (!error) error = posix_spawnattr_setsigdefault(&attr, &normal);
+    if (!error) error = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
+    if (!error) error = posix_spawn(pid, s->exe, &files, &attr, args, env);
+    free(args), free(env);
+    posix_spawnattr_destroy(&attr);
+    posix_spawn_file_actions_destroy(&files);
+    return error;
+}
+
+/* Has it ended? Its exit code isn't fetched yet (WNOWAIT): until then no other process can get its number, so the kill that
+ * follows can't hit a stranger. */
+static bool ended(pid_t pid) {
+    siginfo_t info;
+    memset(&info, 0, sizeof info);
+    int got;
+    do got = waitid(P_PID, (id_t)pid, &info, WEXITED | WNOHANG | WNOWAIT);
+    while (got < 0 && errno == EINTR);
+    return got < 0 || info.si_pid == pid;
+}
+
+/* Until it ends or may not go on. */
+static void watch(const BareSpawn *s, pid_t pid, BareSpawnResult *r) {
+    double end = r->started_at + s->timeout, asked = 0;
+    bool over = false;
+    while (!ended(pid)) {
+        double now = bare__clock();
+        if (stop) { r->interrupted = true; return; }
+        if (!over && s->over && now - asked >= 0.05) {
+            asked = now;
+            if (s->over(s->user)) over = true, end = now + END_S;
+        }
+        if (now >= end) {
+            if (!over && s->over && s->over(s->user)) { over = true, end = now + END_S; continue; }
+            r->timed_out = true;
+            return;
+        }
+        nanosleep(&(struct timespec){ 0, 5000000 }, NULL);
+    }
+}
+
+BareSpawnResult bare_spawn(const BareSpawn *s) {
+    BareSpawnResult r = { .hard_faults = -1 };
+    struct sigaction old[STOPS];
+    catch_signals(old);
+    pid_t pid = 0;
+    r.started_at = bare__clock();
+    int error = start(s, &pid);
+    r.started = !error;
+    if (error) snprintf(r.why, sizeof r.why, "%s", strerror(error));
+    if (r.started) {
+        watch(s, pid, &r);
+        kill(-pid, SIGKILL);   /* the app if it is there, and in any case its children */
+        int status = 0;
+        pid_t got;
+        do got = waitpid(pid, &status, 0);
+        while (got < 0 && errno == EINTR);
+        bool by_signal = got == pid && WIFSIGNALED(status);
+        if (!by_signal || WTERMSIG(status) != SIGKILL) r.timed_out = false;   /* it ended by itself just before */
+        r.crashed = by_signal && !r.timed_out && !r.interrupted;
+        r.exit_code = by_signal ? 128 + WTERMSIG(status) : got == pid ? WEXITSTATUS(status) : -1;
+        if (r.crashed) snprintf(r.why, sizeof r.why, "%s (signal %d)", strsignal(WTERMSIG(status)), WTERMSIG(status));
+    }
+    for (int i = 0; i < STOPS; i++) sigaction(stops[i], &old[i], NULL);
+    return r;
+}
+
+/* ---- files ------------------------------------------------------------------ */
+
+char **bare_arguments(int *argc, char **argv) { (void)argc; return argv; }
+FILE *bare_open(const char *path, const char *mode) { return fopen(path, mode); }
+
+bool bare_is_file(const char *path) {
+    struct stat st;
+    return !stat(path, &st) && S_ISREG(st.st_mode);
+}
+
+bool bare_make_folder(char *out, int cap) {
+    const char *temp = getenv("TMPDIR");
+    if (!temp || *temp != '/') temp = "/tmp";   /* a relative one would mean another place once the app changes its folder */
+    int n = snprintf(out, (size_t)cap, "%s/bare-test-XXXXXX", temp);
+    return n > 0 && n < cap && mkdtemp(out);
+}
+
+void bare_delete_file(const char *path) { unlink(path); }
+bool bare_delete_folder(const char *path) { return !rmdir(path); }
