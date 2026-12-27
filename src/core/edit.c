@@ -439,6 +439,16 @@ static void copy(BareEditCtx *e) {
     bare__clipboard_set(e->ctx, s);
 }
 
+/* Left and right go where they point, also in right-to-left text. */
+static void arrow(BareEditCtx *e, int dir, bool extend) {
+    BareEditState *ed = e->ed;
+    bool up = false;
+    BareText *t = e->layout && bare__has_rtl(e->buf, e->len) ? e->layout(e) : NULL;
+    int at = t ? bare__text_step(t, ed->caret, ed->upstream, dir, &up) : -1;
+    if (at >= 0) move_to(e, at, extend, up);
+    else move_to(e, dir < 0 ? bare__edit_prev(e->buf, ed->caret) : bare__edit_next(e->buf, e->len, ed->caret), extend, false);
+}
+
 void bare__edit_run(BareEditCtx *e, BareEditAction a, bool extend) {
     BareEditState *ed = e->ed;
     bool mac = e->ctx->shared->mac_keys;
@@ -450,11 +460,11 @@ void bare__edit_run(BareEditCtx *e, BareEditAction a, bool extend) {
     switch (a) {
     case BARE_EDIT_LEFT:
         if (sel && !extend) move_to(e, lo, false, false);
-        else move_to(e, bare__edit_prev(e->buf, ed->caret), extend, false);
+        else arrow(e, -1, extend);
         break;
     case BARE_EDIT_RIGHT:
         if (sel && !extend) move_to(e, hi, false, false);
-        else move_to(e, bare__edit_next(e->buf, e->len, ed->caret), extend, false);
+        else arrow(e, 1, extend);
         break;
     case BARE_EDIT_WORD_LEFT: move_to(e, bare__edit_word_left(e->buf, ed->caret), extend, false); break;
     case BARE_EDIT_WORD_RIGHT: move_to(e, bare__edit_word_right(e->buf, e->len, ed->caret, mac), extend, false); break;

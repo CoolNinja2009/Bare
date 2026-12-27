@@ -65,6 +65,7 @@ add_library(bare_core STATIC
     src/core/glass.c
     src/core/font.c
     src/core/text.c
+    src/core/bidi.c
     src/core/caret.c
     src/core/focus.c
     src/core/edit.c

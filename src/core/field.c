@@ -442,7 +442,7 @@ static void fill_range(BareContext *ctx, const BareText *t, int a, int b, BareRe
     if (eol) b = t->len;
     float box_w = r.w / k;
     if (b > a) {
-        int cap = t->line_count + 1;
+        int cap = bare__text_rects_cap(t);
         BareRect *rects = bare__arena_alloc(&ctx->frame, sizeof *rects * (size_t)cap, 8);
         int n = rects ? bare__text_range_rects(t, a, b, box_w, rects, cap) : 0;
         for (int i = 0; i < n; i++) bare__emit_fill(ctx, to_screen(rects[i], r, k, snap), color);
@@ -471,6 +471,7 @@ static void whitespace(BareContext *ctx, const BareText *t, BareRect r, float k,
         char c = t->str[i];
         if (c != ' ' && c != '\t') continue;
         BareRect a = bare__text_caret(t, i, false, box_w), b = bare__text_caret(t, i + 1, true, box_w);
+        if (t->vx && b.x < a.x) { BareRect s = a; a = b; b = s; }
         if (b.y != a.y || b.x <= a.x) continue;
         BareRect m;
         if (c == ' ') m = (BareRect){ (a.x + b.x) * 0.5f - dot * 0.5f, a.y + a.h * 0.5f - dot * 0.5f, dot, dot };
@@ -485,7 +486,7 @@ void bare__field_emit_over(BareContext *ctx, const BareText *t, BareRect r, floa
     float box_w = r.w / k;
     float px = fmaxf(1.0f, roundf(k));   /* a hairline of one logical pixel */
     if (d->comp_b > d->comp_a) {         /* the IME's text, underlined */
-        int cap = t->line_count + 1;
+        int cap = bare__text_rects_cap(t);
         BareRect *rects = bare__arena_alloc(&ctx->frame, sizeof *rects * (size_t)cap, 8);
         int n = rects ? bare__text_range_rects(t, d->comp_a, d->comp_b, box_w, rects, cap) : 0;
         for (int i = 0; i < n; i++) {
@@ -512,6 +513,7 @@ void bare__field_emit_over(BareContext *ctx, const BareText *t, BareRect r, floa
         int next = bare__edit_next(t->str, t->len, d->caret);
         int l = bare__text_line_of(t, d->caret, d->upstream);
         c.w = bare__text_x_on_line(t, l, next, box_w) - c.x;
+        if (c.w < 0) { c.x += c.w; c.w = -c.w; }   /* right-to-left text */
     }
     if (!t->nowrap && c.x > box_w - 1.0f && !d->block) c.x = fmaxf(box_w - 1.0f, 0.0f);   /* wrapped spaces hanging past the edge */
     BareRect s = to_screen(c, r, k, snap);
