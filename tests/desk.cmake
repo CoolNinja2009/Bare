@@ -85,6 +85,8 @@ desk_test(drop_beside_the_mouse 0 "two place" [[hover #left; window "Second"; ho
     "SAW=files over~files gone~the window got a.txt~at 380,210~closed"
     "MATCH=note the mouse was in another window, so the file was dropped in the middle of this one, at 380,210: drop")
 desk_test(drop_after_a_hover 0 "place" [[hover #right; drop "in/a.txt"]] ${files} "SAW=files over~files gone~right got a.txt~at 166,134~closed" NOT_MATCH=note)
+desk_test(drop_after_the_window_shrank 0 "place" [[hover #right; resize 150x100; drop "in/a.txt"]] ${files} "SAW=size 150x100~files over~files gone~the window got a.txt~at 75,50~closed"
+    "MATCH=note the mouse was outside the window, so the file was dropped in the middle of it, at 75,50: drop")
 desk_test(drop_a_file_as_a_folder 1 "" [[drop "in/a.txt/."]] ${files} "MATCH=there is no file in/a.txt/. to drop")
 desk_test(open_a_file_as_a_folder 1 "" [[answer-dialog "in/a.txt/."; click button "Open"]] ${files} "MATCH=there is no file in/a.txt/. to answer the dialog with")
 if(WIN32)   # which finds a.txt for all of these, but no dialog gives such a name to an app
@@ -134,6 +136,8 @@ desk_test(gone_with_its_window 0 "two" [[window "Second"; close; window "Desk"; 
 desk_test(gone_but_its_window_is_open 1 "two" [[expect text "Only here" gone]] "MATCH=it was in the window \"Second\", which is still open" "NOT_MATCH=never there")
 desk_test(gone_but_its_window_is_hidden 1 "two" [[window "Second"; click button "Hide me"; window "Desk"; expect text "Only here" gone]] "MATCH=it was in the window \"Second\", which is hidden, but not closed")
 desk_test(gone_there_but_here 1 "two same-text" [[window "Second"; close; window "Desk"; expect text "Only here" gone]] "MATCH=it is still there")
+desk_test(gone_but_its_window_came_back 1 "" [[click button "Second"; window "Second"; expect text "Only here"; close; window "Desk"; click button "Second"; window "Second"; expect text "Only here"; window "Desk"; expect text "Only here" gone]]
+    "MATCH=it was in the window \"Second\", which is still open" NOT_MATCH=passed)
 desk_test(gone_in_another_window 0 "two" [[window "Second"; expect text "Only here"; window "Desk"; expect text "Only here" absent; expect text "Clicks 1" absent; click button "Count"; click button "Count"; expect text "Clicks 1" gone]])
 desk_test(mistake_in_the_other_window 1 "two twins" [[click button "Count"]] "MATCH=mistake in the app: duplicate element id at [^\n]*desk.c")
 desk_test(note_of_the_other_window 0 "two noisy" [[click button "Count"]] "MATCH=note bare: bare_image_free: image 12345")

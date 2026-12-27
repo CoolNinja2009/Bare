@@ -137,6 +137,24 @@ static void *still_has_window(const BareCommand *c) {
     return NULL;
 }
 
+/* Another open window shows it now. */
+static bool shown_elsewhere(const BareCommand *c) {
+    void *w;
+    for (int i = 0; (w = bare__headless_window(i)) != NULL; i++) {
+        BareContext *ctx;
+        BareSeenList l;
+        if (w != bare__aim_window() && bare__headless_shown(w) && look_at(w, &ctx, &l) && count_there(ctx, &l, &c->target) > 0) return true;
+    }
+    return false;
+}
+
+/* It isn't in this window, so is it gone? A window that has closed may have been opened again since. */
+static bool has_gone(const BareCommand *c) {
+    for (int i = 0; i < k.past_count; i++)
+        if (k.past[i].command == (int)(c - k.script->at) && k.past[i].window == bare__aim_window()) return true;
+    return past_of(c) && !shown_elsewhere(c);
+}
+
 void bare__check_acted(const BareCommand *c) {
     if (c->kind == BARE_CMD_EXPECT || c->kind == BARE_CMD_TREE || c->kind == BARE_CMD_WINDOW || c->kind == BARE_CMD_SHOT ||
         c->kind == BARE_CMD_ANSWER) return;
@@ -249,7 +267,7 @@ static bool is_true(void) {
     if (says_gone(c) || c->want == BARE_WANT_COUNT) {
         int n = count_there(ctx, &l, &c->target);
         if (c->want == BARE_WANT_COUNT) return n == (int)c->x;
-        return n == 0 && (c->want == BARE_WANT_ABSENT || past_of(c));
+        return n == 0 && (c->want == BARE_WANT_ABSENT || has_gone(c));
     }
     return bare__pick(ctx, &l, &c->target, true, &i, 1) == 1 && !not_so(ctx, &l, i, c);
 }

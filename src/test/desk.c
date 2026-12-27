@@ -205,13 +205,17 @@ static BareActResult fail(const char *why) {
     return BARE_ACT_FAILED;
 }
 
-/* The mouse goes with the files, and they are dropped where the script left it. If it isn't in this window, there is no such place. */
+/* The mouse goes with the files, and they are dropped where the script left it. If it isn't in this window, there is no such place. It
+ * can be outside of the window that it was in: the window got smaller. */
 static BareVec2 drop_place(void) {
     const BareContext *ctx = bare__window_ctx(d.window);
-    if (ctx->mouse_in) return ctx->mouse;
+    bool in = ctx->mouse_in, inside = in && ctx->mouse.x >= 0 && ctx->mouse.y >= 0 && ctx->mouse.x < ctx->width && ctx->mouse.y < ctx->height;
+    if (inside) return ctx->mouse;
     BareVec2 at = { floorf(ctx->width / 2), floorf(ctx->height / 2) };
+    if (in) bare__test_line("note the mouse was outside the window, so the file was dropped in the middle of it, at %.0f,%.0f: %s",
+                            (double)at.x, (double)at.y, d.c->source);
     void *w;
-    for (int i = 0; (w = bare__headless_window(i)) != NULL; i++)
+    for (int i = 0; !in && (w = bare__headless_window(i)) != NULL; i++)
         if (bare__window_ctx(w) && bare__window_ctx(w)->mouse_in)
             bare__test_line("note the mouse was in another window, so the file was dropped in the middle of this one, at %.0f,%.0f: %s",
                             (double)at.x, (double)at.y, d.c->source);
