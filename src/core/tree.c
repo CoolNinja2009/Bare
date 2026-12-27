@@ -68,10 +68,7 @@ void bare__tree_begin(BareContext *ctx) {
  * down on it or in it, so letting go doesn't click it even if it's enabled
  * again by then. */
 static void drop_input(BareContext *ctx, BareId id) {
-    if (id == ctx->focus_id) {
-        ctx->focus_id = 0;
-        ctx->focus_kind = 0;
-    }
+    if (id == ctx->focus_id) bare__focus_drop(ctx);
     for (int s = 0; s < BARE__PRESS_COUNT; s++)
         if (bare__chain_has(&ctx->press[s], id)) ctx->press[s].count = 0;
     if (bare__chain_has(&ctx->press_began, id)) ctx->press_began.count = 0;

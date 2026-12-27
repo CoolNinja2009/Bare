@@ -1172,7 +1172,7 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
     BareId mm = in->minimap ? bare__hash_str(id, "bare.editor.minimap") : 0;
     BareId ov = in->overview ? bare__hash_str(id, "bare.editor.overview") : 0;
     bool off = ctx->elems[oi].disabled;
-    if (off && bare_editor_focused(doc)) bare__focus_set(ctx, 0, 0);   /* before its keys run below */
+    if (off && bare_editor_focused(doc)) bare__focus_drop(ctx);   /* before its keys run below */
     if (ctx->focus_id == id) bare__focus_set(ctx, v->area, ctx->focus_how);   /* bare_focus / bare_edit by the editor's id */
     int an = bare__store_find(ctx, v->area);
     BareNode *node = an >= 0 ? &ctx->store.nodes[an] : NULL;

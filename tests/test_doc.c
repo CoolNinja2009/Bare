@@ -568,6 +568,33 @@ static BareState frame_off(BareDoc *d, bool off) {
     return s;
 }
 
+/* A shortcut that turns the editor off, and a field after it on. */
+TEST(a_focus_asked_for_survives_an_editor_that_is_disabled) {
+    fresh();
+    BareDoc *d = doc_of("hello");
+    static char buf[16];
+    buf[0] = 0;
+    for (int f = 0; f < 4; f++) {
+        bool swapped = f >= 2;
+        if (f == 1) bare_focus(bare_id("editor"));
+        if (f == 3) type("x");
+        now += 0.02;
+        bare_ctx_begin(ctx, 400, 300, 1.0f, now);
+        if (f == 2) {
+            CHECK(bare_editor_focused(d));
+            bare_focus(bare_id("field"));
+        }
+        bare_column(.width = BARE_GROW, .height = 100, .disabled = swapped)
+            bare_editor(d, .id = BARE_ID("editor"), .style = &flat, .font = font, .size = 10);
+        bool on = bare_input(buf, sizeof buf, .id = BARE_ID("field"), .font = font, .disabled = !swapped).focused;
+        CHECK(on == swapped);
+        last = bare_ctx_end(ctx, &again);
+    }
+    CHECK(bare_focused() == bare_id("field"));
+    CHECK(!strcmp(buf, "x") && text_is(d, "hello"));
+    bare_doc_free(d);
+}
+
 TEST(a_disabled_editor_takes_no_mouse_keys_or_focus) {
     fresh();
     BareDoc *d = doc_of("hello");
@@ -885,6 +912,7 @@ int main(void) {
     RUN(a_finder_finds_and_replaces_without_a_frame);
     RUN(replace_all_is_all_or_nothing);
     RUN(the_editor_types_where_it_is_clicked);
+    RUN(a_focus_asked_for_survives_an_editor_that_is_disabled);
     RUN(a_disabled_editor_takes_no_mouse_keys_or_focus);
     RUN(only_the_lines_on_screen_are_declared);
     RUN(wrapped_lines_take_rows_and_down_walks_them);
