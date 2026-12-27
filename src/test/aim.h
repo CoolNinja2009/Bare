@@ -19,6 +19,8 @@ typedef struct BareSpot {
     BareVec2 at;
     bool     aimed, shown;
     bool     reached;           /* bare__aim_track: the mouse was over it when it moved */
+    bool     nudged;            /* by `nudge`, 0 on an axis where it has no room */
+    BareVec2 nudge;
     int      frames;
 } BareSpot;
 
@@ -34,11 +36,18 @@ BareHold      bare__aim_holds(const BareSpot *s, bool same_place);
 bool          bare__aim_end(BareSpot *s, const BareSpot *dragged);
 /* Before each move: it may have moved. Not when the mouse is over it already: then it makes room, and following would never end. */
 void          bare__aim_track(BareSpot *s);
-/* After each of the last moves: where everything is, to know what goes with the mouse. first: forget the drag before this one. */
-void          bare__aim_watch(void *window, bool first);
-typedef enum { BARE_DROP_HERE, BARE_DROP_MOVED, BARE_DROP_FAILED } BareDrop;
-/* Would a user let go where the mouse is? MOVED: no, go after it, its point is up to date. */
+typedef enum {
+    BARE_DROP_HERE,
+    BARE_DROP_MOVED,        /* no, go after it: its point is up to date */
+    BARE_DROP_ASK,          /* something is there that the mouse may carry: bare__aim_note, once the app has settled */
+    BARE_DROP_FAILED
+} BareDrop;
+/* Would a user let go where the mouse is? */
 BareDrop      bare__aim_drop(BareSpot *s, const BareSpot *dragged);
+/* To find out what the mouse carries: note what is under it, a frame, nudge it to the point that is returned, settle. Then
+ * bare__aim_drop knows what went along. What moves in that one frame moves by itself and doesn't count. */
+void          bare__aim_note(const BareSpot *s);
+BareVec2      bare__aim_nudge(BareSpot *s);
 bool          bare__aim_lost(const BareSpot *s);        /* fails: tried often enough. Always false */
 
 /* The one element of the window that t means. false: failed. The list is that of bare__inspect. */

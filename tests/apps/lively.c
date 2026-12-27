@@ -1,5 +1,5 @@
 /* What changes while it is used: names, rows that move up during a drag, lists that don't stay where they are scrolled to, a picture
- * that loads, a window that closes. A word before the log file: through (ghost), glide (swapping). */
+ * that loads, a window that closes. A word before the log file: one for the ghost, or glide (swapping). */
 #include "bare.h"
 #include "log.h"
 #include <string.h>
@@ -64,25 +64,58 @@ static void sortable(void) {
 
 static bool on(BareRect r, BareVec2 p) { return p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h; }
 
-/* A picture of the token goes with the mouse. During the drag a veil lies over the second zone. through: the mouse goes through the
- * picture, but not through its text. */
-static void ghost(bool through) {
-    static bool was;
+static BareRect spot(BareId id, float x, float y, float w, float h) {
+    return bare_box(.id = id, .position = BARE_ABSOLUTE, .x = x, .y = y, .width = w, .height = h, .color = BARE_RGB(60, 90, 60)).rect;
+}
+
+/* A picture of the token goes with the mouse, how: through (the mouse goes through it, but not through its text), snappy or smooth (it
+ * follows on a spring), wobble (it never rests). During the drag a veil lies over the second zone. */
+static void ghost(const char *how) {
+    static const char *const names[] = { "in the zone", "in the second zone", "near", "far", "on the dot", "on the sly one" };
+    static bool was, close;
+    static int dodges, frames;
     BareVec2 m = bare_mouse();
     BareState token = bare_box(.id = BARE_ID("token"), .position = BARE_ABSOLUTE, .x = 200, .y = 400, .width = 60, .height = 40,
                                .color = BARE_RGB(90, 60, 60));
-    BareRect zone = bare_box(.id = BARE_ID("zone"), .position = BARE_ABSOLUTE, .x = 300, .y = 400, .width = 80, .height = 60,
-                             .color = BARE_RGB(60, 90, 60)).rect;
-    BareRect second = bare_box(.id = BARE_ID("second"), .position = BARE_ABSOLUTE, .x = 400, .y = 400, .width = 80, .height = 60,
-                               .color = BARE_RGB(60, 90, 60)).rect;
+    BareRect at[] = {
+        spot(BARE_ID("zone"), 300, 400, 80, 60), spot(BARE_ID("second"), 400, 400, 80, 60), spot(BARE_ID("near"), 278, 400, 22, 60),
+        spot(BARE_ID("far"), 400, 468, 80, 20), spot(BARE_ID("dot"), 270, 465, 4, 4),
+        spot(BARE_ID("sly"), dodges % 2 ? 400.0f : 300.0f, 355, 60, 30),   /* it goes aside when the mouse comes */
+    };
+    if (token.pressed && on(at[5], m) && !close) dodges++;
+    close = token.pressed && on(at[5], m);
     if (token.pressed) {
         bare_box(.id = BARE_ID("veil"), .position = BARE_ABSOLUTE, .x = 395, .y = 395, .width = 90, .height = 70, .color = BARE_RGB(9, 9, 9));
-        bare_row(.position = BARE_ABSOLUTE, .x = m.x - 20, .y = m.y - 10, .color = BARE_RGB(120, 60, 60), .passthrough = through) {
-            bare_text("A token", .size = 16);
-        }
+        BareBox b = { .position = BARE_ABSOLUTE, .x = m.x - 20, .y = m.y - 10, .color = BARE_RGB(120, 60, 60) };
+        b.passthrough = !strcmp(how, "through");
+        if (!strcmp(how, "snappy")) b.animate_layout = BARE_SPRING_SNAPPY;
+        if (!strcmp(how, "smooth")) b.animate_layout = BARE_SPRING_SMOOTH;
+        if (!strcmp(how, "wobble")) bare_continuous(true), b.x -= (float)(++frames % 7) * 5, b.y -= (float)(frames % 3) * 5;
+        b.dir = BARE_ROW;
+        bare_open_(&b, __FILE__, __LINE__);
+        bare_text("A token", .size = 16);
+        bare_close_();
     }
-    if (was && !token.pressed) say("token dropped %s", on(zone, m) ? "in the zone" : on(second, m) ? "in the second zone" : "outside");
+    if (was && !token.pressed) {
+        int i = 0;
+        while (i < 6 && !on(at[i], m)) i++;
+        if (i == 6) say("token dropped outside");
+        else say("token dropped %s", names[i]);
+    }
     was = token.pressed;
+}
+
+/* A panel floats over two places. It holds the chip and stays where it is, but it grows while the chip is held. */
+static void panel(void) {
+    static bool was;
+    spot(BARE_ID("below"), 690, 410, 40, 40);
+    spot(BARE_ID("lower"), 690, 480, 40, 40);
+    bare_row(.id = BARE_ID("panel"), .position = BARE_ABSOLUTE, .x = 610, .y = 400, .width = 150, .height = was ? 150.0f : 60.0f, .padding = 10,
+             .color = BARE_RGB(50, 50, 50)) {
+        bool held = bare_box(.id = BARE_ID("chip"), .width = 30, .height = 30, .color = BARE_RGB(200, 150, 0)).pressed;
+        if (was && !held) say("chip let go");
+        was = held;
+    }
 }
 
 /* Rows with a grip at their left end. The one that is held only goes up and down, over the others. */
@@ -174,7 +207,8 @@ int main(int argc, char **argv) {
             list("stuck", 290, false, true);
             list("stuck_indexed", 430, true, true);
             sortable();
-            ghost(!strcmp(how, "through"));
+            ghost(how);
+            panel();
             grips();
             swapping(!strcmp(how, "glide"));
             inner_list();

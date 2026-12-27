@@ -15,7 +15,7 @@
 #define DOUBLE_S     0.1    /* between the clicks of a double click */
 #define APART_S      0.55   /* more than the 0.5 s of input.c: two commands never make a double click */
 
-enum { AIM, ON, OVER, DOWN, THERE, FOLLOW, ARRIVED, UP, AGAIN };   /* step of the mouse. THERE to ARRIVED: at the end of a drag */
+enum { AIM, ON, OVER, DOWN, THERE, FOLLOW, NUDGE, ARRIVED, UP, AGAIN };   /* step of the mouse. THERE to ARRIVED: at the end of a drag */
 enum { CLICK, FOCUS, TEXT };                            /* phase of type */
 
 static struct {
@@ -242,7 +242,6 @@ static BareActResult drag(void) {
     case AIM: case ON: case OVER:
         return (r = point()) == BARE_ACT_DONE ? press(BARE_MOUSE_LEFT) : r;
     case DOWN: {
-        if (a.c->kind == BARE_CMD_DRAG_TO && a.moves >= DRAG_MOVES / 2) bare__aim_watch(a.window, a.moves == DRAG_MOVES / 2);
         if (a.moves == DRAG_MOVES) {
             if (a.c->kind == BARE_CMD_DRAG_BY) return let_go();
             a.tries = 0;
@@ -260,21 +259,30 @@ static BareActResult drag(void) {
         move(k == 1 ? a.to.at : (BareVec2){ m.x + (a.to.at.x - m.x) * k, m.y + (a.to.at.y - m.y) * k });
         return BARE_ACT_FRAME;
     }
-    case THERE:
+    case THERE: case FOLLOW:
         drop = bare__aim_drop(&a.to, &a.from);
-        if (drop != BARE_DROP_MOVED) return drop == BARE_DROP_HERE ? let_go() : BARE_ACT_FAILED;
+        if (drop == BARE_DROP_HERE) return let_go();
+        if (drop == BARE_DROP_FAILED) return BARE_ACT_FAILED;
+        if (a.step == THERE) {   /* it may be gliding */
+            a.step = FOLLOW;
+            return BARE_ACT_SETTLE;
+        }
+        if (drop == BARE_DROP_ASK) {
+            bare__aim_note(&a.to);
+            a.step = NUDGE;
+            return one_frame();
+        }
         if (++a.tries > TRIES) {
             bare__test_fail("what it is dragged to keeps moving away: say how far instead, drag ... by X Y");
             return BARE_ACT_FAILED;
         }
-        a.step = FOLLOW;
-        return BARE_ACT_SETTLE;   /* it may be gliding */
-    case FOLLOW:   /* after it */
-        drop = bare__aim_drop(&a.to, &a.from);
-        if (drop != BARE_DROP_MOVED) return drop == BARE_DROP_HERE ? let_go() : BARE_ACT_FAILED;
         move(a.to.at);
         a.step = ARRIVED;
         return BARE_ACT_FRAME;
+    case NUDGE:
+        move(bare__aim_nudge(&a.to));
+        a.step = FOLLOW;
+        return BARE_ACT_FRAME_SETTLE;
     case ARRIVED:
         a.step = THERE;
         return one_frame();

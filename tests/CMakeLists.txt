@@ -257,6 +257,20 @@ if(TARGET bare_cli)
     cli_test(drag_with_a_ghost 0 ${lively} "DO=drag #token to #zone" "SAW=token dropped in the zone")
     cli_test(drag_with_a_ghost_let_through 0 ${lively} "ARGS=--\;through" "DO=drag #token to #zone" "SAW=token dropped in the zone")
     cli_test(drag_with_a_ghost_over_a_cover 1 ${lively} "DO=drag #token to #second" "SAW=token dropped in the second zone" "MATCH=covered by box #veil")
+    foreach(spring snappy smooth)
+        cli_test(drag_with_a_${spring}_ghost_near 0 ${lively} "ARGS=--\;${spring}" "DO=drag #token to #near" "SAW=token dropped near")
+        cli_test(drag_with_a_${spring}_ghost_far 0 ${lively} "ARGS=--\;${spring}" "DO=drag #token to #far" "SAW=token dropped far")
+        cli_test(drag_with_a_${spring}_ghost_over_a_cover 1 ${lively} "ARGS=--\;${spring}" "DO=drag #token to #second" "SAW=token dropped in the second zone"
+            "MATCH=covered by box #veil.*drag ... by X Y")
+    endforeach()
+    cli_test(drag_with_a_ghost_that_never_rests 1 ${lively} "ARGS=--\;wobble" "DO=drag #token to #zone" "SAW=token dropped in the zone"
+        "MATCH=covered by text \"A token\".*drag ... by X Y")
+    cli_test(drag_with_a_ghost_to_a_dot 1 ${lively} "DO=drag #token to #dot" "SAW=token dropped on the dot"
+        "MATCH=covered by text \"A token\".*too small.*drag ... by X Y")
+    cli_test(drag_with_a_ghost_to_one_that_dodges 0 ${lively} "DO=drag #token to #sly" "SAW=token dropped outside"
+        "MATCH=note box #sly .*moved out of the way: let go where it was")
+    cli_test(drag_under_its_own_panel 1 ${lively} "DO=drag #chip to #below" SAW= "MATCH=covered by box #panel.*drag ... by X Y")
+    cli_test(drag_under_its_own_panel_that_grew 1 ${lively} "DO=drag #chip to #lower" "SAW=chip let go" "MATCH=covered by box #panel.*drag ... by X Y")
     cli_test(drag_by_a_grip 0 ${lively} "DO=drag #grip[0] to #bar[2]" "SAW=bar 0 dropped on bar 2")
     cli_test(drag_in_a_list_that_swaps 0 ${lively} "DO=drag #swap[0] to #swap[2]\; drag #swap[3] to #swap[1]" "SAW=order 1 2 0 3\;order 3 1 2 0")
     cli_test(drag_in_a_list_that_glides 0 ${lively} "ARGS=--\;glide" "DO=drag #swap[0] to #swap[2]" "SAW=order 1 2 0 3")
