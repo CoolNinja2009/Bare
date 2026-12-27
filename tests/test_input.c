@@ -37,6 +37,23 @@ static void simple(BareEventKind kind) {
     bare_ctx_event(ctx, &e);
 }
 
+TEST(hits_below_another) {
+    reset();
+    for (int k = 0; k < 2; k++) {
+        begin();
+        bare_box(.id = BARE_ID("low"), .position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = 50, .height = 50);
+        bare_box(.id = BARE_ID("through"), .position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = 50, .height = 50, .passthrough = true);
+        bare_box(.id = BARE_ID("high"), .position = BARE_ABSOLUTE, .x = 20, .y = 0, .width = 50, .height = 50);
+        end();
+    }
+    BareVec2 both = { 30, 10 }, one = { 10, 10 };
+    int top = bare__hit_find(ctx, both), under = bare__hit_below(ctx, both, top);
+    CHECK(top >= 0 && ctx->hits[top].id == bare_id("high"));
+    CHECK(under >= 0 && ctx->hits[under].id == bare_id("low"));
+    CHECK(bare__hit_below(ctx, one, top) == under && bare__hit_find(ctx, one) == under);
+    CHECK(bare__hit_below(ctx, both, 0) == -1);
+}
+
 /* A button (100x40 at 20,20 with 10 px padding) holding an icon (20x20 at 30,30),
  * then a 100x100 stack whose second layer covers the first. */
 typedef struct Ui { BareState button, icon, under, over; } Ui;
@@ -582,6 +599,7 @@ TEST(disabled_comes_from_a_style) {
 }
 
 int main(void) {
+    RUN(hits_below_another);
     RUN(nothing_is_hovered_before_anything_was_drawn);
     RUN(hover_picks_the_topmost_and_its_ancestors);
     RUN(click_is_reported_once);

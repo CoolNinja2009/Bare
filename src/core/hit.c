@@ -85,8 +85,10 @@ static bool inside_rounded(BareRect r, float radius, BareVec2 p) {
     return qx * qx + qy * qy <= radius * radius;
 }
 
-int bare__hit_find(const BareContext *ctx, BareVec2 p) {
-    for (int i = ctx->hit_count - 1; i >= 0; i--) {
+int bare__hit_find(const BareContext *ctx, BareVec2 p) { return bare__hit_below(ctx, p, ctx->hit_count); }
+
+int bare__hit_below(const BareContext *ctx, BareVec2 p, int above) {
+    for (int i = above - 1; i >= 0; i--) {
         const BareHit *h = &ctx->hits[i];
         if (h->passthrough || !inside(h->clip, p)) continue;
         if (inside_rounded(h->rect, h->radius, p)) return i;

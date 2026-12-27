@@ -173,7 +173,7 @@ static BareActResult point(void) {
             a.end_known = true;
         }
         if ((r = bare__aim(&a.from)) != BARE_ACT_DONE) return r;
-        if (a.c->kind == BARE_CMD_DRAG_TO && !bare__aim_end(&a.to, &a.from, NULL)) return BARE_ACT_FAILED;
+        if (a.c->kind == BARE_CMD_DRAG_TO && !bare__aim_end(&a.to, &a.from)) return BARE_ACT_FAILED;
         a.window = a.from.window;
         keep_apart(ctx_of());
         move(a.from.at);
@@ -230,10 +230,10 @@ static BareActResult let_go(void) {
 }
 
 /* What it is dragged to can move while it is dragged (rows close up behind it), or when the mouse comes to it. So the app gets the two
- * frames of a click, and then it is looked up again: the button only goes up over it. */
+ * frames of a click, and then it is looked up again: the button only goes up over it, or where it made room for what is dragged. */
 static BareActResult drag(void) {
     BareActResult r;
-    bool moved;
+    BareDrop drop;
     if (a.step >= DOWN && a.step < UP && !bare__aim_open(a.window)) {
         bare__test_fail("the window closed during the drag");
         return BARE_ACT_FAILED;
@@ -242,26 +242,36 @@ static BareActResult drag(void) {
     case AIM: case ON: case OVER:
         return (r = point()) == BARE_ACT_DONE ? press(BARE_MOUSE_LEFT) : r;
     case DOWN: {
+        if (a.c->kind == BARE_CMD_DRAG_TO && a.moves >= DRAG_MOVES / 2) bare__aim_watch(a.window, a.moves == DRAG_MOVES / 2);
         if (a.moves == DRAG_MOVES) {
             if (a.c->kind == BARE_CMD_DRAG_BY) return let_go();
             a.tries = 0;
             a.step = THERE;
             return one_frame();
         }
-        BareVec2 s = a.from.at, by = { a.c->x, a.c->y };
-        if (a.c->kind == BARE_CMD_DRAG_TO) by = (BareVec2){ a.to.at.x - s.x, a.to.at.y - s.y };
-        float k = (float)++a.moves / DRAG_MOVES;
-        move((BareVec2){ s.x + by.x * k, s.y + by.y * k });
+        if (a.c->kind == BARE_CMD_DRAG_BY) {
+            float k = (float)++a.moves / DRAG_MOVES;
+            move((BareVec2){ a.from.at.x + a.c->x * k, a.from.at.y + a.c->y * k });
+            return BARE_ACT_FRAME;
+        }
+        bare__aim_track(&a.to);
+        BareVec2 m = ctx_of()->mouse;
+        float k = 1.0f / (float)(DRAG_MOVES - a.moves++);
+        move(k == 1 ? a.to.at : (BareVec2){ m.x + (a.to.at.x - m.x) * k, m.y + (a.to.at.y - m.y) * k });
         return BARE_ACT_FRAME;
     }
     case THERE:
-        if (!bare__aim_end(&a.to, &a.from, &moved)) return BARE_ACT_FAILED;
-        if (!moved) return bare__aim_end(&a.to, &a.from, NULL) ? let_go() : BARE_ACT_FAILED;
-        if (++a.tries > TRIES) { bare__test_fail("what it is dragged to keeps moving away"); return BARE_ACT_FAILED; }
+        drop = bare__aim_drop(&a.to, &a.from);
+        if (drop != BARE_DROP_MOVED) return drop == BARE_DROP_HERE ? let_go() : BARE_ACT_FAILED;
+        if (++a.tries > TRIES) {
+            bare__test_fail("what it is dragged to keeps moving away: say how far instead, drag ... by X Y");
+            return BARE_ACT_FAILED;
+        }
         a.step = FOLLOW;
         return BARE_ACT_SETTLE;   /* it may be gliding */
     case FOLLOW:   /* after it */
-        if (!bare__aim_end(&a.to, &a.from, &moved)) return BARE_ACT_FAILED;
+        drop = bare__aim_drop(&a.to, &a.from);
+        if (drop != BARE_DROP_MOVED) return drop == BARE_DROP_HERE ? let_go() : BARE_ACT_FAILED;
         move(a.to.at);
         a.step = ARRIVED;
         return BARE_ACT_FRAME;
@@ -441,10 +451,9 @@ static int counted_item(const BareContext *ctx, int run, int n) {
     return -1;
 }
 
-/* Something in it scrolls, or it is in something that does. What is around a control isn't meant: its content isn't a list. */
+/* Something in it scrolls, or it is in something that does: the wheel over it would do as much. */
 static bool can_scroll(const BareContext *ctx, int list) {
     for (int i = list; i < ctx->elem_count && in_elem(ctx, i, list); i++) if (ctx->elems[i].box.scroll) return true;
-    if (bare__reacts(&ctx->elems[list])) return false;
     for (int i = ctx->elems[list].parent; i >= 0; i = ctx->elems[i].parent) if (ctx->elems[i].box.scroll) return true;
     return false;
 }

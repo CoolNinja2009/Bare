@@ -637,6 +637,7 @@ void bare__transforms(BareContext *ctx);
 void bare__hits_build(BareContext *ctx);
 bool bare__reacts(const BareElem *e);                                 /* looks clickable: a look, a cursor, focus */
 int  bare__hit_find(const BareContext *ctx, BareVec2 p);              /* topmost hit index, -1 */
+int  bare__hit_below(const BareContext *ctx, BareVec2 p, int above);  /* what would be hit if `above` and all over it were gone */
 void bare__hit_chain(const BareContext *ctx, int index, BareChain *out);
 bool bare__chain_has(const BareChain *c, BareId id);
 BareRect bare__visual_rect(const BareElem *e);

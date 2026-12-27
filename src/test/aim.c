@@ -5,6 +5,7 @@
 #include "../core/internal.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define STILL_FRAMES 300    /* 5 s of the virtual clock for something to stop moving */
@@ -242,19 +243,149 @@ BareHold bare__aim_holds(const BareSpot *s, bool same_place) {
     return !l.at[i].disabled && hits(ctx, s, &top) ? BARE_HOLDS : BARE_COVERED;
 }
 
-bool bare__aim_end(BareSpot *s, const BareSpot *dragged, bool *moved) {
-    int top;
+/* ---- the end of a drag ------------------------------------------------------------------ */
+
+#define WATCHED 5   /* moves */
+
+/* Where all elements were after a move. The memory stays for the next drag. */
+typedef struct Watched {
+    BareVec2 mouse;
+    struct Was { BareId id; float x, y; } *at;
+    int count, room;
+} Watched;
+static struct { Watched moves[WATCHED]; int count; } watched;
+
+void bare__aim_watch(void *window, bool first) {
+    const BareContext *ctx = bare__window_ctx(window);
+    if (first) watched.count = 0;
+    if (!ctx || watched.count == WATCHED) return;
+    Watched *w = &watched.moves[watched.count];
+    if (ctx->hit_count > w->room) {
+        void *more = realloc(w->at, (size_t)ctx->hit_count * sizeof *w->at);
+        if (!more) return;   /* then nothing counts as carried */
+        w->at = more, w->room = ctx->hit_count;
+    }
+    w->mouse = ctx->mouse;
+    w->count = ctx->hit_count;
+    for (int i = 0; i < w->count; i++) w->at[i] = (struct Was){ ctx->hits[i].id, ctx->hits[i].rect.x, ctx->hits[i].rect.y };
+    watched.count++;
+}
+
+/* Did it keep its distance to the mouse, on an axis along which that moved? A pixel or two of play, as apps round. One that is a frame
+ * late has the same distance after each move too. It can have come up during the moves. */
+static bool goes_with_mouse(BareId id) {
+    BareVec2 mouse = { 0, 0 };
+    const struct Was *first = NULL;
+    bool with[2] = { false, false };
+    for (int k = 0; k < watched.count; k++) {
+        const Watched *w = &watched.moves[k];
+        const struct Was *e = NULL;
+        for (int i = 0; i < w->count && !e; i++) if (w->at[i].id == id) e = &w->at[i];
+        if (!e || !first) {
+            first = e, mouse = w->mouse;
+            with[0] = with[1] = e != NULL;
+            continue;
+        }
+        bool last = k == watched.count - 1;
+        float by[2] = { w->mouse.x - mouse.x, w->mouse.y - mouse.y }, went[2] = { e->x - first->x, e->y - first->y };
+        for (int d = 0; d < 2; d++) {
+            float far = fabsf(by[d]), off = fabsf(went[d] - by[d]);
+            with[d] = with[d] && off <= 2 && (!last || (far >= 1 && off <= far * 0.5f));   /* and what stayed put didn't */
+        }
+        if (last) return with[0] || with[1];
+    }
+    return false;
+}
+
+static int hit_of(const BareContext *ctx, BareId id) {
+    int i = ctx->hit_count - 1;
+    while (i >= 0 && ctx->hits[i].id != id) i--;
+    return i;
+}
+
+static bool is_around(const BareContext *ctx, int h, int of) {
+    while (of >= 0 && of != h) of = ctx->hits[of].parent;
+    return of >= 0 && of == h;
+}
+
+/* What the dragging moves: the element, what is in it, what it is a part of (a grip's row), and what goes with the mouse. */
+static bool is_carried(const BareContext *ctx, int h, const BareSpot *dragged) {
+    if (in_chain(ctx, h, dragged->id) || is_around(ctx, h, hit_of(ctx, dragged->id))) return true;
+    for (; h >= 0; h = ctx->hits[h].parent) if (goes_with_mouse(ctx->hits[h].id)) return true;
+    return false;
+}
+
+/* What lies over s at p that isn't carried: -1 if nothing does. *carried: something carried is there. *open: s itself is hit there, or
+ * would be without what is carried. */
+static int over(const BareContext *ctx, const BareSpot *s, BareVec2 p, const BareSpot *dragged, bool *carried, bool *open) {
+    int own = hit_of(ctx, s->id);
+    *carried = *open = false;
+    for (int h = bare__hit_find(ctx, p); h >= 0; h = bare__hit_below(ctx, p, h)) {
+        if (in_chain(ctx, h, s->id)) { *open = true; return -1; }
+        if (is_around(ctx, h, own)) return -1;   /* what it is in: nothing lies over it here */
+        if (!is_carried(ctx, h, dragged)) return h;
+        *carried = true;
+    }
+    return -1;
+}
+
+/* It, by its ID or as the target says. */
+static bool end_now(BareSpot *s, BareSeenList *l, int *i) {
+    *l = bare__inspect(bare__window_ctx(s->window), false);
+    *i = known(s, l);
+    return *i >= 0 || bare__find(l, s->target, i, 1) == 1;
+}
+
+static bool differs(BareVec2 a, BareVec2 b) { return fabsf(a.x - b.x) >= 0.01f || fabsf(a.y - b.y) >= 0.01f; }
+
+static bool end_refused(BareSpot *s, const BareSeenList *l, int i, BareVec2 *at) {
+    if (l->at[i].disabled) return !refuse(l, i, "what it is dragged to became disabled");
+    if (!point_of(&l->at[i], at)) return !refuse(l, i, "the two ends of the drag can't be seen at the same time");
+    take(s, l, i, *at);
+    return false;
+}
+
+bool bare__aim_end(BareSpot *s, const BareSpot *dragged) {
+    BareSeenList l;
+    int i;
     BareVec2 at;
+    bool carried, open;
+    if (s->window != dragged->window || !end_now(s, &l, &i)) { bare__test_fail("what it is dragged to went away"); return false; }
+    if (end_refused(s, &l, i, &at)) return false;
     BareContext *ctx = bare__window_ctx(s->window);
-    BareSeenList l = bare__inspect(ctx, false);
-    int i = known(s, &l);
-    if (s->window != dragged->window || (i < 0 && bare__find(&l, s->target, &i, 1) != 1)) { bare__test_fail("what it is dragged to went away"); return false; }
-    if (l.at[i].disabled) return refuse(&l, i, "what it is dragged to became disabled");
-    if (!point_of(&l.at[i], &at)) return refuse(&l, i, "the two ends of the drag can't be seen at the same time");
-    bool other = fabsf(at.x - s->at.x) >= 0.01f || fabsf(at.y - s->at.y) >= 0.01f;
-    take(s, &l, i, at);
-    if (moved && (*moved = other)) return true;
-    return hits(ctx, s, &top) || (top >= 0 && in_chain(ctx, top, dragged->id)) || refuse_covered(ctx, s, top);
+    watched.count = 0;
+    int by = over(ctx, s, at, dragged, &carried, &open);
+    return (by < 0 && (open || carried)) || refuse_covered(ctx, s, by >= 0 ? by : bare__hit_find(ctx, at));
+}
+
+void bare__aim_track(BareSpot *s) {
+    BareSeenList l;
+    int i;
+    BareVec2 at;
+    const BareContext *ctx = bare__window_ctx(s->window);
+    if (s->reached || !end_now(s, &l, &i) || !point_of(&l.at[i], &at) || !differs(at, s->at)) return;   /* gone: that is said at the end */
+    if (inside(s->rect, ctx->mouse)) s->reached = true;
+    else take(s, &l, i, at);
+}
+
+BareDrop bare__aim_drop(BareSpot *s, const BareSpot *dragged) {
+    BareSeenList l;
+    int i;
+    BareVec2 at;
+    bool carried, open;
+    if (!end_now(s, &l, &i)) { bare__test_fail("what it is dragged to went away"); return BARE_DROP_FAILED; }
+    BareContext *ctx = bare__window_ctx(s->window);
+    BareVec2 mouse = ctx->mouse;
+    bool seen = point_of(&l.at[i], &at), moved = !seen || differs(at, mouse);
+    s->id = l.at[i].id;
+    int by = over(ctx, s, mouse, dragged, &carried, &open);
+    /* It made room, and what is dragged has its place. With something else under the mouse it was only passed over. */
+    if (moved && carried && by < 0 && !open) return BARE_DROP_HERE;
+    if (end_refused(s, &l, i, &at)) return BARE_DROP_FAILED;
+    if (moved) return BARE_DROP_MOVED;
+    if (by < 0) return BARE_DROP_HERE;
+    refuse_covered(ctx, s, by);
+    return BARE_DROP_FAILED;
 }
 
 bool bare__aim_lost(const BareSpot *s) {

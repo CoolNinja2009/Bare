@@ -253,6 +253,15 @@ if(TARGET bare_cli)
     cli_test(drag_in_a_list_that_moves 0 ${lively} "DO=drag #sort[0] to #sort[3]" "SAW=row 0 dropped on row 3")
     cli_test(drag_to_one_that_is_cut_off 0 ${form} "ARGS=--size\;460x700" "DO=drag #card to #few" "SAW=card dropped outside after 8 moves")
 
+    # What the mouse carries lies over the place it is dropped on, and doesn't cover it. What stays put does.
+    cli_test(drag_with_a_ghost 0 ${lively} "DO=drag #token to #zone" "SAW=token dropped in the zone")
+    cli_test(drag_with_a_ghost_let_through 0 ${lively} "ARGS=--\;through" "DO=drag #token to #zone" "SAW=token dropped in the zone")
+    cli_test(drag_with_a_ghost_over_a_cover 1 ${lively} "DO=drag #token to #second" "SAW=token dropped in the second zone" "MATCH=covered by box #veil")
+    cli_test(drag_by_a_grip 0 ${lively} "DO=drag #grip[0] to #bar[2]" "SAW=bar 0 dropped on bar 2")
+    cli_test(drag_in_a_list_that_swaps 0 ${lively} "DO=drag #swap[0] to #swap[2]\; drag #swap[3] to #swap[1]" "SAW=order 1 2 0 3\;order 3 1 2 0")
+    cli_test(drag_in_a_list_that_glides 0 ${lively} "ARGS=--\;glide" "DO=drag #swap[0] to #swap[2]" "SAW=order 1 2 0 3")
+    cli_test(scroll_to_in_a_scrolling_parent 0 ${lively} "DO=scroll #inner to 8\; click #inner[8]" "SAW=inner 8")
+
     # An element stays the same one when its name changes.
     cli_test(double_click_renames 0 ${lively} "DO=double-click button \"Play\"\; click button \"Play\"" "SAW=Play clicked\;Pause clicked double\;Play clicked")
     cli_test(hover_renames 0 ${lively} "DO=click button \"Buy\"" "SAW=Buy it now clicked")
