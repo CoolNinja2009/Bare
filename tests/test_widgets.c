@@ -214,10 +214,44 @@ TEST(disabled_input_ignores_text) {
     reset();
 }
 
+static BareState off_field(bool off, bool panel) {
+    BareState s = { 0 };
+    begin();
+    bare_column(.disabled = panel) s = bare_input(text, sizeof text, .id = BARE_ID("name"), .width = 200, .disabled = off);
+    end();
+    return s;
+}
+
 static float opacity_of(const char *id) {
     for (int i = 0; i < ctx->elem_count; i++)
         if (ctx->elems[i].id == bare_id(id)) return ctx->elems[i].opacity;
     return -1;
+}
+
+TEST(input_option_disabled) {
+    memcpy(text, "Ada", 4);
+    off_field(false, false);
+    click(50, 15);
+    CHECK(off_field(false, false).focused);
+    type("?");                       /* typed before the frame that disables it */
+    BareState s = off_field(true, false);
+    CHECK(!s.focused && !s.changed && !strcmp(text, "Ada"));
+    bare_ctx_a11y_listen(ctx, true);
+    click(50, 15);
+    type("?");
+    key(BARE_KEY_BACKSPACE);
+    s = off_field(true, false);
+    CHECK(!s.clicked && !s.hovered && !s.focused && !strcmp(text, "Ada"));
+    CHECK(bare_focused() == 0 && bare_ctx_text_input(ctx, NULL) == BARE_TEXT_INPUT_NONE);
+    const BareA11yTree *t = bare_ctx_a11y_update(ctx);
+    int i = bare_a11y_find(t, bare_id("name"));
+    CHECK(i >= 0 && t->nodes[i].disabled && !t->nodes[i].focusable);
+    for (int panel = 0; panel < 2; panel++) {   /* in a disabled box too: dimmed once */
+        reset();                     /* the first frame has no fade */
+        off_field(true, panel == 1);
+        CHECK_NEAR(opacity_of("name"), 0.5f, 1e-6);
+    }
+    reset();
 }
 
 /* All five widgets, each disabled by itself (the field by its style) or by the panel around them. */
@@ -274,6 +308,7 @@ int main(void) {
     RUN(list_item_selection_follows_clicks);
     RUN(disabled_button_ignores_space);
     RUN(disabled_input_ignores_text);
+    RUN(input_option_disabled);
     RUN(disabled_widgets_are_dimmed_once);
     RUN(disabled_widgets_keep_their_values);
     return test_report();

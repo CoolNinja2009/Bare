@@ -491,8 +491,8 @@ bare_column(.disabled = busy, .gap = 8) { bare_input(name, sizeof name); bare_ch
 
 It gets no hover, press, click, keys or focus (it loses the focus it had), and screen readers say so. It still covers
 what is under it, and a click on it doesn't reach its parents either. The wheel still scrolls. Bare's widgets draw at
-half opacity; give a box of your own the look you want. `bare_input` takes it from a box around it, as above, or from
-its `.style`.
+half opacity; give a box of your own the look you want. `bare_input` has it too: `bare_input(name, sizeof name,
+.disabled = true)`.
 
 **Keys:** `bare_key_down(BARE_KEY_SHIFT)` is true while held; `bare_key_pressed(BARE_KEY_S)` is true in the frame it
 goes down (and again on auto-repeat, like `keydown`). Letters follow the user's keyboard layout. A shortcut:

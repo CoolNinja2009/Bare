@@ -1064,6 +1064,7 @@ typedef struct BareInput {
     bool keep_tab;                  /* single-line: Tab doesn't move focus; bare_key_pressed(BARE_KEY_TAB) sees it
                                        (completion). Shift+Tab still moves focus back */
     bool read_only;                 /* can be selected and copied, not changed */
+    bool disabled;                  /* no mouse, keys or focus, and drawn dimmed (see BareBox.disabled) */
     float size;                     /* text size (0 = the text style's) */
     BareFont font;
     BareColor color;                /* text colour (alpha 0 = the style's) */

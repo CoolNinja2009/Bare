@@ -261,6 +261,7 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
     box.width = in->width;
     box.height = in->height;
     box.focusable = true;
+    box.disabled = in->disabled;
     box.scroll = in->multiline ? BARE_SCROLL_Y : BARE_SCROLL_X;
     box.cursor = BARE_CURSOR_TEXT;
     box.a11y.role = BARE_ROLE_EDIT;
