@@ -236,23 +236,45 @@ static void watch(const BareSpawn *s, HANDLE process, BareSpawnResult *r) {
 
 typedef LONG (NTAPI *Set)(int what, void *in, ULONG size);
 
+static bool cache_right(LUID *id) { return LookupPrivilegeValueW(NULL, L"SeProfileSingleProcessPrivilege", id); }
+
+/* Only looks whether this account has the right. Windows gives it out turned off. */
 bool bare_may_empty_cache(void) {
     HANDLE token;
-    TOKEN_PRIVILEGES want = { .PrivilegeCount = 1 };
-    want.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    if (!LookupPrivilegeValueW(NULL, L"SeProfileSingleProcessPrivilege", &want.Privileges[0].Luid)) return false;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) return false;
-    /* It turns on a right that this account has already, for this process alone. Without it the call works and the error says so. */
-    bool ok = AdjustTokenPrivileges(token, FALSE, &want, 0, NULL, NULL) && GetLastError() == ERROR_SUCCESS;
+    LUID id;
+    DWORD size = 0;
+    if (!cache_right(&id) || !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+    GetTokenInformation(token, TokenPrivileges, NULL, 0, &size);
+    TOKEN_PRIVILEGES *all = need(calloc(1, size + sizeof *all));
+    bool has = false;
+    if (GetTokenInformation(token, TokenPrivileges, all, size, &size))
+        for (DWORD i = 0; i < all->PrivilegeCount; i++)
+            has = has || (all->Privileges[i].Luid.LowPart == id.LowPart && all->Privileges[i].Luid.HighPart == id.HighPart);
+    free(all);
     CloseHandle(token);
-    return ok;
+    return has;
 }
 
+/* The right is on only for the call: the app that starts next inherits what this process has. */
 bool bare_empty_cache(void) {
     HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
     Set set = ntdll ? (Set)(void (*)(void))GetProcAddress(ntdll, "NtSetSystemInformation") : NULL;
-    int purge_standby_list = 4;
-    return set && set(80 /* SystemMemoryListInformation */, &purge_standby_list, sizeof purge_standby_list) >= 0;
+    HANDLE token;
+    TOKEN_PRIVILEGES on = { .PrivilegeCount = 1 }, before = { 0 };
+    DWORD size = sizeof before;
+    on.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    if (!set || !cache_right(&on.Privileges[0].Luid)) return false;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) return false;
+    /* Without the right the call succeeds too, and only the error says so. */
+    bool ok = AdjustTokenPrivileges(token, FALSE, &on, sizeof before, &before, &size) && GetLastError() == ERROR_SUCCESS;
+    if (ok) {
+        int purge_standby_list = 4;
+        ok = set(80 /* SystemMemoryListInformation */, &purge_standby_list, sizeof purge_standby_list) >= 0;
+        /* Nothing in `before`: it was on already */
+        if (before.PrivilegeCount && (!AdjustTokenPrivileges(token, FALSE, &before, 0, NULL, NULL) || GetLastError() != ERROR_SUCCESS)) ok = false;
+    }
+    CloseHandle(token);
+    return ok;
 }
 
 BareSpawnResult bare_spawn(const BareSpawn *s) {

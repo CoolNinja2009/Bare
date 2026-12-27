@@ -203,10 +203,10 @@ By default it times what the app really does on that system. On Windows the CPU 
 are shown. On Linux and macOS the app waits for the GPU, so the first frame is the GPU's.
 
 ```
-startup  widgets  release  windows  12 runs  warm
+startup  widgets  release  windows  12 runs
   bare_window called            29 ms   (28-33)
-  first finished frame (CPU)    33 ms   (31-38)
-  first finished frame (GPU)   297 ms   (290-340)
+  first finished frame (CPU)    33 ms   (31-38)   warm
+  first finished frame (GPU)   297 ms   (290-340)   warm (2 disk reads)
 not measured: starting the system's window support, creating a window, the compositor, the monitor
 cold start: not measured (needs --cold with administrator rights)
 ```
@@ -217,10 +217,13 @@ cold start: not measured (needs --cold with administrator rights)
 - An app whose first frame has a canvas has no CPU number: a placeholder doesn't count as a finished frame.
 - Numbers are the median and range, in real time, counted from just before the process is started.
 - Default 12 runs after one that is discarded. `--runs N` changes it. Runs go one after another so they don't disturb each other.
+- Each of the two rows says how warm its starts were, by the median of the times that a start waited for the disk: 0 is `warm`, 1 to 4
+  `warm (2 disk reads)`, more `partly cached (N disk reads)`. A few are normal on the GPU: Direct3D makes small files of its shader
+  cache again at every start. If the number isn't known, it says `cache state unknown`.
 - It says "first finished frame", never "time to visible". It names the build type, and warns about a Debug build.
-- `--cold` empties the system's file cache before each of 3 runs. This needs administrator or root rights and slows the whole
-  computer for a while, so it only happens when asked for. `bare` never asks for the rights itself: without them it says "not
-  measured" and exits with 2. It leaves the graphics driver's shader cache alone and says so.
+- `--cold` empties the system's file cache before every start that counts, 3 for each row, or `--runs` up to 10. This
+  needs administrator or root rights and slows the whole computer for a while, so it only happens when asked for. `bare` never asks
+  for the rights itself: without them it says "not measured" and exits with 2. It leaves the graphics driver's shader cache alone and says so.
 - `--max 100` fails when the median of the app's real first finished frame is above 100 ms. If that can't be measured on the
   machine, it exits with 2 instead of passing on another number. With `--cpu` it checks the CPU number.
 

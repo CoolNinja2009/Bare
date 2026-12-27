@@ -133,17 +133,29 @@ static bool watch(const BareSpawn *s, pid_t pid, BareSpawnResult *r) {
     return true;
 }
 
+/* A parent can leave SIGCHLD ignored, and exec keeps that. Then the system throws a child's exit code away. old_one: to put back. */
+static void keep_exit_codes(struct sigaction *old_one) {
+    struct sigaction normal;
+    memset(&normal, 0, sizeof normal);
+    normal.sa_handler = SIG_DFL;
+    sigemptyset(&normal.sa_mask);
+    sigaction(SIGCHLD, &normal, old_one);
+}
+
 #ifdef __APPLE__
 bool bare_may_empty_cache(void) { return geteuid() == 0; }
 
 bool bare_empty_cache(void) {
     char *args[] = { "purge", NULL };
-    pid_t pid, got;
+    pid_t pid, got = -1;
     int status = 0;
-    if (posix_spawn(&pid, "/usr/sbin/purge", NULL, NULL, args, environ)) return false;
-    do got = waitpid(pid, &status, 0);
+    struct sigaction child;
+    keep_exit_codes(&child);
+    if (posix_spawn(&pid, "/usr/sbin/purge", NULL, NULL, args, environ)) pid = 0;
+    if (pid) do got = waitpid(pid, &status, 0);
     while (got < 0 && errno == EINTR && !stop);
-    return got == pid && WIFEXITED(status) && !WEXITSTATUS(status);
+    sigaction(SIGCHLD, &child, NULL);
+    return pid && got == pid && WIFEXITED(status) && !WEXITSTATUS(status);
 }
 #else
 #define DROP "/proc/sys/vm/drop_caches"
@@ -161,12 +173,8 @@ bool bare_empty_cache(void) {
 BareSpawnResult bare_spawn(const BareSpawn *s) {
     BareSpawnResult r = { 0 };
     if (stop) { r.interrupted = true; return r; }
-    /* A parent can leave SIGCHLD ignored, and exec keeps that. Then the system throws the app's exit code away. */
-    struct sigaction normal, child;
-    memset(&normal, 0, sizeof normal);
-    normal.sa_handler = SIG_DFL;
-    sigemptyset(&normal.sa_mask);
-    sigaction(SIGCHLD, &normal, &child);
+    struct sigaction child;
+    keep_exit_codes(&child);
     pid_t pid = 0;
     r.started_at = bare__clock();
     int error = start(s, &pid);
