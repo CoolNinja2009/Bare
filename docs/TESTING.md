@@ -17,8 +17,9 @@ The start of a line is a TARGET: `checkbox "Night mode"`, `#room[1]`. `[x,y WxH]
 
 **2. Write a script**, one command on a line, in a file such as `night.test`. A comment is `# ` and text.
 
-**3. Run it:** `bare test build/bin/widgets night.test`. Exit code 0: passed. 1: a check failed. 2: the script has a mistake,
-or the app crashed or didn't start. A failure says what it found and what is near. Fix that line and run it again.
+**3. Run it:** `bare test build/bin/widgets night.test`. Exit code 0: passed. 1: a check failed, or the app
+ended too early. 2: the script has a mistake, the app crashed or didn't start, or the run took longer than `--timeout`. A failure
+says what it found and what is near. Fix that line and run it again. A `note` isn't a failure.
 
 | Command | Does |
 |---|---|
@@ -30,18 +31,19 @@ or the app crashed or didn't start. A failure says what it found and what is nea
 | `expect TARGET STATE` | checks |
 | `answer-dialog "a.txt"` | answers the next file dialog. `answer-dialog cancel` cancels it |
 | `drop "a.txt"` | drops a file where the mouse is |
-| `window "Title"` | the next commands are for this window |
+| `window "Title"` | the next commands are for the window with this full title |
 | `resize 600x400`, `wait 2` | the window's size; seconds of the app's clock |
 | `shot "a.png"`, `tree` | saves a picture; prints the tree |
-| `close`, `expect exit` | presses the window's close button; the app has ended (only as the last line) |
+| `close`, `expect exit` | presses the window's close button; the app has ended, with exit code 0 (only as the last line) |
 
-**TARGET:** `button "Save"` (role and full name), `#save`, or `button "Delete" in #todo[1]` when there are several.
+**TARGET:** `button "Save"` (role and full name), `#save`, or `button "Remove" in #file[2]` when there are several.
 It must match one element.
 
 **STATE:** nothing (it is visible), `gone`, `absent`, `checked`, `unchecked`, `selected`, `focused`, `enabled`, `disabled`,
 `value "text"`, `contains "text"`, `count 3`.
 
-- `gone`: it was there before, and now it isn't. `absent`: it was never there.
+- `gone`: it was there before, and now it isn't.
+- `absent`: it isn't there now. It looks once and doesn't wait. For what must not appear later, put `wait 3` before it.
 - `value` is for fields and sliders: `expect slider "Volume" value "40"`.
 
 **Common mistakes**
@@ -49,12 +51,12 @@ It must match one element.
 - The text in a control is its name. Write `click button "Save"`, not `click text "Save"`.
 - `answer-dialog` comes before the click that opens the dialog.
 - If the app closes, end with `expect exit`.
-- `expect` waits by itself, up to 5 seconds. Don't put `wait` before it.
+- `expect` waits by itself, up to 5 seconds (only `absent` doesn't). Don't put `wait` before the others.
 - `type` adds to what is in the field. To replace it: `click` the field, `key shortcut+a`, `type "new"`.
 - A list has only the rows in view. `scroll` to a row before you use it.
 - After an action, `expect` what it changed. A script without `expect` tests almost nothing.
 
-Three complete scripts:
+Three complete scripts. The last one saves a file in the folder where you start it.
 
 ```
 # night.test: bare test build/bin/widgets night.test
@@ -86,9 +88,9 @@ expect text "Welcome, Ada! (0 characters of bio)"
 ```
 # save.test: bare test build/bin/write save.test
 type "Hello. " in #editor
-answer-dialog "hello.md"
+answer-dialog "bare-save-example.md"
 click #save_btn
-expect list-item "hello.md" selected
+expect list-item "bare-save-example.md" selected
 close
 expect exit
 ```
@@ -114,15 +116,17 @@ bare tree build/bin/widgets -c 'click list-item "Kitchen"'
 
 A failure saves a picture in the folder `bare-test`, where the command was started. Paths in a script start from there too.
 Bare's own complaints fail a test as well: a duplicate ID, an unclosed container, a Bare call outside a frame, an image or
-font that can't be loaded. A `note` in the output doesn't fail it, but read it: it often says that a check proves less than it
-seems to.
+font that can't be loaded. Read the notes of a test that passed: one often says that a check proves less than it seems to.
+
+`BARE_CAPTURE`, `BARE_RECORD`, `BARE_EVENTS` and the variables that go with them don't reach the app. A note says so. Use `shot`.
 
 **What a user can't do fails.** A click goes to the middle of the element as real mouse input. It is refused if the element is
 disabled, covered there or out of reach. Bare scrolls to an element that is out of view by itself.
 
 **Time.** The app's clock is virtual: two seconds of animation take milliseconds, and the same script gives the same result.
 Before each command Bare waits until nothing moves and nothing loads. An `expect` that isn't true takes about 5 real seconds to
-fail, because the app may be waiting for a thread of its own.
+fail, because the app may be waiting for a thread of its own. Only `absent` doesn't wait: it looks once, and a `note` says so if that
+was right after an action. It doesn't check either that the target was never there.
 
 ### `bare tree --all`
 
@@ -131,36 +135,44 @@ It adds every other box as `(box)`, with the line of the source it comes from, a
 | Mark | Means |
 |---|---|
 | `clipped 40%` | that share of it is cut off, by a box around it or by the window |
-| `cut` | letters are missing: an ellipsis, `.max_lines`, or a text wider than its box |
+| `cut` | letters are missing: an ellipsis, `.max_lines`, or a text wider than its box. One that is too tall for its box is `clipped` |
 | `overflows by 24 px` | what is in it sticks out of it |
-| `covered by ...`, `out of sight`, `has no size`, `fully transparent` | nobody can see it |
+| `covered by ...`, `out of sight`, `only a 2 px strip in view`, `has no size`, `fully transparent` | nobody can see it, or hardly |
 
-A mark is a hint. Bare can't know that an ellipsis is meant, or that a wallpaper is larger than the window on purpose. A value
-that is too long for its field has no mark.
+`bare tree` without `--all` prints the last row's marks too, and `no name`, `no role` and `.a11y.disabled doesn't stop clicks`: what a
+script or a screen reader can't find or use.
+
+A mark is a hint. Bare can't know that an ellipsis is meant, or that a wallpaper is larger than the window on purpose.
 
 ### `bare time`
 
 `bare time build/bin/widgets` says how long the app takes to its first finished frame, without a window:
 
 ```
-startup  widgets  release  windows  12 runs  partly cached (2 disk reads)
+startup  widgets  release  windows  12 runs
   bare_window called            30 ms   (27-35)
-  first finished frame (CPU)    32 ms   (30-38)
-  first finished frame (GPU)   354 ms   (305-453)
+  first finished frame (CPU)    32 ms   (30-38)   warm
+  first finished frame (GPU)   354 ms   (305-453)   warm (2 disk reads)
 ```
 
-These are the median and the range, from just before the process starts. On Windows the CPU draws the first frames while the GPU
-starts, so both are shown; on Linux and macOS the app waits for the GPU.
+This is shortened: below the numbers it says what isn't in them. They are the median and the range, from just before the process
+starts. On Windows the CPU draws the first frames while the GPU starts, so both are shown; on Linux and macOS the app waits for the GPU.
+
+The end of a row says where the app's files came from, by the median of its starts:
+
+- `warm`: from memory, with at most 4 reads from the disk;
+- `partly cached (N disk reads)`: more than that. Run it again;
+- `cache state unknown`: the system doesn't say.
 
 | Option | |
 |---|---|
 | `--runs 12` | starts that count. One more goes first and doesn't |
-| `--max 100` | exit code 1 if the median of the app's real first finished frame is above 100 ms, 2 if it can't be measured |
+| `--max 100` | exit code 1 if the median of the app's real first finished frame is above 100 ms, 2 if it can't be measured. With `--cpu` or `--gpu` it judges that number |
 | `--cpu`, `--gpu` | only what the CPU, or only what the GPU, draws |
-| `--cold` | empties the file cache of the **whole computer** before each of 3 runs. Needs administrator or root rights |
+| `--cold` | empties the file cache of the **whole computer** before every start that counts: 3 for the CPU's time and 3 for the GPU's, or `--runs` for each, 10 at most. Every program is slower for a while. Needs administrator or root rights |
 
 It is not the time until a user sees something. It leaves out the system's window support, creating the window, the compositor
-and the monitor, and the picture of the last run that Bare can show until then. Measure a release build; it warns about a debug one.
+and the monitor, and the picture of the last run that Bare can show until then. Measure a release build; it warns about a debug one. `release` and `debug` say how Bare was built, not the app.
 
 ## Limits
 
@@ -173,14 +185,33 @@ over all of it. These are not noticed, and pass:
 **Long lists.** A list made with `bare_visible` has only the rows in view. So `count` doesn't count the others, and `gone` and
 `absent` prove nothing about them. A note says so.
 
-**Windows don't overlap.** A click reaches a window that another one would cover on a real desktop.
+**Windows don't overlap.** A click reaches a window that another one would cover on a real desktop. A window with `.parent` can't be
+opened, as there is no other program's window to put it into.
+
+**What `--all` leaves unmarked on purpose**, because it is usually meant:
+
+- a box with `.offset`, or an absolute one without children, that hangs over an edge and has no text, role or click: a glow, a carousel.
+  A carousel at its first page has no offset yet, so it is still called `clipped`;
+- a small box that sticks out equally on both sides of a thin one, as the knob of a slider does;
+- a box that another layer of the same thing covers, an empty box that only makes room, a text without letters, Bare's own scrollbars.
+
+A value that is too long for its field has no mark either.
 
 **Apps that fade.** Each command first waits, for up to 5 seconds, until the app is still. What is over by then can't be checked
 or photographed. An animation that never ends only gets a note.
 
 **Not tested at all:** the system's own part, such as creating windows, the compositor, native dialogs, input methods and a
-real screen reader. Nothing compares pictures. `bare_rt` apps don't run. Without `--gpu` a canvas is only marked in pictures,
-and an app that reads results back from the GPU fails with "this app needs --gpu".
+real screen reader. Nothing compares pictures. Without `--gpu` a canvas is only marked in pictures,
+and an app that reads one back (`bare_canvas_read`) fails with "this app needs --gpu".
+
+**`bare_rt`.** Apps that link it can't be tested or timed yet: `bare` says so, with exit code 2.
+
+**Apps that are shipped.** Anyone who can set `BARE_TEST` for an app can run it hidden. Build Bare with `-DBARE_TESTABLE=OFF` to leave all of
+this out of the app: then the variable does nothing, and `bare` can't test it. On Linux and macOS a setuid or setgid program ignores
+`BARE_TEST` in any case.
+
+**The exit code of the app.** If the app ends with another code than 0 after its script is done, the test passes with a note. Only
+`expect exit` needs 0.
 
 **Passwords.** `tree` never prints the value of a password field. But the text of a script's own `type` command is shown when
 that line, or the one after it, fails. Don't put a real password in a script.
@@ -206,7 +237,8 @@ says so. Then use `drag TARGET by X Y`.
 
 **`bare time`.** `--cold` has never been run with the rights it needs: only its refusal is tested. The graphics driver's own
 shader cache isn't emptied by it. An app whose first frame has a canvas has no
-CPU number, and one that calls `bare_prepare` gets a GPU number that is too high.
+CPU number, and one that calls `bare_prepare` gets a GPU number that is too high. An app with `bare_window_cpu(true)` still gets a GPU row,
+though its users never wait for the GPU.
 
 **Per system**
 

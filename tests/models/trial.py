@@ -16,7 +16,8 @@ OLLAMA = "http://127.0.0.1:11434"
 MODELS = ["qwen3:14b", "llama3.2:3b"]
 TRIES = 3
 CONTEXT = 12288      # tokens: the page, the tree and three tries
-BUSY, FREE = 40, 10  # %, GB: a GPU that others use more than this, or with less memory, is left alone
+BUSY = 40            # %: a GPU that others use more than this is left alone
+ROOM = 1.5           # GB that a model needs beside its own size: the context
 
 # name, what is asked, breaks that a script must notice, a script that does it
 TASKS = [
@@ -65,22 +66,29 @@ def ask(path, body=None):
         return json.load(r)
 
 
-def why_not_now():
-    """Why no model should be loaded, or None."""
+def needs(model):
+    """GB of the GPU's memory, from the size that Ollama tells. It loads nothing."""
+    sizes = {m["name"]: m["size"] / 1e9 for m in ask("/api/tags")["models"]}
+    size = sizes.get(model) or sizes.get(model + ":latest")
+    return size and size + ROOM
+
+
+def why_not_now(need):
+    """Why a model that needs so many GB shouldn't be loaded, or None."""
     try:
         said = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.free", "--format=csv,noheader,nounits"],
                               capture_output=True, text=True, check=True).stdout
         used, free = (float(x) for x in said.splitlines()[0].split(","))
     except (OSError, ValueError, IndexError, subprocess.CalledProcessError):
         return None      # no NVIDIA GPU to disturb
-    if used > BUSY or free < FREE * 1000:
-        return f"the GPU is in use: {used:.0f} % busy, {free / 1000:.1f} GB free"
+    if used > BUSY or free * 1.048576 < need * 1000:   # nvidia-smi counts in MiB
+        return f"the GPU is in use: {used:.0f} % busy, {free * 1.048576 / 1000:.1f} GB free, and it needs {need:.1f}"
     return None
 
 
-def wait_for_gpu(minutes):
+def wait_for_gpu(need, minutes):
     end = time.time() + minutes * 60
-    while why := why_not_now():
+    while why := why_not_now(need):
         if time.time() >= end:
             return why
         time.sleep(10)
@@ -100,7 +108,7 @@ class Bare:
         return r.returncode, said.replace(str(self.app), "form")
 
     def test(self, script, broken=None):
-        if re.search(r'^\s*shot\s.*[/\\:]', script, re.M):   # pictures stay in the folder of this trial
+        if re.search(r'(^|;)\s*shot\s[^\n]*[/\\:]', script, re.M):   # pictures stay in the folder of this trial
             return 2, "shot: only a file name, without a folder\n"
         (self.work / "my.test").write_text(script, encoding="utf-8", newline="\n")
         return self.run("test", "my.test", *(["--", "break=" + broken, "log.txt"] if broken else []))
@@ -191,7 +199,11 @@ def main():
         system = SYSTEM.format(page=page, tree=tree)
         with open(a.log or os.devnull, "w", encoding="utf-8") as log:
             for model in a.models:
-                if why := wait_for_gpu(a.wait):
+                need = needs(model)
+                if not need:
+                    print(f"{model}: Ollama doesn't have it")
+                    return 2
+                if why := wait_for_gpu(need, a.wait):
                     print(f"{model}: not loaded, {why}")
                     return 2
                 try:
