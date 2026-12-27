@@ -1,8 +1,11 @@
 /* What only a GPU can do: a canvas that a pass fills green, one that a compute shader fills blue, and both read back. It writes down what
- * the reads brought (log.h). With `second` it opens another window, with the blue one alone. With `late` it reads once Space is pressed. */
+ * the reads brought (log.h). With `second` it opens another window, with the blue one alone. With `late` it reads once Space is pressed.
+ * With `third` it has none of this but in its third start with the same home. */
 #include "bare.h"
 #include "log.h"
 #include "fill_shaders.h"
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define SIDE 64
@@ -14,7 +17,26 @@ static void got(void *user, const BarePixels *p) {
     say("%s: %dx%d, the last pixel is %d %d %d", (const char *)user, p->width, p->height, px[0], px[1], px[2]);
 }
 
+/* How often it was started, from a file in the home. */
+static int starts(void) {
+    char path[2048];
+    snprintf(path, sizeof path, "%s/starts", getenv("HOME") ? getenv("HOME") : ".");
+    FILE *f = fopen(path, "ab");
+    if (!f) return 0;
+    fputc('x', f);
+    fseek(f, 0, SEEK_END);
+    int n = (int)ftell(f);
+    fclose(f);
+    return n;
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "third") && starts() != 3) {
+        if (!bare_window(200, 100, "Shaders")) return 1;
+        while (bare_frame()) bare_box(.width = SIDE, .height = SIDE, .color = BARE_RGB(0, 255, 0));
+        bare_quit();
+        return 0;
+    }
     log_open(argc, argv);
     if (!bare_window(200, 100, "Shaders")) return 1;
     BareWindow second = argc > 1 && !strcmp(argv[1], "second") ? bare_window_new(.width = 120, .height = 80, .title = "Second") : 0;

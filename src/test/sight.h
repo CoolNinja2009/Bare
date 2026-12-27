@@ -8,6 +8,10 @@ struct BareContext;
 const char *bare__unseen(const struct BareContext *ctx, const BareSeenList *l, int i, bool mark);
 /* "   ! covered by box #sheet [...]", or "". */
 void        bare__sight_mark(const struct BareContext *ctx, const BareSeenList *l, int i, char *out, size_t size);
+/* The line of element i in `bare tree`, indented, with all its marks. all: the list is of all elements, and mistakes in the layout
+ * are marked too: cut, clipped 50%, overflows by 40 px. */
+#define BARE_TREE_LINE (3 * BARE_SEEN_LINE + 200)
+void        bare__tree_line(const struct BareContext *ctx, const BareSeenList *l, int i, bool all, char *out, size_t size);
 /* The one element that t means: the only match, or the only one of several that counts. Returns how many it may be, and the first max of
  * them in out; 1: it is out[0].
  * seen: only what a user can see counts, for a check. Else all but what is transparent or has no size: what an action does mustn't depend on

@@ -74,8 +74,9 @@ static void say_ended(const Options *o, const BareLaunch *l) {
     bare_print_tail(l->output);
 }
 
-/* One start. False: it stops everything, and that has been said. count: it goes into the numbers. */
-static bool run_once(const Options *o, const char *exe, bool count, Series *s) {
+/* One start. False: it stops everything, and that has been said. number: from 1; 0 doesn't count. */
+static bool run_once(const Options *o, const char *exe, int number, int runs, Series *s) {
+    bool count = number > 0;
     if (o->cold && count && !bare_empty_cache()) {
         printf("cold start: not measured (the system didn't empty its file cache)\n");
         return false;
@@ -84,7 +85,10 @@ static bool run_once(const Options *o, const char *exe, bool count, Series *s) {
     bool ok = bare_launch(o, exe, "", 0, &l);
     const BareReport *r = &l.report;
     const char *why = r->refused ? r->refused : r->unfinished;
-    if (ok && why) {
+    if (ok && why && count) {   /* the first one could do it, so something broke: numbers of the rest would hide that */
+        printf("not measured  %s: start %d of %d had no finished frame: %.*s\n", o->app, number, runs, (int)strcspn(why, "\n"), why);
+        ok = false;
+    } else if (ok && why) {
         s->refused = r->refused != NULL;
         snprintf(s->why, sizeof s->why, "%.*s", (int)strcspn(why, "\n"), why);
     } else if (ok && (!r->done || r->frame_at <= 0 || l.end.crashed)) {
@@ -111,14 +115,34 @@ static bool measure(const Options *o, const char *exe, bool gpu, int runs, Serie
     /* The first start doesn't count: it brings the files into the system's cache, and the graphics driver writes its shader cache into
      * the new home. Without that every start would be the first one on this computer. */
     for (int i = 0; i <= runs && !*s->why; i++)
-        if (!run_once(&with, exe, i > 0, s)) return false;
+        if (!run_once(&with, exe, i, runs, s)) return false;
     return true;
 }
 
-static void print_row(const char *name, const double *ms, int n, const char *mark) {
+/* Even with everything in memory a start on the GPU can wait for the disk: on Windows Direct3D makes small files of its shader cache
+ * (D3DSCache, *.dxcache-shm) again each time, which is 2 reads. A few are therefore still a warm start, but the number is always told. */
+#define WARM_READS 4
+
+void bare_time_state(bool cold, double reads, char *out, size_t cap) {
+    const char *is = cold ? "cold" : reads <= WARM_READS ? "warm" : "partly cached";
+    if (reads < 0) snprintf(out, cap, "%s", cold ? "cold (disk reads unknown)" : "cache state unknown");
+    else if (reads == 0 && !cold) snprintf(out, cap, "%s", is);
+    else snprintf(out, cap, "%s (%g disk read%s)", is, reads, reads == 1 ? "" : "s");
+}
+
+static void print_row(const char *name, const double *ms, int n) {   /* without the end of the line */
     double median = 0, low = 0, high = 0;
     bare_time_summary(ms, n, &median, &low, &high);
-    printf("  %-26s%6.0f ms   (%.0f-%.0f)%s\n", name, median, low, high, mark);
+    printf("  %-26s%6.0f ms   (%.0f-%.0f)", name, median, low, high);
+}
+
+static void print_frame(const Options *o, const char *name, const Series *s, const char *mark) {
+    char state[64];
+    double reads = median_of(s->faults, s->n);
+    for (int i = 0; i < s->n; i++) if (s->faults[i] < 0) reads = -1;
+    bare_time_state(o->cold, reads, state, sizeof state);
+    print_row(name, s->frame, s->n);
+    printf("   %s%s\n", state, mark);
 }
 
 static void print_head(const Options *o, const Series *cpu, const Series *gpu, int runs) {
@@ -126,20 +150,7 @@ static void print_head(const Options *o, const Series *cpu, const Series *gpu, i
     for (const char *c = name; *c; c++) if ((*c == '/' || *c == '\\') && c[1]) name = c + 1;
     int length = (int)strlen(name);
     if (length > 4 && !strcmp(name + length - 4, ".exe")) length -= 4;
-    printf("startup  %.*s  %s  " SYSTEM "  %d run%s  ", length, name, cpu->debug || gpu->debug ? "debug" : "release", runs, runs == 1 ? "" : "s");
-    double reads = 0;
-    bool known = true;
-    const Series *both[] = { cpu, gpu };
-    for (int i = 0; i < 2; i++) {
-        for (int k = 0; k < both[i]->n; k++) known = known && both[i]->faults[k] >= 0;
-        double m = both[i]->n ? median_of(both[i]->faults, both[i]->n) : 0;
-        if (m > reads) reads = m;
-    }
-    if (o->cold && known) printf("cold (%g disk reads)\n", reads);
-    else if (o->cold) printf("cold\n");
-    else if (!known) printf("cache state unknown\n");
-    else if (reads > 0) printf("partly cached (%g disk reads)\n", reads);
-    else printf("warm\n");
+    printf("startup  %.*s  %s  " SYSTEM "  %d run%s\n", length, name, cpu->debug || gpu->debug ? "debug" : "release", runs, runs == 1 ? "" : "s");
 }
 
 /* --max is about what users get, or about the one that was asked for. */
@@ -165,13 +176,15 @@ static int report(const Options *o, const Series *cpu, const Series *gpu, int ru
     bool real_cpu = o->cpu || (!o->gpu && first_cpu);
     print_head(o, cpu, gpu, runs);
     const Series *start = cpu->n ? cpu : gpu;
-    print_row("bare_window called", start->window, start->n, "");
-    if (cpu->n) print_row(CPU_ROW, cpu->frame, cpu->n, gpu->refused && !real_cpu ? "   not what users get here" : "");
+    print_row("bare_window called", start->window, start->n);
+    printf("\n");
+    if (cpu->n) print_frame(o, CPU_ROW, cpu, gpu->refused && !real_cpu ? "   not what users get here" : "");
     else if (cpu->frame) printf("  %-26s  not measured: %s\n", CPU_ROW, cpu->why);
-    if (gpu->n) print_row(GPU_ROW, gpu->frame, gpu->n, "");
+    if (gpu->n) print_frame(o, GPU_ROW, gpu, "");
     else if (gpu->frame) printf("  %-26s  not measured: %s\n", GPU_ROW, gpu->why);
     if (cpu->n && gpu->n) printf("the CPU and GPU times are from separate runs. In a normal start both work at once\n");
     if (cpu->n && gpu->n && !first_cpu) printf("the first frame of this app is the GPU's\n");
+    if (o->cpu && !BOTH) printf("users of this system get the GPU's frame, and this is only what the CPU takes\n");
     if (cpu->debug || gpu->debug) printf("Debug build: slower than what users get\n");
     printf("not measured: starting the system's window support, creating a window, the compositor, the monitor, "
            "and the last run's picture that a window can show until then\n");

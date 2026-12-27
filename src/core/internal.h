@@ -645,6 +645,9 @@ void bare__transforms(BareContext *ctx);
 
 /* hit.c */
 void bare__hits_build(BareContext *ctx);
+static inline bool bare__is_leaf(const BareContext *ctx, int i) {     /* no children: the order is that of the tree */
+    return i + 1 >= ctx->elem_count || ctx->elems[i + 1].parent != i;
+}
 bool bare__reacts(const BareElem *e);                                 /* looks clickable: a look, a cursor, focus */
 int  bare__hit_find(const BareContext *ctx, BareVec2 p);              /* topmost hit index, -1 */
 int  bare__hit_below(const BareContext *ctx, BareVec2 p, int above);  /* what would be hit if `above` and all over it were gone */

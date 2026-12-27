@@ -30,6 +30,26 @@ TEST(no_runs_no_median) {
     CHECK(m == 7 && l == 7 && h == 7);
 }
 
+static bool states(bool cold, double reads, const char *want) {
+    char text[64];
+    bare_time_state(cold, reads, text, sizeof text);
+    if (strcmp(text, want)) printf("       %g: %s\n", reads, text);
+    return !strcmp(text, want);
+}
+
+TEST(what_the_disk_reads_mean) {
+    CHECK(states(false, 0, "warm"));
+    CHECK(states(false, 1, "warm (1 disk read)"));
+    CHECK(states(false, 2, "warm (2 disk reads)"));
+    CHECK(states(false, 4, "warm (4 disk reads)"));
+    CHECK(states(false, 4.5, "partly cached (4.5 disk reads)"));
+    CHECK(states(false, 300, "partly cached (300 disk reads)"));
+    CHECK(states(false, -1, "cache state unknown"));
+    CHECK(states(true, 300, "cold (300 disk reads)"));
+    CHECK(states(true, 0, "cold (0 disk reads)"));
+    CHECK(states(true, -1, "cold (disk reads unknown)"));
+}
+
 static BareReport read_text(const char *text) {
     char *copy = malloc(strlen(text) + 1);
     return bare_report_parse(copy ? strcpy(copy, text) : NULL);
@@ -54,6 +74,7 @@ int main(void) {
     RUN(median_and_range);
     RUN(the_runs_stay_in_order);
     RUN(no_runs_no_median);
+    RUN(what_the_disk_reads_mean);
     RUN(marks_of_a_report);
     return test_report();
 }

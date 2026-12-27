@@ -39,7 +39,8 @@ static const char *const usage =
     "               TARGET: button \"Save\", #save, #row[3], button \"Delete\" in #dialog\n"
     "               STATE:  none: it is visible. gone, absent, checked, unchecked, selected, focused, enabled, disabled,\n"
     "                       value \"text\", contains \"text\", count 3\n"
-    "  --all        bare tree: every other box too, with its line in the source\n"
+    "  --all        bare tree: every other box too, with its line in the source, and mistakes in the layout: cut (text),\n"
+    "               clipped 50%, covered by ..., overflows by 40 px\n"
     "  --size       the window's size, in place of the app's own\n"
     "  --scale      physical pixels for a logical one, 0.5 to 4, 1 by default\n"
     "  --gpu        the app's own shaders run too, on this computer's GPU. Without it the CPU draws, and canvases are only marked\n"
@@ -49,8 +50,9 @@ static const char *const usage =
     "  --cpu, --gpu bare time: only what the CPU draws, or only what the GPU draws. Without them, what the app does on this system\n"
     "  --runs       bare time: starts of the app that count, 12 by default. One more goes first and doesn't count\n"
     "  --max        bare time: fails when the median of the first finished frame is above this many milliseconds\n"
-    "  --cold       bare time: empties the file cache of the WHOLE COMPUTER before each of 3 runs, which makes every program slower for\n"
-    "               a while. It needs administrator or root rights, and never asks for them\n"
+    "  --cold       bare time: empties the file cache of the WHOLE COMPUTER before every start that counts, for the CPU's time and again\n"
+    "               for the GPU's: 3 each, or --runs, 10 at most. Every program is slower for a while. It needs administrator or root\n"
+    "               rights, and never asks for them\n"
     "A failure has a picture of the window in the folder bare-test.\n"
     "Exit code: 0 passed, 1 a check failed, 2 the test couldn't run, the app crashed or a time couldn't be measured\n";
 
@@ -128,6 +130,7 @@ static int read_arguments(int argc, char **argv, const char *word, Options *o) {
     }
     if (!o->app) { fputs(usage, stderr); return COULD_NOT_RUN; }
     if (o->script && o->commands) return refuse("a script or -c, not both", "");
+    if (o->cold && o->runs > 10) return refuse("--cold takes at most 10 runs, as each one slows the whole computer", "");
     if (o->cpu && o->gpu) return refuse("--cpu or --gpu, not both", "");
     if (o->width && o->scale && (o->width * o->scale > BARE_HEADLESS_W || o->height * o->scale > BARE_HEADLESS_H))
         return refuse("--size times --scale is more than the largest window, " LARGEST, "");

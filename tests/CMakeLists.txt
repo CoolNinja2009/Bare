@@ -18,7 +18,7 @@ set(script ${PROJECT_SOURCE_DIR}/src/test/script.c ${PROJECT_SOURCE_DIR}/src/tes
     ${PROJECT_SOURCE_DIR}/src/test/element.c ${PROJECT_SOURCE_DIR}/src/test/expect.c
     ${PROJECT_SOURCE_DIR}/src/test/read.c ${PROJECT_SOURCE_DIR}/src/test/suggest.c
     ${PROJECT_SOURCE_DIR}/src/test/words.c)
-add_executable(test_inspect test_inspect.c ${PROJECT_SOURCE_DIR}/src/test/target.c ${script})
+add_executable(test_inspect test_inspect.c ${PROJECT_SOURCE_DIR}/src/test/target.c ${PROJECT_SOURCE_DIR}/src/test/sight.c ${script})
 target_link_libraries(test_inspect PRIVATE bare_core)
 target_include_directories(test_inspect PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/src/core)
 target_compile_options(test_inspect PRIVATE ${BARE_WARNINGS})
@@ -576,6 +576,8 @@ expect #rows contains "Row 3"
     cli_test(tree_of_a_mistake 1 ${mistake} WORD=tree "ARGS=--\;duplicate" "MATCH=button \"One\" #same .*button \"Two\" #same .*FAIL the app\n  mistake in the app: duplicate")
     cli_test(tree_in_a_test 0 ${mistake} "DO=tree\; click #go" "MATCH=TREE -c  tree\n  text \"Hello\" [^\n]*\n  button \"Go\" #go ")
     cli_test(tree_all 0 ${form} WORD=tree ARGS=--all "MATCH=\n  .box. [^\n]*   from form.c:[0-9]+\n.*button \"Save\" #save")
+    cli_test(tree_all_marks_the_layout 0 ${form} WORD=tree "ARGS=--all\;--size\;120x90" "MATCH=\n *[^\n]*   ! clipped [0-9]+%")
+    cli_test(tree_leaves_the_layout_to_all 0 ${form} WORD=tree "ARGS=--size\;120x90" "NOT_MATCH=! clipped\;! cut\;! overflows")
     cli_test(tree_says_what_is_hidden 0 ${form} WORD=tree "MATCH=text \"Faint\" [^\n]*! fully transparent.*button \"Few 12\"|button \"Few 12\"[^\n]*! out of sight.*text \"Faint\"")
     cli_test(tree_takes_no_script 2 ${never} WORD=tree ARGS=some.test "MATCH=commands after -c")
     cli_test(all_is_for_tree 2 ${never} ARGS=--all "MATCH=unknown option --all")

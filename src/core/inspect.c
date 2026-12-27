@@ -2,6 +2,7 @@
  * that isn't being tested. */
 #include "inspect.h"
 #include "internal.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -180,6 +181,110 @@ static BareRect visible_part(const BareContext *ctx, int i) {
     return (BareRect){ x0, y0, x1 - x0, y1 - y0 };
 }
 
+/* ---- mistakes in the layout ---- */
+
+/* Where the letters of a text are when it lies at r. Its own rectangle is larger, and nobody misses what is blank: a line has room above and
+ * below the letters, and beside them when the text is stretched. Without letters: no size. */
+static BareRect letters(const BareText *t, BareRect r) {
+    const float above = 0.72f, below = 0.2f;   /* of the size: about a capital, and the tail of a g */
+    float at = t->align == BARE_CENTER ? 0.5f : t->align == BARE_END ? 1.0f : 0.0f;
+    float x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+    for (int i = 0; i < t->line_count; i++) {
+        const BareTextLine *l = &t->lines[i];
+        if (l->width <= 0) continue;
+        float x = r.x + (r.w - l->width) * at, base = r.y + l->y + l->asc;
+        if (x1 <= x0) x0 = x, x1 = x + l->width, y0 = base - above * t->size;
+        x0 = BARE__MIN(x0, x);
+        x1 = BARE__MAX(x1, x + l->width);
+        y1 = base + below * t->size;
+    }
+    return (BareRect){ x0, y0, x1 - x0, y1 - y0 };
+}
+
+/* An ellipsis stands for letters, or .max_lines left some out. */
+static bool letters_left_out(const BareText *t) {
+    for (int i = 0; i < t->line_count; i++) if (t->lines[i].cut) return true;
+    if (!t->max_lines || !t->line_count) return false;
+    const BareTextLine *last = &t->lines[t->line_count - 1];
+    int next = last->first + last->count;
+    if (next >= t->glyph_count) return false;
+    const char *rest = t->str + t->glyphs[next].cluster;
+    return rest[strspn(rest, " \t\r\n")] != 0;
+}
+
+/* How much of element i its clipping ancestors and the window leave. Along an axis on which it scrolls nothing counts: a user gets there. */
+static void find_cut(const BareContext *ctx, int i, BareSeen *s) {
+    const BareElem *e = &ctx->elems[i];
+    BareRect r = ctx->hits[i].rect;
+    if (e->text) {
+        BareRect t = letters(e->text, e->rect);
+        r = (BareRect){ t.x * e->vscale + e->vt.x, t.y * e->vscale + e->vt.y, t.w * e->vscale, t.h * e->vscale };
+        s->cut_text = letters_left_out(e->text);
+    }
+    /* Put there on purpose, with nothing to read or use: a glow half behind the window's edge, or the strip of a carousel. What is in a strip
+     * is judged for itself. */
+    bool slides = e->box.offset.x || e->box.offset.y, glow = e->box.position == BARE_ABSOLUTE && bare__is_leaf(ctx, i);
+    if (r.w <= 0 || r.h <= 0 || ((slides || glow) && !e->text && !s->role && !s->clickable)) return;
+    if (e->box.scale > 0) {   /* a hover that zooms a picture in its frame cuts nothing off: its place in the layout counts */
+        float w = r.w / e->box.scale, h = r.h / e->box.scale;
+        r = (BareRect){ r.x + (r.w - w) * e->box.pivot.x, r.y + (r.h - h) * e->box.pivot.y, w, h };
+    }
+    float at[2] = { r.x, r.y }, size[2] = { r.w, r.h };
+    bool scrolls[2] = { false, false };
+    for (int p = e->parent; ; p = ctx->elems[p].parent) {
+        BareRect c = { 0, 0, ctx->width, ctx->height };
+        if (p >= 0) {
+            const BareElem *pe = &ctx->elems[p];
+            if (!pe->box.clip && !pe->box.scroll) continue;
+            c = bare__visual_rect(pe);   /* not bare__clip_rect: what fills a box is under its border by design */
+            scrolls[0] = scrolls[0] || (pe->box.scroll & BARE_SCROLL_X);
+            scrolls[1] = scrolls[1] || (pe->box.scroll & BARE_SCROLL_Y);
+        }
+        const float from[2] = { c.x, c.y }, room[2] = { c.w, c.h };
+        for (int a = 0; a < 2; a++) {
+            float lo = BARE__MAX(at[a], from[a]), hi = BARE__MIN(at[a] + size[a], from[a] + room[a]);
+            float left = BARE__MAX(hi - lo, 0.0f);
+            if (scrolls[a] || size[a] - left < 1) continue;   /* less than a pixel is rounding */
+            if (!a && e->text && size[a] >= room[a] + 1) s->cut_text = true;   /* no place in it would show all */
+            s->shown *= left / size[a];
+            at[a] = lo;
+            size[a] = left;
+        }
+        if (p < 0 || s->shown <= 0) return;
+    }
+}
+
+/* The knob of a slider on its track: it sticks out of a thin box as far on both sides. Only across: along the track it would be too long. */
+static bool is_knob(const BareContext *ctx, int box, int child, int axis, float before, float after) {
+    const float thin = 12;
+    const BareElem *e = &ctx->elems[box];
+    bool across = e->box.dir != (axis ? BARE_COLUMN : BARE_ROW);
+    return across && (axis ? e->target.h : e->target.w) <= thin && fabsf(before - after) <= 1 && !ctx->elems[child].text && bare__is_leaf(ctx, child);
+}
+
+/* How far the children of box i stick out of it. Those that the app put somewhere itself, with .position or .offset, are meant to, and a
+ * shadow or a .scale isn't part of the layout. */
+static float overflow_of(const BareContext *ctx, int i) {
+    const BareElem *e = &ctx->elems[i];
+    float out[2] = { 0, 0 }, most[2][2] = { { 0, 0 }, { 0, 0 } };
+    if (e->text || e->own || e->box.clip || e->box.scroll || ctx->hits[i].rect.w <= 0 || ctx->hits[i].rect.h <= 0) return 0;
+    for (int c = e->first_child; c >= 0; c = ctx->elems[c].next_sibling) {
+        const BareElem *k = &ctx->elems[c];
+        if (k->box.position == BARE_ABSOLUTE || k->box.offset.x || k->box.offset.y || k->opacity < 0.01f) continue;
+        BareRect r = k->text ? letters(k->text, k->target) : k->target, b = e->target;
+        if (r.w <= 0 || r.h <= 0) continue;
+        const float past[2][2] = { { b.x - r.x, r.x + r.w - b.x - b.w }, { b.y - r.y, r.y + r.h - b.y - b.h } };
+        for (int a = 0; a < 2; a++) {
+            if (is_knob(ctx, i, c, a, past[a][0], past[a][1])) continue;
+            most[a][0] = BARE__MAX(most[a][0], past[a][0]);
+            most[a][1] = BARE__MAX(most[a][1], past[a][1]);
+        }
+    }
+    for (int a = 0; a < 2; a++) out[a] = most[a][0] + most[a][1];
+    float worst = BARE__MAX(out[0], out[1]);
+    return worst < 1 ? 0 : worst * e->vscale;
+}
+
 /* The element that has the focus: what the app says (a list that moves it itself), else Bare's. -1: none. */
 static int focused_elem(const BareContext *ctx, const BareA11yTree *t, const int32_t *elem_of) {
     int e = t->focus >= 0 ? elem_of[t->focus] : -1;
@@ -260,6 +365,11 @@ BareSeenList bare__inspect(BareContext *ctx, bool all) {
             if (!in_password(ctx, i)) name_at[k] = bare__a11y_gather(ctx, &in->tree, arena, end, i, i + 1);
         } else if (s->clickable) {
             name_at[k] = bare__a11y_gather(ctx, &in->tree, arena, end, i + 1, end[i]);
+        }
+        s->shown = 1;
+        if (all && (!s->own || e->text) && e->opacity >= 0.01f) {   /* the text of a field is the app's too */
+            find_cut(ctx, i, s);
+            s->overflow = overflow_of(ctx, i);
         }
     }
     int f = focused_elem(ctx, t, elem_of);
