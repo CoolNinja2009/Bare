@@ -34,6 +34,7 @@ static struct {
     BareHeadlessTurn turn;
     void  *user;
     double clock;
+    double polled;               /* the clock when poll_events last returned */
     /* these are the app's */
     Window *windows;             /* oldest first */
     bool    opened;              /* the first window took the size of the options */
@@ -151,20 +152,27 @@ static int take(BareEvent *out, void **windows, int max) {
     return n;
 }
 
-static int poll_events(BareEvent *out, void **windows, int max, double wait) {
-    if (max <= 0) return 0;
+static int collect(BareEvent *out, void **windows, int max, double wait) {
     int n = take(out, windows, max);
     if (h.turn) {
         int more = h.turn(h.user, n ? 0 : wait, out + n, windows + n, max - n);
         n += more > 0 ? more : 0;
         return n + take(out + n, windows + n, max - n);   /* a wake that ended the driver's rest */
     }
-    if (wait == 0) h.clock += FRAME_S;
-    else if (wait > 0 && !n) h.clock += wait;
+    if (wait > 0 && !n) h.clock += wait;
     while (wait < 0 && !n) {
         bare__headless_rest(60);
         n = take(out, windows, max);
     }
+    return n;
+}
+
+static int poll_events(BareEvent *out, void **windows, int max, double wait) {
+    if (max <= 0) return 0;
+    int n = collect(out, windows, max, wait);
+    /* A real frame always takes time, and apps divide by bare_dt(). */
+    if (h.clock == h.polled) h.clock += FRAME_S;
+    h.polled = h.clock;
     return n;
 }
 

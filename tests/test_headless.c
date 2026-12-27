@@ -100,17 +100,16 @@ TEST(clock_is_virtual) {
         bar(100);
     }
     CHECK(frame());
-    double t = bare_time(), start = real(), last;
+    double t = bare_time(), start = real();
     float wide = bar(300);
     int moving = 0;
-    do {   /* a frame that only a wake brings doesn't move the clock: then the animation is over */
-        last = bare_time();
+    while (bare_time() - t < 2 - 1e-6) {   /* 120 frames of 1/60 s, which is not exact */
         CHECK(frame());
         wide = bar(300);
         moving += wide > 100 && wide < 300;
-    } while (bare_time() > last);
-    CHECK(wide == 300 && moving > 60);
-    CHECK(bare_time() - t >= 2 - 1e-6 && bare_time() - t < 2.1);   /* 120 frames of 1/60 s, which is not exact */
+    }
+    CHECK(frame());   /* the rect is the last frame's */
+    CHECK(bar(300) == 300 && moving > 100);
     CHECK(real() - start < 0.5);
 }
 
@@ -138,15 +137,15 @@ static void *wakes(void *arg)
     return 0;
 }
 
-TEST(idle_app_wakes_from_a_thread) {
-    CHECK(open_app((BareHeadlessOptions){ 0 }, 200, 100));
+/* Frames until the one that another thread's wake brings. Returns how many, 0 when something failed. */
+static int sleep_until_woken(void) {
     woke = 0;
     Thread t;
 #ifdef _WIN32
     t = CreateThread(NULL, 0, wakes, NULL, 0, NULL);
-    CHECK(t != NULL);
+    if (!t) return 0;
 #else
-    CHECK(pthread_create(&t, NULL, wakes, NULL) == 0);
+    if (pthread_create(&t, NULL, wakes, NULL)) return 0;
 #endif
     int frames = 0;
     bool ok = true;
@@ -157,8 +156,24 @@ TEST(idle_app_wakes_from_a_thread) {
 #else
     pthread_join(t, NULL);
 #endif
-    CHECK(ok && woke);
-    CHECK(frames < 10);   /* the first ones, then it slept until the thread */
+    return ok && woke ? frames : 0;
+}
+
+TEST(idle_app_wakes_from_a_thread) {
+    CHECK(open_app((BareHeadlessOptions){ 0 }, 200, 100));
+    int frames = sleep_until_woken();
+    CHECK(frames > 0 && frames < 10);   /* the first ones, then it slept until the thread */
+}
+
+/* Apps divide by bare_dt(). */
+TEST(a_wake_frame_takes_time) {
+    CHECK(open_app((BareHeadlessOptions){ 0 }, 200, 100));
+    for (int i = 0; i < 3; i++) {   /* the second one comes with the focus */
+        CHECK(frame());
+        CHECK_NEAR(bare_dt(), 1.0 / 60, 1e-6);
+    }
+    CHECK(sleep_until_woken() == 1);
+    CHECK_NEAR(bare_dt(), 1.0 / 60, 1e-6);
 }
 
 TEST(a_rest_lasts_or_a_wake_ends_it) {
@@ -211,6 +226,32 @@ TEST(a_driver_moves_the_clock_and_the_mouse) {
     bare__headless_drive(drive, &other);
     CHECK(bare_frame());
     CHECK(!bare__headless_rest(0));   /* the poll took the wake */
+}
+
+static int event_only(void *user, double wait, BareEvent *out, void **windows, int max) {
+    (void)wait, (void)max;
+    bare__headless_advance(*(double *)user);
+    out[0] = (BareEvent){ .kind = BARE_EVENT_EXPOSE };
+    windows[0] = NULL;
+    return 1;
+}
+
+TEST(a_driver_frame_takes_time) {
+    CHECK(open_app((BareHeadlessOptions){ 0 }, 200, 100));
+    double by = 0;
+    bare__headless_drive(event_only, &by);
+    for (int i = 0; i < 4; i++) {
+        CHECK(bare_frame());
+        CHECK_NEAR(bare_dt(), 1.0 / 60, 1e-6);
+    }
+    by = 0.5;
+    for (int i = 0; i < 4; i++) {
+        CHECK(bare_frame());
+        CHECK(bare_dt() == 0.5f);
+    }
+    by = 0;
+    CHECK(bare_frame());
+    CHECK_NEAR(bare_dt(), 1.0 / 60, 1e-6);
 }
 
 TEST(two_windows_have_their_own_pictures) {
@@ -395,8 +436,10 @@ int main(void) {
     RUN(clock_is_virtual);
     RUN(a_timer_is_jumped_to);
     RUN(idle_app_wakes_from_a_thread);
+    RUN(a_wake_frame_takes_time);
     RUN(a_rest_lasts_or_a_wake_ends_it);
     RUN(a_driver_moves_the_clock_and_the_mouse);
+    RUN(a_driver_frame_takes_time);
     RUN(two_windows_have_their_own_pictures);
     RUN(windows_close_and_an_app_starts_again);
     RUN(a_window_changes_its_size);
