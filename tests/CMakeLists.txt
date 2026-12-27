@@ -275,6 +275,16 @@ if(TARGET bare_cli)
     cli_test(drag_in_a_list_that_swaps 0 ${lively} "DO=drag #swap[0] to #swap[2]\; drag #swap[3] to #swap[1]" "SAW=order 1 2 0 3\;order 3 1 2 0")
     cli_test(drag_in_a_list_that_glides 0 ${lively} "ARGS=--\;glide" "DO=drag #swap[0] to #swap[2]" "SAW=order 1 2 0 3")
     cli_test(scroll_to_in_a_scrolling_parent 0 ${lively} "DO=scroll #inner to 8\; click #inner[8]" "SAW=inner 8")
+    # The held row stays in its list, so at the end it can't follow the mouse any further. The app's own order is what counts.
+    foreach(how still still-glide live live-glide)
+        cli_test(drag_a_rank_${how}_0_to_2 0 ${lively} "ARGS=--\;${how}" "DO=drag #handle[0] to #rank[2]" "SAW=ranks 1 2 0")
+        cli_test(drag_a_rank_${how}_2_to_0 0 ${lively} "ARGS=--\;${how}" "DO=drag #handle[2] to #rank[0]" "SAW=ranks 2 0 1")
+        cli_test(drag_a_rank_${how}_0_to_1 0 ${lively} "ARGS=--\;${how}" "DO=drag #handle[0] to #rank[1]" "SAW=ranks 1 0 2")
+        cli_test(drag_a_rank_${how}_1_to_2 0 ${lively} "ARGS=--\;${how}" "DO=drag #handle[1] to #rank[2]" "SAW=ranks 0 2 1")
+    endforeach()
+    cli_test(drag_with_a_fenced_ghost 0 ${lively} "ARGS=--\;fenced" "DO=drag #token to #edge" "SAW=token dropped on the edge")
+    cli_test(drag_with_a_ghost_to_a_round_one 0 ${lively} "DO=drag #token to #round" "SAW=token dropped on the round one")
+    cli_test(drag_with_a_ghost_to_a_strip 0 ${lively} "DO=drag #token to #strip" "SAW=token dropped on the strip")
 
     # An element stays the same one when its name changes.
     cli_test(double_click_renames 0 ${lively} "DO=double-click button \"Play\"\; click button \"Play\"" "SAW=Play clicked\;Pause clicked double\;Play clicked")

@@ -1,5 +1,6 @@
 /* What changes while it is used: names, rows that move up during a drag, lists that don't stay where they are scrolled to, a picture
- * that loads, a window that closes. A word before the log file: one for the ghost, or glide (swapping). */
+ * that loads, a window that closes. A word before the log file: one for the ghost, or glide (swapping), or live and glide in one word
+ * (ranks). */
 #include "bare.h"
 #include "log.h"
 #include <string.h>
@@ -69,9 +70,11 @@ static BareRect spot(BareId id, float x, float y, float w, float h) {
 }
 
 /* A picture of the token goes with the mouse, how: through (the mouse goes through it, but not through its text), snappy or smooth (it
- * follows on a spring), wobble (it never rests). During the drag a veil lies over the second zone. */
+ * follows on a spring), wobble (it never rests), fenced (it can't go further right or down than the edge's corner). During the drag a veil
+ * lies over the second zone. The round one and the strip, of which 4 px are in view, only count where they are really hit. */
 static void ghost(const char *how) {
-    static const char *const names[] = { "in the zone", "in the second zone", "near", "far", "on the dot", "on the sly one" };
+    static const char *const names[] = { "in the zone", "in the second zone", "near", "far", "on the dot", "on the sly one", "on the edge",
+                                         "on the round one", "on the strip" };
     static bool was, close;
     static int dodges, frames;
     BareVec2 m = bare_mouse();
@@ -81,12 +84,20 @@ static void ghost(const char *how) {
         spot(BARE_ID("zone"), 300, 400, 80, 60), spot(BARE_ID("second"), 400, 400, 80, 60), spot(BARE_ID("near"), 278, 400, 22, 60),
         spot(BARE_ID("far"), 400, 468, 80, 20), spot(BARE_ID("dot"), 270, 465, 4, 4),
         spot(BARE_ID("sly"), dodges % 2 ? 400.0f : 300.0f, 355, 60, 30),   /* it goes aside when the mouse comes */
+        spot(BARE_ID("edge"), 500, 100, 40, 20),
+        bare_box(.id = BARE_ID("round"), .position = BARE_ABSOLUTE, .x = 560, .y = 100, .width = 8, .height = 8, .radius = 4,
+                 .color = BARE_RGB(60, 90, 60)).rect,
+        { 600, 100, 4, 40 },
     };
+    bare_stack(.position = BARE_ABSOLUTE, .x = 600, .y = 100, .width = 4, .height = 40, .clip = true) {
+        bare_box(.id = BARE_ID("strip"), .width = 60, .height = 40, .color = BARE_RGB(60, 90, 60));
+    }
     if (token.pressed && on(at[5], m) && !close) dodges++;
     close = token.pressed && on(at[5], m);
     if (token.pressed) {
         bare_box(.id = BARE_ID("veil"), .position = BARE_ABSOLUTE, .x = 395, .y = 395, .width = 90, .height = 70, .color = BARE_RGB(9, 9, 9));
         BareBox b = { .position = BARE_ABSOLUTE, .x = m.x - 20, .y = m.y - 10, .color = BARE_RGB(120, 60, 60) };
+        if (!strcmp(how, "fenced")) b.x = b.x > 500 ? 500 : b.x, b.y = b.y > 100 ? 100 : b.y;
         b.passthrough = !strcmp(how, "through");
         if (!strcmp(how, "snappy")) b.animate_layout = BARE_SPRING_SNAPPY;
         if (!strcmp(how, "smooth")) b.animate_layout = BARE_SPRING_SMOOTH;
@@ -98,8 +109,8 @@ static void ghost(const char *how) {
     }
     if (was && !token.pressed) {
         int i = 0;
-        while (i < 6 && !on(at[i], m)) i++;
-        if (i == 6) say("token dropped outside");
+        while (i < 9 && !(on(at[i], m) && (i != 7 || (m.x - 564) * (m.x - 564) + (m.y - 104) * (m.y - 104) <= 16))) i++;
+        if (i == 9) say("token dropped outside");
         else say("token dropped %s", names[i]);
     }
     was = token.pressed;
@@ -162,6 +173,41 @@ static void swapping(bool glide) {
     held = now;
 }
 
+/* Three rows with a handle. The held one goes up and down only and never leaves the list. It takes the place that the mouse is in: live at
+ * once, else when it is let go. */
+static void ranks(bool live, bool glide) {
+    static int order[3] = { 0, 1, 2 }, held = -1;
+    static float grab;
+    BareVec2 m = bare_mouse();
+    int now = -1, slot = m.y < 100 ? 0 : m.y < 140 ? 1 : 2;
+    bare_stack(.id = BARE_ID("ranks"), .position = BARE_ABSOLUTE, .x = 640, .y = 60, .width = 150, .height = 120) {
+        for (int k = 0; k < 6; k++) {   /* the held one last, on top */
+            int i = order[k % 3];
+            float y = 40.0f * (float)(k % 3);
+            if ((i == held) != (k >= 3)) continue;
+            if (i == held) y = m.y - grab < 60 ? 0 : m.y - grab > 140 ? 80 : m.y - grab - 60;
+            BareBox b = { .id = BARE_IDI("rank", i), .position = BARE_ABSOLUTE, .y = y, .width = 150, .height = 40, .dir = BARE_ROW,
+                          .color = BARE_RGB(30, 90, 90) };
+            if (glide && i != held) b.animate_layout = BARE_EASE(0.3f, BARE_LINEAR);
+            bare_open_(&b, __FILE__, __LINE__);
+            if (bare_box(.id = BARE_IDI("handle", i), .width = 20, .height = 40, .color = BARE_RGB(160, 160, 160)).pressed) {
+                now = i;
+                if (held < 0) grab = m.y - 60 - y;
+            }
+            bare_close_();
+        }
+    }
+    for (int k = 0; k < 3 && held >= 0 && (live || now < 0); k++) {
+        if (order[k] != held) continue;
+        for (; k < slot; k++) order[k] = order[k + 1];
+        for (; k > slot; k--) order[k] = order[k - 1];
+        order[slot] = held;
+        break;
+    }
+    if (held >= 0 && now < 0) say("ranks %d %d %d", order[0], order[1], order[2]);
+    held = now;
+}
+
 /* What scrolls is around the list, not the list. */
 static void inner_list(void) {
     bare_column(.position = BARE_ABSOLUTE, .x = 600, .y = 200, .width = 120, .height = 100, .scroll = BARE_SCROLL_Y) {
@@ -211,6 +257,7 @@ int main(int argc, char **argv) {
             panel();
             grips();
             swapping(!strcmp(how, "glide"));
+            ranks(strstr(how, "live") != NULL, strstr(how, "glide") != NULL);
             inner_list();
         }
         if (other && bare_use(other)) bare_text("Other", .size = 14);

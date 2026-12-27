@@ -19,8 +19,9 @@ typedef struct BareSpot {
     BareVec2 at;
     bool     aimed, shown;
     bool     reached;           /* bare__aim_track: the mouse was over it when it moved */
-    bool     nudged;            /* by `nudge`, 0 on an axis where it has no room */
+    bool     nudged;            /* by `nudge`, 0 if it has no room for one */
     BareVec2 nudge;
+    int      tried;             /* the ways it was nudged: 1 right, 2 left, 4 down, 8 up */
     int      frames;
 } BareSpot;
 
@@ -45,9 +46,12 @@ typedef enum {
 /* Would a user let go where the mouse is? */
 BareDrop      bare__aim_drop(BareSpot *s, const BareSpot *dragged);
 /* To find out what the mouse carries: note what is under it, a frame, nudge it to the point that is returned, settle. Then
- * bare__aim_drop knows what went along. What moves in that one frame moves by itself and doesn't count. */
+ * bare__aim_drop knows what went along. What moves in that one frame moves by itself and doesn't count. When it asks again, nudge again:
+ * that goes another way, as what is carried can be at its limit on one side. */
 void          bare__aim_note(const BareSpot *s);
 BareVec2      bare__aim_nudge(BareSpot *s);
+/* At the press: what the dragged element is in can go with it, like the row of a grip. */
+void          bare__aim_hold(const BareSpot *dragged);
 bool          bare__aim_lost(const BareSpot *s);        /* fails: tried often enough. Always false */
 
 /* The one element of the window that t means. false: failed. The list is that of bare__inspect. */

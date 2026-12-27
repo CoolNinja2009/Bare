@@ -240,7 +240,9 @@ static BareActResult drag(void) {
     }
     switch (a.step) {
     case AIM: case ON: case OVER:
-        return (r = point()) == BARE_ACT_DONE ? press(BARE_MOUSE_LEFT) : r;
+        if ((r = point()) != BARE_ACT_DONE) return r;
+        bare__aim_hold(&a.from);
+        return press(BARE_MOUSE_LEFT);
     case DOWN: {
         if (a.moves == DRAG_MOVES) {
             if (a.c->kind == BARE_CMD_DRAG_BY) return let_go();
@@ -268,6 +270,10 @@ static BareActResult drag(void) {
             return BARE_ACT_SETTLE;
         }
         if (drop == BARE_DROP_ASK) {
+            if (a.to.nudged) {   /* it didn't go along that way */
+                move(bare__aim_nudge(&a.to));
+                return BARE_ACT_FRAME_SETTLE;
+            }
             bare__aim_note(&a.to);
             a.step = NUDGE;
             return one_frame();
