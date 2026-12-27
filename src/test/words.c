@@ -146,7 +146,11 @@ static int edits(const char *s, size_t n, const char *word) {
 /* At most 2, and fewer than the letters: "go" isn't a misspelled "up". */
 static bool near_enough(int d, size_t n) { return d <= 2 && (size_t)d < n; }
 
+static bool letter(char c) { return lower(c) >= 'a' && lower(c) <= 'z'; }
+
 static const char *closer(const char *s, size_t n, const char *word, const char *so_far, int *best) {
+    while (n > 1 && strchr(".,:;?!", s[n - 1])) n--;
+    for (size_t i = 0; i < n; i++) if (!letter(s[i]) && s[i] != '-' && s[i] != '_') return so_far;   /* box#a isn't a misspelled box */
     int d = edits(s, n, word);
     if (!near_enough(d, n) || d >= *best) return so_far;
     *best = d;
@@ -171,7 +175,7 @@ const char *bare__state_near(const char *s, size_t n) {
 
 const char *bare__command_near(const char *s, size_t n) {
     const char *found = NULL;
-    int best = 99;
+    int best = n <= 4 ? 2 : 99;
     for (const BareWord *c = bare__commands; c->name; c++) found = closer(s, n, c->name, found, &best);
     return found;
 }
@@ -230,4 +234,85 @@ bool bare__negates(const char *s, const char *end) {
         "dont", "aren't", "arent", "can't", "cant", "wasn't", "won't", "shouldn't", "shouldnt" };
     for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) if (same(s, (size_t)(end - s), words[i])) return true;
     return false;
+}
+
+/* ---- what a suggestion may leave out ------------------------------------------ */
+
+typedef enum When { ALWAYS, NOT_IN_EXPECT, POSITIVE } When;   /* POSITIVE: when nothing in the line is negated */
+
+/* The only words that can go without anything in their place. Never one that can change what a line means: not, has, with, of, or,
+ * more, but... Those need a repair that was made for them. */
+static const struct { const char *word; When when; } nothing[] = {
+    { "to", ALWAYS }, { "be", ALWAYS }, { "is", ALWAYS }, { "are", ALWAYS }, { "should", ALWAYS }, { "the", ALWAYS }, { "a", ALWAYS },
+    { "an", ALWAYS }, { "from", ALWAYS },
+    { "on", NOT_IN_EXPECT },            /* checkbox "x" on */
+    { "visible", POSITIVE }, { "exists", POSITIVE }, { "shown", POSITIVE }, { "present", POSITIVE },
+};
+
+bool bare__means_nothing(const char *s, const char *end, bool expects, bool turned) {
+    for (size_t i = 0; i < sizeof nothing / sizeof nothing[0]; i++)
+        if (same(s, (size_t)(end - s), nothing[i].word))
+            return nothing[i].when == ALWAYS || (nothing[i].when == POSITIVE ? !turned : !expects);
+    return false;
+}
+
+bool bare__says_visible(const char *s, const char *end) {
+    for (size_t i = 0; i < sizeof nothing / sizeof nothing[0]; i++)
+        if (nothing[i].when == POSITIVE && same(s, (size_t)(end - s), nothing[i].word)) return true;
+    return false;
+}
+
+static const char *a_number(const char *s, const char *end, bool whole) {
+    if (s < end && *s == '-') s++;
+    const char *from = s;
+    if (s < end && *s == '.') return NULL;
+    while (s < end && ((*s >= '0' && *s <= '9') || (*s == '.' && !whole && s + 1 < end && s[1] >= '0' && s[1] <= '9'))) s++;
+    return s > from ? s : NULL;
+}
+
+/* As print in target.c writes them. */
+const char *bare__printed(const char *s, const char *end) {
+    static const char *const remarks[] = { "clickable?", "! no name: give it .label", "! no name: give it .a11y.label", "! no role",
+                                           "! .a11y.disabled doesn't stop clicks: use .disabled" };
+    const char *to = NULL;
+    if (s < end && (*s == '[' || *s == '(')) {
+        const char *after = *s == '[' ? ", x]" : ")";       /* what follows each number */
+        bool range = *s == '(';
+        to = a_number(s + 1, end, !range);
+        if (range) to = to && end - to > 2 && to[0] == '.' && to[1] == '.' ? a_number(to + 2, end, false) : NULL;
+        for (; to && *after; after++) {
+            if (to == end || *to != *after) return NULL;
+            to++;
+            if (after[1]) to = a_number(to, end, true);
+        }
+    }
+    for (size_t i = 0; !to && i < sizeof remarks / sizeof remarks[0]; i++) {
+        size_t n = strlen(remarks[i]);
+        if ((size_t)(end - s) >= n && !memcmp(s, remarks[i], n)) to = s + n;
+        if (to && to < end && *to != ' ' && *to != '\t' && *to != ';') to = NULL;
+    }
+    return to && (to == end || *to == ' ' || *to == '\t' || *to == ';') ? to : NULL;
+}
+
+bool bare__ordinary(const char *s, const char *end) {
+    static const char *const joins[] = { "in", "to", "by", "is", "be", "and", "or", "of", "has", "have", "with", "but", "more", "then", "if",
+                                         "should", "for", "into", "inside", "within", "from", "on" };
+    size_t n = (size_t)(end - s), len;
+    if (!n || !(letter(*s) || (unsigned char)*s >= 0x80) || bare__negates(s, end) || end[-1] == '?') return false;
+    for (const char *c = s; c < end; c++) if (strchr("#\"[](){}", *c)) return false;
+    for (size_t i = 0; i < sizeof joins / sizeof joins[0]; i++) if (n == strlen(joins[i]) && !memcmp(s, joins[i], n)) return false;
+    if (*s >= 'a' && *s <= 'z') {   /* Close is a name, close a command, and buton neither */
+        const BareHint *command = bare__hint(bare__command_hints, s, end, &len);
+        const char *found = command && len == n ? command->wrong : NULL;
+        int best = 2;                   /* at most one letter is wrong: hello isn't a cell */
+        for (const BareWord *c = bare__commands; c->name; c++) found = closer(s, n, c->name, found, &best);
+        for (int r = 0; r < BARE_ROLE_COUNT; r++) if (bare__roles[r]) found = closer(s, n, bare__roles[r], found, &best);
+        for (int w = 1; w < BARE_WANTS; w++) found = closer(s, n, bare__states[w], found, &best);
+        if (found) return false;
+    }
+    while (n > 1 && strchr(".,:;?!", s[n - 1])) n--;
+    for (int w = 1; w < BARE_WANTS; w++) if (same(s, n, bare__states[w])) return false;
+    for (int r = 0; r < BARE_ROLE_COUNT; r++) if (bare__roles[r] && same(s, n, bare__roles[r])) return false;
+    const BareHint *role = bare__hint(bare__role_hints, s, s + n, &len);
+    return !bare__hint(bare__state_hints, s, s + n, &len) && !(role && role->right[0]);
 }

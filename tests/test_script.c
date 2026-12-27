@@ -254,171 +254,6 @@ TEST(one_state_per_expect) {
     WRONG("expect #a checked and \"b", "closing \"");
 }
 
-/* A suggestion has everything that was written: a check that gets lost in it would pass unnoticed. */
-TEST(suggestions_keep_everything) {
-#define TWO "expect checkbox \"x\" checked; expect checkbox \"x\" enabled"
-#define SAVE "expect button \"Save\" "
-    static const struct { const char *wrong, *meant; } all[] = {
-        { "expect checkbox \"x\" to be checked and enabled", TWO },
-        { "verify checkbox \"x\" checked and enabled", TWO },
-        { "Expect checkbox \"x\" checked enabled", TWO },
-        { "expect text \"Error\" to be absent and enabled", "expect text \"Error\" absent; expect text \"Error\" enabled" },
-        { "expect button \"x\" to be gone and #b checked", "expect button \"x\" gone; expect #b checked" },
-        { "expect button gone \"Save\"", SAVE "gone" },
-        { "expect #a value \"x\" \"y\"", "expect #a value \"x\"; expect #a value \"y\"" },
-        { "type \"Ada\" #name", "type \"Ada\" in #name" },
-        { "expect button \"Save\" #save #x gone", NULL },
-        { "expect edit \"Name\" value \"Ada\" #name", "expect edit \"Name\" #name value \"Ada\"" },
-        { "click \"Save\" button", "click button \"Save\"" },
-        { "click Save button", "click button \"Save\"" },
-        { "expect gone button \"Save\"", SAVE "gone" },
-        { "expect not button \"Save\"", SAVE "gone, or " SAVE "absent" },
-        { "expect enabled button \"Save\"", SAVE "enabled" },
-        { "expect button \"Save\" is enabled and button \"Open\" is disabled", SAVE "is enabled; expect button \"Open\" is disabled" },
-        { "expect list \"x\" has list-item \"y\"", "expect list-item \"y\" in list \"x\"" },
-        { "expect list \"x\" with text \"y\"", "expect text \"y\" in list \"x\"" },
-        { "expect checkbox \"x\" \"checked\"", "expect checkbox \"x\" checked" },
-        { "expect button \"Save\" enabled in #a", SAVE "in #a enabled" },
-        { "click button \"Save; expect #b gone", "click button \"Save\"; expect #b gone" },
-        /* two mistakes, or what else could be lost */
-        { "verify checkbox \"x\" to be checked and enabled", TWO },
-        { "Expect Checkbox \"x\" checked and enabled", TWO },
-        { "expect checkbox 'x' checked, enabled", TWO },
-        { "expect checkbox 'x' is checked and is enabled", "expect checkbox \"x\" is checked; expect checkbox \"x\" is enabled" },
-        { "expect checkbox x checked and enabled", TWO },
-        { "expect checkbox \"x\" chekced and enabeld", TWO },
-        { "expect checkbox \"x\" checked and not enabled", "expect checkbox \"x\" checked; expect checkbox \"x\" disabled" },
-        { "assert enabled button Save", SAVE "enabled" },
-        { "verify not button 'Save'", SAVE "gone, or " SAVE "absent" },
-        { "check \"Save\" button is enabled", SAVE "is enabled" },
-        { "tap Save button in #a", "click button \"Save\" in #a" },
-        { "expect button Save to be enabled in #a", SAVE "in #a enabled" },
-        { "expect button \"Save\" is gone in #a and #b checked", SAVE "in #a is gone; expect #b checked" },
-        { "expect \"Save\" button gone", SAVE "gone" },
-        { "expect list \"x\" to have list-item \"y\" selected", "expect list-item \"y\" in list \"x\" selected" },
-        { "expect list \"x\" contains list-item \"y\"", "expect list-item \"y\" in list \"x\"" },
-        { "expect value \"Ada\" in edit \"Name\"", "expect edit \"Name\" value \"Ada\"" },
-        { "expect hidden button \"Save\"", SAVE "gone, or " SAVE "absent" },
-        { "expect not checked checkbox \"x\"", "expect checkbox \"x\" unchecked" },
-        { "expect visible button \"Save\"", "expect button \"Save\"" },
-        { "expect #a visible and #b gone", "expect #a; expect #b gone" },
-        { "expect button \"Save\" visible and enabled", "expect button \"Save\"; " SAVE "enabled" },
-        { "expect #a and #b", "expect #a; expect #b" },
-        { "expect slider \"V\" 40", "expect slider \"V\" value \"40\"" },
-        { "expect slider \"V\" 40 (0..100) focused [1,2 3x4]", "expect slider \"V\" value \"40\"; expect slider \"V\" focused" },
-        { "verify slider V 40", "expect slider \"V\" value \"40\"" },
-        { "fill \"Ada\" #name", "type \"Ada\" in #name" },
-        { "Type 'Ada' edit 'Name'", "type \"Ada\" in edit \"Name\"" },
-        { "expect 3 list-item", "expect list-item count 3" },
-        { "expect 3 list-item in list \"x\"", "expect list-item in list \"x\" count 3" },
-        { "expect button Save not enabled", SAVE "disabled" },
-        { "click box#a \"b\"", NULL },
-        { "expect #a is -checked", NULL },
-        { "scroll list \"x\" up 3", "scroll list \"x\" -3" },
-        /* it isn't clear what was meant */
-        { "expect button Save isnt enabled", NULL },
-        { "expect button Save doesn't exist", NULL },
-        { "expect button Save never enabled", NULL },
-        { "expect Save no longer enabled", NULL },
-        { "expect #a visible #b gone", NULL },
-        { "expect #a and #b gone", NULL },                    /* both? */
-        { "expect #a gone and #b", NULL },
-        { "expect #a gone #b", NULL },
-        { "expect #a absent #b checked", NULL },
-        { "expect not button \"Save\" enabled", NULL },
-        { "expect button \"Save\" not gone", NULL },
-        { "expect button \"Save\" never visible", NULL },
-        { "click button \"Save\" gone", NULL },
-        { "click button \"Save\" disabled [384,467 73x41]", NULL },
-        { "click list \"x\" list-item \"y\"", NULL },
-        { "click #a #b", NULL },
-        { "click #a to #b", NULL },
-        { "expect button \"Old\" disabled?", NULL },
-    };
-    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) CHECK(means(all[i].wrong, all[i].meant));
-}
-
-/* The words of a line that are a check: every state, #id and number outside quotes, and every text in them. */
-static int times(const char *in, const char *word, size_t n) {
-    int k = 0;
-    bool quoted = false;
-    for (const char *c = in; *c; c++) {
-        if (!quoted && !strncmp(c, word, n) && (c == in || strchr(" #x-\"", c[-1])) && (!c[n] || strchr(" ;?x.\"", c[n]))) k++;
-        if (*c == '\\' && c[1]) c++;
-        else if (*c == '"') quoted = !quoted;
-    }
-    return k;
-}
-static bool kept(const char *wrong, const char *meant) {
-    static const char *const words[] = { "gone", "absent", "checked", "unchecked", "selected", "focused", "enabled", "disabled",
-                                         "#a", "#b", "#name", "#save", "40", "3", "7" };
-    if (strstr(wrong, "not ")) return true;   /* those have tests of their own */
-    const char *comment = strstr(meant, " # ");
-    char part[256];
-    if (comment) {                            /* it was the end of the line, and has no state in it */
-        const char *at = strstr(wrong, comment + 3);
-        if (!at || at[-1] != '#') return false;
-        for (size_t i = 0; i < 8; i++) if (times(at, words[i], strlen(words[i]))) return false;
-        snprintf(part, sizeof part, "%.*s", (int)(at - 1 - wrong), wrong);
-        wrong = part;
-    }
-    for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) {
-        size_t n = strlen(words[i]);
-        int have = times(meant, words[i], n);
-        if (n < 3 && words[i][0] != '#' && strstr(meant, words[i])) continue;   /* value "40" */
-        if (words[i][0] == '#' && strstr(meant, "#\"")) continue;             /* #a? became #"a?" */
-        if (times(wrong, words[i], n) > have) return false;
-    }
-    char all[1024], text[1024];      /* without backslashes, which a repair may add */
-    size_t n = 0;
-    for (const char *c = meant; *c && n < sizeof all - 1; c++) if (*c != '\\') all[n++] = *c;
-    all[n] = 0;
-    for (const char *c = wrong; (c = strchr(c, '"')) != NULL; c++) {
-        for (n = 0, c++; *c && *c != '"' && n < sizeof text - 1; c++) {
-            if (*c == '\\' && c[1]) c++;
-            if (*c != '\\') text[n++] = *c;
-        }
-        text[n] = 0;
-        if (*c != '"') break;        /* never closed */
-        if (!strstr(all, text)) return false;
-    }
-    return true;
-}
-
-/* Every pair and triple of these ways to write a command, an element and what is checked. */
-TEST(mistakes_together) {
-    static const char *const commands[] = { "expect", "Expect", "verify", "check", "expct", "- expect", "click", "tap", "press", "select" };
-    static const char *const elements[] = { "button \"Save\"", "button Save", "\"Save\"", "'Save'", "Save", "\"Save\" button", "Save button",
-        "buton \"Save\"", "#save", "button \"Save\" #save", "button \"Save\" in #a", "the button 'Save'", "button \"Save\" #save #name",
-        "list \"L\" has text \"Save\"", "button \"Save\" and #b", "button \"Save\" inside #a", "gone button \"Save\"", "button", "Save 7" };
-    static const char *const states[] = { "", "gone", "is gone", "to be gone", "should be gone", "gone and enabled", "gone, enabled", "gone enabled",
-        "is gone and #b checked", "gone and #b", "gone #b", "gone #b too", "gone in #b", "gone \"T\"", "\"gone\"", "Gone", "gnoe and enabled", "gone.",
-        "value \"T\"", "value \"T\" \"U\"", "value T", "\"T\"", "count 3 gone", "3", "40 (0..100) gone [1,2 3x4]", "visible and gone", "gone visible",
-        "to be visible and gone", "contains text \"T\"", "with #b gone", "gone? [1,2 3x4]", "and gone", "gone and", "[1,2 3x4]", "#b gone", "gone! now" };
-    int suggested = 0;
-    for (size_t i = 0; i < sizeof commands / sizeof commands[0]; i++)
-        for (size_t j = 0; j < sizeof elements / sizeof elements[0]; j++)
-            for (size_t k = 0; k < sizeof states / sizeof states[0]; k++) {
-                char line[256], error[512];
-                snprintf(line, sizeof line, "%s %s %s", commands[i], elements[j], states[k]);
-                if (parse(line)) continue;
-                snprintf(error, sizeof error, "%s", s.error);
-                char *mean = strstr(error, "Did you mean: ");
-                char *place = strstr(line, " [1,2 ");
-                if (place) *place = 0;
-                if (!mean) { CHECK(strstr(error, "For example: ")); continue; }
-                suggested++;
-                mean[strlen(mean) - 1] = 0;
-                mean += 14;
-                char *other = strstr(mean, ", or ");
-                if (other) *other = 0;
-                if (!parse(mean) || !kept(line, mean)) { printf("       %s\n       -> %s\n", line, mean); CHECK(!"keeps everything"); }
-                if (other && (!parse(other + 5) || !kept(line, other + 5))) { printf("       %s\n       -> %s\n", line, other + 5); CHECK(!"keeps everything"); }
-            }
-    printf("       %d suggestions\n", suggested);
-    CHECK(suggested > 1000);
-}
-
 TEST(expect_exit_must_be_last) {
     CHECK(one("expect exit")->kind == BARE_CMD_EXPECT_EXIT && !s.at[0].has_target);
     CHECK(parse("click button \"Quit\"\nexpect exit\n\n# the end\n") && s.count == 2);
@@ -467,10 +302,12 @@ TEST(semicolons_and_comments) {
     CHECK(means("click button \"a\" #save #why we do it", "click button \"a\" #save # why we do it"));
     CHECK(means("expect text \"x\" absent #still not there", NULL));
     /* a check mustn't hide in a comment */
-    WRONG("expect dialog # settings gone", "an ID is written without a space", "#settings");
-    WRONG("click button \"x\" in # todo", "without a space", "#todo");
-    WRONG("click # save", "without a space");
+    WRONG("expect dialog # settings gone", "leave out the space: #settings", "on a line of its own");
+    WRONG("click button \"x\" in # todo", "leave out the space: #todo");
+    WRONG("click # save", "leave out the space");
     CHECK(parse("expect dialog \"x\" # settings gone") && parse("expect dialog gone # it was open") && parse("key tab # next") && parse("tree # all"));
+    WRONG("expect button # the only one", "\"# the only one\"", "If it's a comment, put it on a line of its own");
+    CHECK(parse("# the only one\nexpect button"));
     static const char hidden[] = "click #a # save; expect #b gone";
     CHECK(!bare__script_parse(hidden, strlen(hidden), true, &s) && strstr(s.error, "runs to the end of the line") && s.error_line == 1);
     CHECK(!bare__script_parse(hidden + 9, strlen(hidden) - 9, true, &s) && !s.at);
@@ -643,22 +480,6 @@ TEST(freeing) {
 static uint32_t seed = 12345;
 static uint32_t dice(uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; }
 
-/* The command of a line that is wrong: the first one that can't be read alone. */
-static const char *own_part(char *line) {
-    for (char *c = line, *start = line; ; c++) {
-        if (*c == '"') { for (c++; *c && *c != '"'; c++) if (*c == '\\' && c[1]) c++; }
-        bool comment = *c == '#' && (c == start || c[-1] == ' ') && (!c[1] || c[1] == ' ' || c[1] == '\t');
-        if (*c && *c != ';' && !comment) continue;
-        char was = *c;
-        *c = 0;
-        BareScript one_of;
-        bool ok = bare__script_parse(start, strlen(start), false, &one_of);
-        bare__script_free(&one_of);
-        if (!ok || !was || comment) return start;
-        start = c + 1;
-    }
-}
-
 TEST(mutations) {
     static const char *const good =
         "click button \"Save\" #save in #room[1]; double-click list-item \"Gr\xC3\xB6\xC3\x9F" "e \\\"L\\\"\"\n"
@@ -719,21 +540,13 @@ TEST(mutations) {
             snprintf(said, sizeof said, "# %s", m.error);
             BareScript again;
             CHECK(bare__script_parse(said, strlen(said), false, &again));
-            if (mean) {                                 /* what it suggests is right, and has all that was in the line */
-                char wrong[2048];
-                const char *start = text;
-                for (int l = 1; l < m.error_line; l++) start = (const char *)memchr(start, '\n', n) + 1;
-                size_t w = 0;
-                for (; start + w < text + n && start[w] != '\n' && start[w] != '\r'; w++) wrong[w] = start[w];
-                wrong[w] = 0;
+            if (mean) {                                 /* what else it has to be is in test_suggest.c */
                 mean[strlen(mean) - 1] = 0;
                 mean += 14;
-                const char *own = own_part(wrong);
                 for (char *next; mean; mean = next) {
                     if ((next = strstr(mean, ", or ")) != NULL) *next = 0, next += 5;
-                    bool right = bare__script_parse(mean, strlen(mean), false, &again) && again.count >= 1;
+                    CHECK(bare__script_parse(mean, strlen(mean), false, &again) && again.count >= 1);
                     bare__script_free(&again);
-                    if (!right || !kept(own, mean)) { printf("       %s\n       -> %s\n", own, mean); CHECK(!"keeps everything"); }
                     suggested++;
                 }
             }
@@ -742,7 +555,7 @@ TEST(mutations) {
         bare__script_free(&m);
     }
     printf("       %d wrong, %d right, %d suggestions\n", failed, passed, suggested);
-    CHECK(failed > 10000 && passed > 1000 && suggested > 5000);
+    CHECK(failed > 10000 && passed > 1000 && suggested > 3000);
 }
 
 int main(int argc, char **argv) {
@@ -759,8 +572,6 @@ int main(int argc, char **argv) {
     RUN(numbers);
     RUN(states);
     RUN(one_state_per_expect);
-    RUN(suggestions_keep_everything);
-    RUN(mistakes_together);
     RUN(expect_exit_must_be_last);
     RUN(bom_and_crlf);
     RUN(quotes_and_unicode);

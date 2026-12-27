@@ -1,6 +1,5 @@
 /* read.c: see read.h. */
 #include "read.h"
-#include "words.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -54,6 +53,13 @@ bool bare__is_word(const BareToken *t, const char *word) {
     return t->kind == BARE_TOK_WORD && (size_t)(t->to - t->from) == n && !memcmp(t->from, word, n);
 }
 
+bool bare__is_number(const BareToken *t) {
+    if (t->kind != BARE_TOK_WORD) return false;
+    const char *s = t->from + (*t->from == '-'), *digits = s;
+    while (s < t->to && ((*s >= '0' && *s <= '9') || (*s == '.' && s > digits))) s++;
+    return s > digits && s == t->to;
+}
+
 BareWant bare__want_of(const BareToken *t) {
     for (int w = 1; w < BARE_WANTS; w++) if (bare__is_word(t, bare__states[w])) return (BareWant)w;
     return BARE_WANT_VISIBLE;
@@ -89,7 +95,8 @@ const char *bare__find_state(const char *s, const char *end) {
         const BareHint *h = bare__hint(bare__state_hints, s, end, &len);
         const char *to = t.to;
         while (t.to > s + 1 && strchr(".,:;?!)", t.to[-1])) t.to--;
-        if (bare__want_of(&t) || (h && h->right[0]) || bare__negates(t.from, t.to)) return s;
+        if (bare__want_of(&t) || (h && h->right[0]) || bare__says_visible(t.from, t.to) || bare__negates(t.from, t.to) ||
+            bare__state_near(t.from, (size_t)(t.to - t.from))) return s;
         s = to;
     }
     return NULL;
@@ -125,9 +132,25 @@ void bare__read_repair(BareRead *r, const char *from, const char *to, const char
     size_t n = strlen(text);
     if (r->repairs == 2 || n >= sizeof r->repair[0].text) return;
     BareRepair *f = &r->repair[r->repairs++];
-    f->from = from;
+    f->from = f->means = f->means_to = from;
     f->to = to;
     memcpy(f->text, text, n + 1);
+}
+
+void bare__read_replace(BareRead *r, const char *from, const char *to, const char *text) {
+    int had = r->repairs;
+    bare__read_repair(r, from, to, text);
+    if (r->repairs > had) r->repair[had].means_to = to;
+}
+
+void bare__read_unquote(BareRead *r, const BareToken *t) {
+    char out[32];
+    size_t n = (size_t)(t->in_to - t->in);
+    if (!n || n >= sizeof out) return;
+    for (const char *c = t->in; c < t->in_to; c++) if (!alnum(*c) && !strchr("+-.", *c)) return;   /* one word, not a whole command */
+    memcpy(out, t->in, n);
+    out[n] = 0;
+    bare__read_replace(r, t->from, t->to, out);
 }
 
 void bare__read_cut(BareRead *r, const char *from, const char *to) {
@@ -226,6 +249,7 @@ static bool read_string(BareRead *r, BareToken *t, const char *open) {
 bool bare__read_next(BareRead *r) {
     while (r->at < r->end && space(*r->at)) r->at++;
     BareToken *t = &r->tok;
+    r->before = *t;
     memset(t, 0, sizeof *t);
     t->from = t->to = r->at;
     if (r->at == r->end) return true;
@@ -243,7 +267,7 @@ bool bare__read_next(BareRead *r) {
     while (r->at < r->end && !space(*r->at) && *r->at != '"') {
         if ((unsigned char)r->at[0] == 0xC2 && r->at + 1 < r->end && (unsigned char)r->at[1] == 0xA0) {
             bare__read_wrong(r, "there is a no-break space, which only looks like a space");
-            bare__read_repair(r, r->at, r->at + 2, " ");
+            bare__read_replace(r, r->at, r->at + 2, " ");
             return false;
         }
         r->at++;

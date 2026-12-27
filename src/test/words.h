@@ -16,7 +16,7 @@ extern const BareHint bare__command_hints[], bare__role_hints[], bare__state_hin
 extern const char *const bare__states[BARE_WANTS]; /* by BareWant; the first is "" */
 extern const char *const bare__roles[BARE_ROLE_COUNT];
 
-/* The word at s (n bytes; its case doesn't count) that is at most 2 edits away and not a wholly different one; NULL: none.
+/* The word at s (n bytes of letters; its case and a . or , after it don't count) that is at most 2 edits away and not a wholly different one; NULL: none.
  * A state has the same first letter, so "unselected" doesn't become "selected", and a short role is only 1 edit away. */
 const char *bare__role_near(const char *s, size_t n);
 const char *bare__state_near(const char *s, size_t n);
@@ -32,3 +32,14 @@ const BareHint *bare__hint(const BareHint *list, const char *s, const char *end,
 
 /* not, no, isn't, never...: a word that turns a check around. */
 bool bare__negates(const char *s, const char *end);
+
+/* "visible" and the like, which say what an expect without a state says. */
+bool bare__says_visible(const char *s, const char *end);
+
+/* What a suggestion may leave out (suggest.c). A word that carries no meaning here; expects: in an expect; turned: something in the
+ * line is negated. And what bare tree prints that can't be checked, such as a place: its end, NULL = s isn't exactly that. */
+bool        bare__means_nothing(const char *s, const char *end, bool expects, bool turned);
+const char *bare__printed(const char *s, const char *end);
+
+/* A word that can be a part of a name or a comment, since the language and the lists above don't know it. */
+bool bare__ordinary(const char *s, const char *end);

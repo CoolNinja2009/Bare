@@ -1,26 +1,22 @@
-/* suggest.c: what to write instead of a wrong command. The repairs that the reader noted are applied one after another until the
- * line can be read. A weak model copies what it's shown, so a suggestion that lost a check would make a test that passes for
- * the wrong reason. keeps_all is the one place that decides whether it may be shown. */
+/* suggest.c: what to write instead of a wrong line. The repairs that the reader noted are applied one after another until the line can
+ * be read. A weak model copies what it's shown, so a suggestion that lost a word would make a test that passes for the wrong reason.
+ * Everything is denied unless it's accounted for: loses_nothing looks at each repair, and is the only place that lets one through. */
 #include "read.h"
-#include "words.h"
 #include <stdio.h>
 #include <string.h>
 
 #define SUGGESTED 200       /* a longer line isn't shown */
-#define PIECES    128
 
 static bool space(char c) { return c == ' ' || c == '\t'; }
-static bool digit(char c) { return c >= '0' && c <= '9'; }
-static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
 
-/* A line cut into what it says. Unlike the reader's tokens this works on wrong lines too. */
+/* A line cut into what it says. Unlike the reader's tokens this works on wrong lines too. A ; is a word. */
 typedef enum PieceKind { TEXT, ID, WORD, COMMENT } PieceKind;
 typedef struct Piece {
     PieceKind   kind;
     const char *from, *to;      /* without the quotes or the # */
-    bool        open;           /* after a quotation mark that is never closed: it may belong to a text */
     bool        used;
 } Piece;
+typedef struct Line { Piece at[SUGGESTED]; int count; } Line;
 
 static int other_quote(const char *s, const char *end) {
     uint32_t c = 0;
@@ -28,174 +24,98 @@ static int other_quote(const char *s, const char *end) {
     return c == '\'' || c == '`' || (c >= 0x2018 && c <= 0x201F) || c == 0xAB || c == 0xBB ? n : 0;
 }
 
-/* The end of a text that starts at s, after a mark of `n` bytes. NULL: it has none. */
+/* The end of a text that starts at s. NULL: it has none. */
 static const char *text_end(const char *s, const char *end, bool plain) {
     for (; s < end; s++) {
-        if (plain) {
-            if (*s == '"') return s;
-            if (*s == '\\') s++;
-        } else {
-            int n = other_quote(s, end);
-            if (n && (s + n == end || space(s[n]) || s[n] == ';')) return s;
-        }
+        int n = plain ? *s == '"' : other_quote(s, end);
+        if (n && (plain || s + n == end || space(s[n]) || s[n] == ';')) return s;
+        if (plain && *s == '\\') s++;
     }
     return NULL;
 }
 
-/* -1: more than there is room for */
-static int cut_up(const char *s, const char *end, Piece *out) {
-    int n = 0;
-    bool open = false;
+/* Without what bare tree prints that can't be checked. false: more than there is room for. */
+static bool cut_up(const char *s, const char *end, Line *out) {
+    out->count = 0;
     while (s < end) {
-        if (space(*s) || *s == ';') { s++; continue; }
-        if (n == PIECES) return -1;
-        Piece *p = &out[n];
-        *p = (Piece){ WORD, s, s, open, false };
+        const char *printed = bare__printed(s, end);
+        if (printed || space(*s)) { s = printed ? printed : s + 1; continue; }
+        if (out->count == SUGGESTED) return false;
+        Piece *p = &out->at[out->count];
         bool id = *s == '#';
         if (id && (s + 1 == end || space(s[1]))) {
-            *p = (Piece){ COMMENT, s + 1, end, open, false };
-            return n + 1;
+            *p = (Piece){ COMMENT, s + 1, end, false };
+            out->count++;
+            return true;
         }
-        if (*s == '[' || *s == '(') {   /* a place or a range of bare tree */
-            const char *c = s + 1;
-            while (c < end && (digit(*c) || strchr(" ,.x-", *c))) c++;
-            if (c < end && *c == (*s == '[' ? ']' : ')')) { s = c + 1; continue; }
-        }
-        if (*s == '!') {                /* and its remarks */
-            static const char *const remarks[] = { "! no name", "! no role", "! .a11y.disabled" };
-            for (int i = 0; i < 3; i++)
-                if ((size_t)(end - s) >= strlen(remarks[i]) && !memcmp(s, remarks[i], strlen(remarks[i]))) return n;
-        }
-        const char *mark = id ? s + 1 : s;
-        int size = *mark == '"' ? 1 : id ? 0 : other_quote(mark, end);
-        const char *close = size ? text_end(mark + size, end, *mark == '"') : NULL;
-        if (size && !close) { open = true; s = mark + size; continue; }
+        const char *in = s + id;
+        bool plain = *in == '"';
+        int mark = plain ? 1 : id ? 0 : other_quote(in, end);
+        const char *close = mark ? text_end(in + mark, end, plain) : NULL;
         if (close) {
-            *p = (Piece){ id ? ID : TEXT, mark + size, close, open, false };
-            s = close + (*mark == '"' ? 1 : other_quote(close, end));
+            *p = (Piece){ id ? ID : TEXT, in + mark, close, false };
+            s = close + (plain ? 1 : other_quote(close, end));
+        } else if (plain) {         /* never closed: what follows are words, until a repair closes it */
+            s = in + 1;
+            continue;
         } else {
-            for (s = mark; s < end && !space(*s) && *s != ';' && *s != '"'; s++)
-                if (!id && s > mark && *s == '#' && s + 1 < end && !space(s[1])) break;   /* button#save */
-            *p = (Piece){ id ? ID : WORD, mark, s, open, false };
+            for (s = in + (*in == ';'); s < end && *in != ';' && !space(*s) && *s != ';' && *s != '"'; s++) {}
+            *p = (Piece){ id ? ID : WORD, in, s, false };
         }
-        n++;
+        out->count++;
     }
-    return n;
+    return true;
 }
 
-/* The same text. The number of backslashes doesn't count: a repair adds them. */
+/* The same text; b may have more backslashes, which a repair adds. */
 static bool same(const char *a, const char *a_end, const char *b, const char *b_end) {
-    for (;;) {
-        while (a < a_end && *a == '\\') a++;
-        while (b < b_end && *b == '\\') b++;
-        if (a == a_end || b == b_end) return a == a_end && b == b_end;
-        if (*a++ != *b++) return false;
+    while (b < b_end) {
+        if (a < a_end && *a == *b) a++;
+        else if (*b != '\\') return false;
+        b++;
     }
+    return a == a_end;
 }
 
-static bool is(const Piece *p, const char *word) {
-    size_t n = strlen(word);
-    if ((size_t)(p->to - p->from) != n) return false;
-    for (size_t i = 0; i < n; i++) if (lower(p->from[i]) != word[i]) return false;
-    return true;
-}
-
-typedef struct Line { Piece at[PIECES]; int count; } Line;
-
-/* Takes the word from the suggestion: each of its words stands for one of the original. */
-static bool take_word(Line *l, const char *word) {
-    for (int i = 0; i < l->count; i++)
-        if (l->at[i].kind == WORD && !l->at[i].used && is(&l->at[i], word)) return l->at[i].used = true;
-    return false;
-}
-static bool in_a_text(const Line *l, const char *from, const char *to, bool number) {
-    size_t n = (size_t)(to - from);
+static bool take(Line *l, PieceKind kind, const char *from, const char *to) {
     for (int i = 0; i < l->count; i++) {
-        const Piece *p = &l->at[i];
-        if (p->kind == ID || p->kind == COMMENT || (p->kind == WORD && !number)) continue;
-        for (const char *c = p->from; (size_t)(p->to - c) >= n; c++) {
-            if (memcmp(c, from, n)) continue;
-            if (!number || ((c == p->from || !digit(c[-1])) && (c + n == p->to || !digit(c[n])))) return true;
-        }
+        Piece *p = &l->at[i];
+        if (!p->used && p->kind == kind && same(from, to, p->from, p->to)) return p->used = true;
     }
     return false;
 }
 
-static bool keeps_numbers(const Piece *p, const Line *in) {
-    for (const char *c = p->from; c < p->to;) {
-        if (!digit(*c)) { c++; continue; }
-        const char *from = c;
-        while (c < p->to && (digit(*c) || (*c == '.' && c + 1 < p->to && digit(c[1])))) c++;
-        if (!in_a_text(in, from, c, true)) return false;
-    }
-    return true;
-}
-
-/* Only words follow, none of them a check: what was meant as a comment. */
-static bool can_be_comment(const Line *l, int i) {
-    if (i + 1 >= l->count) return false;
-    for (i++; i < l->count; i++) if (l->at[i].kind != WORD || digit(*l->at[i].from)) return false;
-    return true;
-}
-
-/* Every text, #id, number, state and role of the original is in the suggestion, apart from words that the lists in words.c replace,
- * and those have to be there as what they mean. */
-static bool keeps_all(const char *s, const char *end, const char *suggestion) {
+/* What a line says is still there after this repair of it: each text, #id and word as often as before and as the same kind of thing. All
+ * that can be missing are the words that the repair itself says in another way, those that mean nothing, and words that are a text now
+ * because they got quotes. */
+static bool loses_nothing(const char *s, const char *end, const BareRepair *f, const char *repaired, const char *repaired_end, bool turned) {
     Line was, now;
-    was.count = cut_up(s, end, was.at);
-    now.count = cut_up(suggestion, suggestion + strlen(suggestion), now.at);
-    if (was.count < 0 || now.count < 0) return false;
+    if (!cut_up(s, end, &was) || !cut_up(repaired, repaired_end, &now)) return false;
     bool expects = false;
-    for (int i = 0; i < now.count; i++) expects = expects || is(&now.at[i], "expect");
+    for (int i = 0; i < now.count; i++) {
+        BareToken t = { BARE_TOK_WORD, now.at[i].from, now.at[i].to, NULL, NULL, false };
+        expects = expects || (now.at[i].kind == WORD && bare__is_word(&t, "expect"));
+    }
     for (int i = 0; i < was.count; i++) {
-        Piece *p = &was.at[i];
-        if (p->kind == TEXT || p->kind == ID) {
-            bool found = false;
-            for (int k = 0; k < now.count && !found; k++) {
-                Piece *q = &now.at[k];
-                bool fits = q->kind == p->kind || (p->kind == TEXT && q->kind == WORD);   /* "3" can become 3 */
-                if (q->used || !fits || !same(p->from, p->to, q->from, q->to)) continue;
-                found = q->used = true;
-            }
-            if (!found && p->kind == ID && now.count && now.at[now.count - 1].kind == COMMENT && can_be_comment(&was, i) &&
-                !bare__find_state(p->from, end)) return true;
-            if (!found && !(p->open && in_a_text(&now, p->from, p->to, false))) return false;
-            continue;
+        const Piece *p = &was.at[i];
+        if (p->from < f->means_to && p->to > f->means) continue;
+        if (take(&now, p->kind, p->from, p->to)) continue;
+        if (p->kind != WORD) return false;
+        int last = i;
+        bool quoted = false;
+        for (; !quoted && last < was.count && was.at[last].kind == WORD && bare__ordinary(was.at[last].from, was.at[last].to); last++) {
+            if (last > i && bare__trim(p->from, was.at[last].from) != was.at[last - 1].to) break;   /* something printed is between them */
+            quoted = take(&now, TEXT, p->from, was.at[last].to);
         }
-        if (p->kind == COMMENT) return false;
-        /* a word */
-        size_t len = 0;
-        const BareHint *h = bare__hint(bare__state_hints, p->from, end, &len);
-        const BareHint *role = h ? NULL : bare__hint(bare__role_hints, p->from, end, &len);
-        while (p->to > p->from + 1 && strchr(".,:?!)", p->to[-1])) p->to--;
-        size_t n = (size_t)(p->to - p->from);
-        if (h && expects) {
-            while (i + 1 < was.count && was.at[i + 1].from < p->from + len) i++;
-            if (h->right[0] && !take_word(&now, h->right) && !(h->other && take_word(&now, h->other)) &&
-                !in_a_text(&now, p->from, p->from + len, false)) return false;
-            continue;
-        }
-        if (expects && bare__negates(p->from, p->to)) {   /* inside a new name it would be lost, too */
-            if (!take_word(&now, "gone") && !take_word(&now, "absent") && !(p->open && in_a_text(&now, p->from, p->to, false))) return false;
-            continue;
-        }
-        if (!keeps_numbers(p, &now)) return false;
-        const char *must = NULL;
-        for (int w = 1; w < BARE_WANTS; w++) if (is(p, bare__states[w])) must = bare__states[w];
-        /* list "x" contains list-item "y" checks no text */
-        if (must && is(p, "contains") && i + 1 < was.count && was.at[i + 1].kind != TEXT && take_word(&now, "in")) continue;
-        for (int r = 0; r < BARE_ROLE_COUNT; r++) if (bare__roles[r] && is(p, bare__roles[r])) must = bare__roles[r];
-        bool guess = !must;   /* it may also be a part of a name */
-        if (!must && i && role && role->right[0]) must = role->right;
-        if (!must && i && expects) must = bare__state_near(p->from, n);
-        if (must && !take_word(&now, must) && !((guess || p->open) && in_a_text(&now, p->from, p->to, false))) return false;
+        if (quoted) i = last - 1;
+        else if (!bare__means_nothing(p->from, p->to, expects, turned)) return false;
     }
     return true;
 }
 
 /* ---- repairing ---------------------------------------------------------------- */
 
-/* Reads all commands of a repaired line. false: r is the first wrong one. */
+/* Reads all commands of a line. false: r is the first wrong one. */
 static bool readable(const char *s, const char *end, BareRead *r) {
     memset(r, 0, sizeof *r);
     bool exit = false;
@@ -214,37 +134,62 @@ static bool readable(const char *s, const char *end, BareRead *r) {
     return true;
 }
 
-typedef struct Mended { char at[2][SUGGESTED]; int count; } Mended;
+/* The words that a repair says in another way are the author's own and in this order: a repair before it may have brought them together.
+ * Quotes don't count, which another repair may have put there. */
+static bool wrote(const char *s, const char *end, const char *from, const char *to) {
+    if (to - from > 1 && *from == '"' && to[-1] == '"') from++, to--;
+    size_t n = (size_t)(to - from);
+    for (; (size_t)(end - s) >= n; s++) if (!memcmp(s, from, n)) return true;
+    return false;
+}
 
-/* line to line_end holds the command of r. Where it first can be repaired in two ways, each way gives one suggestion. */
-static bool mend(const BareRead *first, const char *line, const char *line_end, const BareRead *r, int which, int depth, bool split,
-                 Mended *out) {
+typedef struct Mended {
+    const char *s, *end;        /* the author's line */
+    char at[2][SUGGESTED + 4];
+    int  count;
+    bool comment, turned;       /* the line had one, and something in it is negated */
+} Mended;
+
+/* s to end: the line of r. Where it first can be repaired in two ways, each way gives one suggestion. */
+static bool mend(const BareRead *r, const char *s, const char *end, int which, int depth, bool split, Mended *out) {
     const BareRepair *f = &r->repair[which];
-    size_t before = (size_t)(f->from - line), n = strlen(f->text), after = (size_t)(line_end - f->to);
+    if (f->to > end) return false;  /* a repair opened a quote, and the comment is in it now */
+    size_t before = (size_t)(f->from - s), n = strlen(f->text), after = (size_t)(end - f->to);
     if (before + n + after >= SUGGESTED) return false;
-    char text[SUGGESTED];
-    memcpy(text, line, before);
+    char text[SUGGESTED + 4];
+    memcpy(text, s, before);
     memcpy(text + before, f->text, n);
     memcpy(text + before + n, f->to, after);
-    n = (size_t)(bare__trim(text, text + n + before + after) - text);
-    text[n] = 0;
+    n = (size_t)(bare__trim(text, text + before + n + after) - text);
+    if (!n || !wrote(out->s, out->end, f->means, f->means_to) || !loses_nothing(s, end, f, text, text + n, out->turned)) return false;
+    memcpy(text + n, " #", 3);      /* the comment is still behind it, and mustn't hide anything now */
     BareRead again;
-    if (readable(text, text + n, &again)) {
-        if (!n || !keeps_all(first->begin, first->end, text)) return false;
-        memcpy(out->at[out->count++], text, n + 1);
+    if (readable(text, text + n + (out->comment ? 2 : 0), &again)) {
+        memcpy(out->at[out->count], text, n);
+        out->at[out->count++][n] = 0;
         return true;
     }
     bool any = false;
     for (int i = 0; depth < 8 && i < again.repairs && !(any && split); i++)
-        any = mend(first, text, text + n, &again, i, depth + 1, split || again.repairs > 1, out) || any;
+        any = mend(&again, text, text + n, i, depth + 1, split || again.repairs > 1, out) || any;
     return any;
 }
 
-void bare__suggest(const BareRead *r, char *out, size_t size) {
+void bare__suggest(const BareRead *r, const char *s, const char *end, char *out, size_t size) {
     Mended m;
-    m.count = 0;
-    for (int i = 0; i < r->repairs; i++) mend(r, r->begin, r->end, r, i, 0, r->repairs > 1, &m);
-    char (*mended)[SUGGESTED] = m.at;
+    memset(&m, 0, sizeof m);
+    while (s < end && space(*s)) s++;
+    for (const char *c = s, *next; c < end; c = next) {
+        const char *stop = bare__command_end(c, end, &next);
+        if (stop < end && *stop == '#') end = stop, m.comment = true;
+    }
+    for (const char *c = s, *to; c < end; c = to + 1) {
+        for (to = c; to < end && !space(*to); to++) {}
+        m.turned = m.turned || bare__negates(c, to);
+    }
+    m.s = s, m.end = end;
+    for (int i = 0; i < r->repairs; i++) mend(r, s, end, i, 0, r->repairs > 1, &m);
+    char (*mended)[SUGGESTED + 4] = m.at;
     int n = m.count;
     if (n == 2 && !strcmp(mended[0], mended[1])) n = 1;
     size_t room = size - strlen(r->message) - 24;
