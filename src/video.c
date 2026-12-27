@@ -35,6 +35,8 @@ typedef struct Video {
     /* shared, under lock */
     double want;              /* the time the app last asked for */
     bool quit, ready, failed, ended;
+    bool over;                /* the thread has nothing more to tell */
+    double at;                /* the reader's place: the last frame it gave */
     double duration;
     int vw, vh, fw, fh;       /* the video's size, a frame's size */
     float fps;
@@ -102,6 +104,12 @@ static void clear(Video *v) {
     v->count = 0;
 }
 
+/* The app asked for a time that isn't near the frames here. Under lock. */
+static bool jumped(const Video *v) {
+    double first = v->count ? v->ring[0].t : v->at, last = v->count ? v->ring[v->count - 1].t : v->at;
+    return v->want < first - 0.05 || v->want > last + SEEK_S;
+}
+
 #ifdef _WIN32
 static DWORD WINAPI worker(LPVOID arg)
 #else
@@ -119,18 +127,15 @@ static void *worker(void *arg)
         if (v->vw > 0 && v->vh > 0) fit(v), v->ready = true;
     }
     if (!v->ready) v->failed = true;
-    double at = -1;           /* the reader's place: the last frame it gave */
     int errors = 0;
     while (v->ready && !v->quit) {
         double want = v->want;
-        double first = v->count ? v->ring[0].t : at;
-        double last = v->count ? v->ring[v->count - 1].t : at;
-        if (want < first - 0.05 || want > last + SEEK_S) {   /* a jump: start reading from there */
+        if (jumped(v)) {   /* a jump: start reading from there */
             clear(v);
             unlock(&v->lock);
             bare__media_reader_seek(r, want);
             lock(&v->lock);
-            at = want - 1e-3;
+            v->at = want - 1e-3;
             v->ended = false;
             continue;
         }
@@ -145,7 +150,7 @@ static void *worker(void *arg)
         unlock(&v->lock);
         double t = 0;
         int got = bare__media_reader_next(r, shrink, &s, &t);
-        if (got < 0 && gpu && at < 0) {   /* no GPU decoder for this one after all: the CPU */
+        if (got < 0 && gpu && v->at < 0) {   /* no GPU decoder for this one after all: the CPU */
             bare__media_reader_close(r);
             gpu = false;
             r = bare__media_reader_open(v->path, false, 0, 0);
@@ -162,7 +167,7 @@ static void *worker(void *arg)
             continue;
         }
         errors = 0;
-        at = t;
+        v->at = t;
         if (v->count && t <= v->ring[v->count - 1].t) {   /* out of order (a seek's leftovers): keep the order */
             v->spare[v->spares++] = px;
             continue;
@@ -174,6 +179,9 @@ static void *worker(void *arg)
     bare__media_reader_close(r);
     bare__media_thread_end();
     bare_wake();
+    lock(&v->lock);
+    v->over = true;
+    unlock(&v->lock);
 #ifdef _WIN32
     return 0;
 #else
@@ -196,6 +204,7 @@ BareVideo bare_video_load_(const char *path, BareVideoOptions o) {
     memcpy(v->path, path, n + 1);
     v->max_w = o.width > 0 ? o.width : 320;
     v->max_h = o.height > 0 ? o.height : 180;
+    v->at = -1;
     lock_init(&v->lock);
     cond_init(&v->cond);
     v->used = true;
@@ -274,6 +283,20 @@ void bare_video_free(BareVideo video) {
     free(v->out);
     free(v->path);
     memset(v, 0, sizeof *v);
+}
+
+/* For tests (backend/headless): is a video being opened, or is the frame for the time that was asked for still to come? */
+bool bare__videos_busy(void) {
+    bool busy = false;
+    for (int i = 0; i < MAX_VIDEOS && !busy; i++) {
+        Video *v = &g_videos[i];
+        if (!v->used) continue;
+        lock(&v->lock);
+        if (!v->ready) busy = !v->over;
+        else busy = jumped(v) || (!v->ended && (!v->count || v->ring[v->count - 1].t < v->want));
+        unlock(&v->lock);
+    }
+    return busy;
 }
 
 /* bare_quit: every video's thread stops. */

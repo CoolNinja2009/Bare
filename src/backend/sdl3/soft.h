@@ -28,6 +28,10 @@ bool bare__soft_wants_gpu(const BareDrawList *list);
 bool bare__soft_adopt(BareSoft *s, uint32_t id, const BareGpuImage *image, int w, int h, int bpp, void *px);
 bool bare__soft_adopt_shader(BareSoft *s, uint32_t id, const BareShaderCode *code);
 
+/* The area of a canvas gets a grey checkerboard from here on, so nobody takes it for the app's own picture (the headless renderer).
+ * Without this it stays empty: the GPU draws it a moment later. */
+void bare__soft_mark_canvases(BareSoft *s);
+
 /* The kept resources go: the GPU never comes, and this renderer stays. */
 void bare__soft_forget(BareSoft *s);
 

@@ -120,6 +120,7 @@ static struct {
     int queued;
     Job later[MAX_PICTURES];  /* never fuller than the pictures waiting */
     int nlater;
+    int working;              /* jobs taken from a queue whose result isn't there yet, or whose wake isn't */
     Result *results;
     Pic pics[MAX_PICTURES];
     int count;
@@ -446,6 +447,7 @@ static void *worker(void *arg)
         while (!P.quit && !P.queued && !P.nlater) cond_wait(&P.cond, &P.lock);
         if (P.quit) { unlock(&P.lock); break; }
         Job j = P.queued ? P.queue[--P.queued] : P.later[--P.nlater];   /* newest first, first pass first */
+        P.working++;
         unlock(&P.lock);
         Out o = { 0 };
         Pass pass = first_pass(&j, &o);
@@ -455,6 +457,7 @@ static void *worker(void *arg)
             if (P.nlater < MAX_PICTURES) {
                 j.later = true;
                 P.later[P.nlater++] = j;
+                P.working--;
                 deferred = true;
             }
             unlock(&P.lock);
@@ -471,6 +474,9 @@ static void *worker(void *arg)
             free(o.delays);
         }
         free(j.path);
+        lock(&P.lock);
+        P.working--;   /* after the wake: who sees nothing busy sees the wake too */
+        unlock(&P.lock);
     }
     bare__media_thread_end();
 #ifdef _WIN32
@@ -710,6 +716,15 @@ bool bare_picture_failed(const char *path, BarePictureOptions o) {
         if (same_options(q, &o) && !strcmp(q->path, path)) return q->done && !q->image;
     }
     return false;
+}
+
+/* For tests (backend/headless): is a file still being read? */
+bool bare__pictures_busy(void) {
+    if (!P.started) return false;
+    lock(&P.lock);
+    bool busy = P.queued || P.nlater || P.working;
+    unlock(&P.lock);
+    return busy;
 }
 
 void bare__pictures_stop(void) {

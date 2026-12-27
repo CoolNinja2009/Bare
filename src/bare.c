@@ -6,6 +6,7 @@
 #include "filemap.h"
 #include "place.h"
 #include "backend/uia.h"
+#include "backend/headless/headless.h"
 #ifdef _WIN32
 #include "backend/contrast.h"
 #endif
@@ -21,17 +22,20 @@ void bare__sound_virtual(bool on); /* sound: plays follow the fixed clock, unhea
 BarePlatform bare__sdl3_platform(void);
 #ifdef BARE_RENDERER_DILIGENT
 BareRenderer bare__diligent_renderer(void);   /* bare_rt: Diligent's Vulkan, with ray tracing */
-#define bare__renderer bare__diligent_renderer
+static BareRenderer pick_renderer(void) { return bare__diligent_renderer(); }   /* window_make refuses BARE_TEST */
 static void bare__renderer_cpu(bool on) { (void)on; }
 static bool bare__renderer_cpu_wanted(void) { return false; }
 #else
 BareRenderer bare__sdl3gpu_renderer(void);
-#define bare__renderer bare__sdl3gpu_renderer
+static BareRenderer pick_renderer(void) { return bare__headless() ? bare__headless_renderer() : bare__sdl3gpu_renderer(); }
 void bare__sdl3gpu_cpu(bool on);
 bool bare__sdl3gpu_cpu_wanted(void);
 #define bare__renderer_cpu bare__sdl3gpu_cpu
 #define bare__renderer_cpu_wanted bare__sdl3gpu_cpu_wanted
 #endif
+
+/* BARE_TEST: the app runs with nothing on the desktop (src/backend/headless/). */
+static BarePlatform pick_platform(void) { return bare__headless() ? bare__headless_platform() : bare__sdl3_platform(); }
 
 #define MAX_EVENTS  256
 #define MAX_WINDOWS 64
@@ -43,6 +47,7 @@ typedef struct Win {
     BareContext  *ctx;
     BarePlatform  platform;           /* .self is this window */
     void         *target;             /* its part of the renderer */
+    char          title[256];         /* cut off when longer: for tests */
     bool          hidden, shown;      /* hidden: the app wants it so; shown: on screen, after its first frame */
     bool          prepared;           /* BareWindowOptions.prepared, until bare_window_start: it draws, but nobody sees it */
     bool          continuous, dirty;
@@ -136,6 +141,15 @@ bool bare__window_shows(BareWindow id, double used) {
     return w && !w->hidden && used >= (app.in_frame && app.cur == w ? w->prev_time : w->time);
 }
 BareWindow bare__window_current(void) { return cur()->id; }
+
+/* backend/headless: a driver knows windows as the platform does. */
+static Win *find_self(const void *self) {
+    for (int i = 0; self && i < MAX_WINDOWS; i++) if (app.wins[i] && app.wins[i]->platform.self == self) return app.wins[i];
+    return NULL;
+}
+BareContext *bare__window_ctx(void *platform_self) { const Win *w = find_self(platform_self); return w ? w->ctx : NULL; }
+const char *bare__window_title(void *platform_self) { const Win *w = find_self(platform_self); return w ? w->title : NULL; }
+static void keep_title(Win *w, const char *title) { snprintf(w->title, sizeof w->title, "%s", title ? title : ""); }
 
 /* Screen readers: what they asked for goes in before the frame, the new tree out after it. */
 static void a11y_begin(void) {
@@ -311,7 +325,7 @@ static void choose_probe(Win *w, const char *title) {
     app.probe = w;
     if (app.renderer.capture) app.renderer.capture(w->target);
     record_start();
-    bare__sound_virtual(app.fixed_dt > 0);
+    bare__sound_virtual(app.fixed_dt > 0 || bare__headless());
 }
 
 /* The first frames can come from the CPU while the driver starts (src/backend/sdl3/soft.c). Not for runs that must be the same
@@ -334,11 +348,16 @@ static void end_start(Win *w) {   /* the first window failed: as if nothing was 
 static Win *window_make(const BareWindowOptions *o, bool is_main) {
     bool first = !app.open;
     if (first) {
-        app.platform = bare__sdl3_platform();
-        app.renderer = bare__renderer();
+#ifdef BARE_RENDERER_DILIGENT
+        if (bare__headless()) { fprintf(stderr, "bare: BARE_TEST: tests don't work with bare_rt; link bare\n"); return NULL; }
+#endif
+        app.platform = pick_platform();
+        app.renderer = pick_renderer();
+        if (bare__headless()) bare__sound_virtual(true);   /* choose_probe may never come: BARE_WINDOW */
     }
     Win *w = calloc(1, sizeof *w);
     if (!w) return NULL;
+    keep_title(w, o->title);
     float width = o->width > 0 ? (float)o->width : 1280, height = o->height > 0 ? (float)o->height : 800;
     unsigned flags = (o->transparent ? BARE_WINDOW_TRANSPARENT : 0) | (o->frameless ? BARE_WINDOW_FRAMELESS : 0) |
                      (o->topmost ? BARE_WINDOW_TOPMOST : 0) | (o->no_focus ? BARE_WINDOW_NO_FOCUS : 0) |
@@ -413,7 +432,7 @@ static Win *window_open(const BareWindowOptions *o, bool is_main) {
     bare_ctx_set_clipboard(w->ctx, clip_get, clip_set, NULL);
     if (w->see_through && !is_main) bare_ctx_set_clear(w->ctx, (BareColor){ 0, 0, 0, 0 });
 #ifdef BARE_SCREEN_READER
-    if (app.platform.native)   /* `wake` is about the app, so a late call from a screen reader's thread is harmless */
+    if (app.platform.native && !bare__headless())   /* `wake` is about the app, so a late call from a screen reader's thread is harmless */
         w->uia = bare__uia_start(app.platform.native(w->platform.self, BARE_SCREEN_READER), w->ctx, app.platform.wake, NULL);
 #endif
     if (o->click_through && app.platform.click_through) app.platform.click_through(w->platform.self, true);
@@ -442,7 +461,7 @@ bool bare_window_transparent(int width, int height, const char *title) {
 }
 
 void bare_prepare(void) {
-    if (!app.open) (void)bare__renderer();   /* the renderer starts its device thread when it is made */
+    if (!app.open && !bare__headless()) (void)pick_renderer();   /* the renderer starts its device thread when it is made */
 }
 
 bool bare_window_with_(const BareWindowOptions *o) {
@@ -564,7 +583,7 @@ void *bare_window_native(BareWindow id) {
 }
 
 int bare_monitors(BareMonitor *out, int max) {
-    if (!app.open) app.platform = bare__sdl3_platform();
+    if (!app.open) app.platform = pick_platform();
     if (!app.monitors_known) learn_monitors();
     int n = 0;
     for (; n < app.monitor_count && n < max; n++) {
@@ -641,7 +660,7 @@ bool bare_system_contrast(BareContrast *out) {
         c.on = forced = true;
     }
 #ifdef _WIN32
-    if (!forced) bare__contrast_system(&c);
+    if (!forced && !bare__headless()) bare__contrast_system(&c);   /* a test is the same on every computer */
 #endif
     if (out) *out = c;
     return c.on;
@@ -1227,7 +1246,9 @@ void bare_background(BareColor color) {
 }
 
 void bare_title(const char *title) {
-    if (cur()->id) app.platform.set_title(cur()->platform.self, title);
+    if (!cur()->id) return;
+    keep_title(cur(), title);
+    app.platform.set_title(cur()->platform.self, title);
 }
 
 BareVec2 bare_window_size(void) { return (BareVec2){ cur()->width, cur()->height }; }
@@ -1237,7 +1258,10 @@ void bare_continuous(bool on) {
     cur()->continuous = on;
     if (on) touch(cur());
 }
-void bare_wake(void) { if (app.open) app.platform.wake(NULL); }
+void bare_wake(void) {
+    void (*wake)(void *self) = app.platform.wake;   /* read once: another thread's call can come during bare_quit */
+    if (app.open && wake) wake(NULL);
+}
 
 bool bare_window_frames(BareFrameFn fn, void *user) {
     if (!cur()->id || !app.renderer.read_frames) return false;

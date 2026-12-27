@@ -45,6 +45,7 @@ struct BareSoft {
     int        op_count, op_cap;
     size_t     op_bytes;
     bool       rest;             /* bare__soft_rest: ops has the shaders only */
+    bool       mark;             /* bare__soft_mark_canvases */
     uint32_t   versions;         /* counts new pictures */
     uint64_t  *band;             /* for each part of the picture: what was drawn there */
     int        bands;
@@ -182,6 +183,8 @@ void bare__soft_rest(BareSoft *s, bool on) {
     }
     s->op_bytes = 0;    /* the limit is for what comes from now on */
 }
+
+void bare__soft_mark_canvases(BareSoft *s) { s->mark = true; }
 
 bool bare__soft_adopt(BareSoft *s, uint32_t id, const BareGpuImage *image, int w, int h, int bpp, void *px) {
     Tex *t = tex_slot(s, id);
@@ -690,8 +693,10 @@ static Col rgba_at(const Tex *t, int x, int y) {
 }
 
 static void draw_image(BareSoft *s, const BareImageCmd *im, Area c) {
-    if (im->texture >= s->tex_cap || !s->tex[im->texture].px || s->tex[im->texture].bpp != 4 || im->tint.a <= 0) return;
+    if (im->texture >= s->tex_cap || im->tint.a <= 0) return;
     const Tex *t = &s->tex[im->texture];
+    bool mark = s->mark && t->canvas && !t->px;
+    if (!mark && (!t->px || t->bpp != 4)) return;
     float hw = im->rect.w * 0.5f, hh = im->rect.h * 0.5f, cx = im->rect.x + hw, cy = im->rect.y + hh;
     int x0 = SDL_max(c.x0, (int)floorf(im->rect.x - 1)), x1 = SDL_min(c.x1, (int)ceilf(im->rect.x + im->rect.w + 1));
     int y0 = SDL_max(c.y0, (int)floorf(im->rect.y - 1)), y1 = SDL_min(c.y1, (int)ceilf(im->rect.y + im->rect.h + 1));
@@ -704,7 +709,10 @@ static void draw_image(BareSoft *s, const BareImageCmd *im, Area c) {
             if (k <= 0) continue;
             float u = im->uv.x * (float)t->w + ((float)x + 0.5f - im->rect.x) * ku - 0.5f, fu = floorf(u), a = u - fu;
             Col p;
-            if (t->nearest) {
+            if (mark) {
+                bool odd = (((int)((float)x - im->rect.x) >> 3) + ((int)((float)y - im->rect.y) >> 3)) & 1;
+                p = odd ? (Col){ 150, 150, 150, 255 } : (Col){ 100, 100, 100, 255 };
+            } else if (t->nearest) {
                 p = rgba_at(t, (int)floorf(u + 0.5f), (int)floorf(v + 0.5f));
             } else {
                 Col q0 = rgba_at(t, (int)fu, (int)fv), q1 = rgba_at(t, (int)fu + 1, (int)fv), q2 = rgba_at(t, (int)fu, (int)fv + 1), q3 = rgba_at(t, (int)fu + 1, (int)fv + 1);

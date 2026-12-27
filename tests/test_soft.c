@@ -221,6 +221,25 @@ TEST(adopted_pictures_draw_and_go_back) {
     bare__soft_free(s);
 }
 
+/* The first frames of an app leave a canvas empty until the GPU draws it. Only the headless renderer marks it. */
+TEST(a_canvas_is_empty_or_marked) {
+    BareSoft *s = bare__soft_new();
+    CHECK(s);
+    BareGpuOp op = image_op(BARE_GPU_IMAGE_CREATE, 5, NULL);
+    op.as.image.renderable = true;
+    BareDrawCmd c[1] = { image(5, 0, 0, 40, 40) };
+    BareDrawList l = list(c, 1, 64, 64);
+    l.ops = &op, l.op_count = 1;
+    const uint32_t *p = bare__soft_frame(s, &l);
+    CHECK(p && near_to(p[4 * 64 + 4], 0, 0, 0, 0) && near_to(p[4 * 64 + 12], 0, 0, 0, 0));
+    bare__soft_mark_canvases(s);
+    l.clear.b = 0.5f;
+    p = bare__soft_frame(s, &l);
+    CHECK(p && near_to(p[4 * 64 + 4], 100, 100, 100, 1) && near_to(p[4 * 64 + 12], 150, 150, 150, 1));
+    CHECK(near_to(p[50 * 64 + 50], 0, 0, 128, 1));
+    bare__soft_free(s);
+}
+
 TEST(a_canvas_wants_the_gpu) {
     BareGpuOp op;
     memset(&op, 0, sizeof op);
@@ -239,6 +258,7 @@ int main(void) {
     RUN(changed_parts_give_the_same_picture_as_a_full_draw);
     RUN(rest_keeps_the_pictures_and_the_shaders);
     RUN(adopted_pictures_draw_and_go_back);
+    RUN(a_canvas_is_empty_or_marked);
     RUN(a_canvas_wants_the_gpu);
     return test_report();
 }
