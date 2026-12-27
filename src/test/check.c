@@ -137,22 +137,12 @@ static void *still_has_window(const BareCommand *c) {
     return NULL;
 }
 
-/* Another open window shows it now. */
-static bool shown_elsewhere(const BareCommand *c) {
-    void *w;
-    for (int i = 0; (w = bare__headless_window(i)) != NULL; i++) {
-        BareContext *ctx;
-        BareSeenList l;
-        if (w != bare__aim_window() && bare__headless_shown(w) && look_at(w, &ctx, &l) && count_there(ctx, &l, &c->target) > 0) return true;
-    }
-    return false;
-}
-
-/* It isn't in this window, so is it gone? A window that has closed may have been opened again since. */
+/* It isn't in this window, so is it gone? The sighting in a closed one says so only if no other had it that is still open, also hidden: the
+ * window may have been opened again. */
 static bool has_gone(const BareCommand *c) {
     for (int i = 0; i < k.past_count; i++)
         if (k.past[i].command == (int)(c - k.script->at) && k.past[i].window == bare__aim_window()) return true;
-    return past_of(c) && !shown_elsewhere(c);
+    return past_of(c) && !still_has_window(c);
 }
 
 void bare__check_acted(const BareCommand *c) {

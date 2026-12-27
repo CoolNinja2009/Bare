@@ -1,6 +1,6 @@
 /* Looks where the variables for the user's folders lead, and with `write` leaves things there that are awkward to delete.
  *   home REAL [write] [crash | hang] LOG
- * REAL is what the test says is the user's home: nothing is ever written there. LOG appears when everything is written. */
+ * REAL is what the test says is the user's home: nothing is ever written there. LOG appears when everything is written, with all of its lines. */
 #if !defined(_WIN32) && !defined(_XOPEN_SOURCE)
 #define _XOPEN_SOURCE 700   /* symlink */
 #endif
@@ -11,6 +11,8 @@
 #ifdef _WIN32
 #include <direct.h>
 #include <io.h>
+#include <windows.h>
+#include <shlobj.h>
 #else
 #include <sys/stat.h>
 #include <unistd.h>
@@ -27,6 +29,37 @@ static bool write_file(const char *folder, const char *name) {
     if (!f) return false;
     fputs("a setting", f);
     return !fclose(f);
+}
+
+/* Every account has these, so an app may write there without making them. */
+static const char *const usual[] = { "Documents", "Desktop", "Downloads", "Pictures", "Music",
+#ifdef __APPLE__
+                                     "Movies" };
+#else
+                                     "Videos" };
+#endif
+
+static int write_usual(const char *home) {
+    char path[2048];
+    int wrote = 0;
+    for (size_t i = 0; i < sizeof usual / sizeof usual[0]; i++) {
+        snprintf(path, sizeof path, "%s/%s", home, usual[i]);
+        if (write_file(path, "new.txt")) wrote++;
+    }
+    return wrote;
+}
+
+/* The one that the system names. NULL: it is new and can be written to. */
+static const char *documents_wrong(const char *home) {
+    char path[2048];
+#ifdef _WIN32
+    if (SHGetFolderPathA(NULL, CSIDL_PERSONAL, NULL, 0, path) != S_OK) return "unknown to the system";
+    /* A user can have moved it to another drive. The system says so whatever the variables are, and nothing may be written there. */
+    if (_strnicmp(path, home, strlen(home))) return strstr(path, "bare-test-") ? "in another test's folder" : NULL;
+#else
+    snprintf(path, sizeof path, "%s/Documents", home);
+#endif
+    return write_file(path, "by the system's name.txt") ? NULL : "not there";
 }
 
 /* A file that can't be written to, a folder in a folder, and links to the real home, which has to survive. */
@@ -63,12 +96,20 @@ int main(int argc, char **argv) {
         if (writes && new_home[i] && write_file(at, "new.txt")) wrote++;
     }
     bool awkward = writes && new_home[0] && write_awkward(getenv("HOME"), real);
-    log_open(argc, argv);
+    char part[2048];   /* who waits for LOG must find all of it */
+    snprintf(part, sizeof part, "%s.part", argv[argc - 1]);
+    log_open(2, (char *[]){ argv[0], part });
     for (int i = 0; i < NAMES; i++) {
         const char *at = getenv(names[i]);
         say("%s is %s", names[i], new_home[i] ? "new" : at && !strncmp(at, real, strlen(real)) ? "real" : "something else");
     }
     if (writes) say("wrote %d files%s", wrote, awkward ? " and more" : "");
+    if (writes && new_home[0]) {
+        say("wrote in %d usual folders", write_usual(getenv("HOME")));
+        const char *wrong = documents_wrong(getenv("HOME"));
+        say("Documents is %s", wrong ? wrong : "new");
+    }
+    if (log_file == stdout || fclose(log_file) || rename(part, argv[argc - 1])) return 8;
     if (!bare_window(200, 100, "Home")) return 1;
     while (bare_frame()) {
         if (!strcmp(how, "crash")) { volatile int *nowhere = NULL; *nowhere = 1; }
