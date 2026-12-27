@@ -1,6 +1,7 @@
 # Runs the bare tool once and checks its exit code and what it printed. Script variables:
 #   BARE       the tool
 #   APP        the app of `bare test APP -c ""`; without it only ARGS are passed
+#   LAUNCH     a command that starts the tool, a list (tests/apps/launch.c)
 #   ARGS       more arguments, a list
 #   EXIT       the exit code to expect
 #   MATCH      regular expressions that the output must have, a list; NOT_MATCH: must not have
@@ -35,7 +36,7 @@ if(TRICKY)
         endif()
     endforeach()
 elseif(APP)
-    execute_process(COMMAND "${BARE}" test "${APP}" -c "" ${ARGS} ${out})
+    execute_process(COMMAND ${LAUNCH} "${BARE}" test "${APP}" -c "" ${ARGS} ${out})
 else()
     execute_process(COMMAND "${BARE}" ${ARGS} ${out})
 endif()

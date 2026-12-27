@@ -101,7 +101,7 @@ static wchar_t *environment(const BareSpawn *s) {
     }
     for (int i = 0; i < s->env_count; i++) {
         size_t n = wcslen(own[i]);
-        if (own[i][n - 1] != L'=') wcscpy(at, own[i]), at += n + 1;
+        if (wcschr(own[i], L'=')[1]) wcscpy(at, own[i]), at += n + 1;
         free(own[i]);
     }
     free(own);
@@ -113,12 +113,12 @@ static wchar_t *environment(const BareSpawn *s) {
 
 /* Windows has no word for a crash: an unhandled exception ends the process with its code. Those codes are 0xCxxxxxxx (and two of the
  * debugger's), which exit() gives only to a program that asks for them; exit(-1) is 0xFFFFFFFF and isn't one. abort() ends
- * with 0xC0000409 or 3, depending on the C runtime and the build, so 3 counts as a crash too. An app that returns 3 by itself is taken
- * for one, and the text says so. */
+ * with 0xC0000409 or 3, depending on the C runtime and the build. From an app's first window on it is always the first (src/test/run.c),
+ * so 3 is `perhaps_abort`, and the caller knows if there was a window. */
 static bool is_crash(DWORD code, char *why, size_t cap) {
     static const struct { DWORD code; const char *text; } known[] = {
         { 3, "abort(), or an app that returns 3" },
-        { 0xC0000409, "abort() or a broken stack" },
+        { 0xC0000409, "abort(), a failed assertion or a broken stack" },
         { 0xC0000005, "access violation, a bad pointer" },
         { 0xC00000FD, "stack overflow, endless recursion?" },
         { 0xC0000374, "the heap is corrupted" },
@@ -126,7 +126,8 @@ static bool is_crash(DWORD code, char *why, size_t cap) {
         { 0xC000001D, "illegal instruction" },
         { 0xC0000135, "a DLL that it needs is missing" },
         { 0xC0000139, "a DLL that it needs is another version" },
-        { 0x80000003, "a breakpoint or a failed assertion" },
+        { 0xC0000142, "a DLL failed to start; with many programs open, Windows can be out of desktop memory" },
+        { 0x80000003, "a breakpoint" },
         { 0xE06D7363, "a C++ exception that nobody caught" },
     };
     const char *text = code >> 28 == 0xC ? "an exception" : NULL;
@@ -137,8 +138,27 @@ static bool is_crash(DWORD code, char *why, size_t cap) {
 
 /* ---- the launch ------------------------------------------------------------- */
 
-static HANDLE stop;   /* set by Ctrl+C */
-static BOOL WINAPI on_ctrl(DWORD kind) { (void)kind; SetEvent(stop); return TRUE; }
+static HANDLE stop, cleaned;   /* events, made once: on_ctrl can still wait for the second when main ends */
+
+static BOOL WINAPI on_ctrl(DWORD kind) {   /* on a thread of its own */
+    SetEvent(stop);
+    /* The console closes, or the user logs off: Windows ends this process when this returns, or after 5 s. */
+    if (kind != CTRL_C_EVENT && kind != CTRL_BREAK_EVENT) WaitForSingleObject(cleaned, INFINITE);
+    return TRUE;
+}
+
+void bare_hold_stop(void) {
+    if (!stop) stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!cleaned) cleaned = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!stop || !cleaned) return;   /* then Ctrl+C ends the tool, and the job the app */
+    ResetEvent(stop), ResetEvent(cleaned);
+    SetConsoleCtrlHandler(on_ctrl, TRUE);
+}
+
+void bare_release_stop(void) {
+    SetConsoleCtrlHandler(on_ctrl, FALSE);
+    if (cleaned) SetEvent(cleaned);
+}
 
 static HANDLE open_inherited(const wchar_t *path, DWORD access, DWORD how) {
     SECURITY_ATTRIBUTES inherit = { sizeof inherit, NULL, TRUE };
@@ -215,8 +235,7 @@ static void watch(const BareSpawn *s, HANDLE process, BareSpawnResult *r) {
 BareSpawnResult bare_spawn(const BareSpawn *s) {
     BareSpawnResult r = { .hard_faults = -1 };
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);   /* the app inherits it: no crash dialogs */
-    stop = CreateEventW(NULL, TRUE, FALSE, NULL);
-    SetConsoleCtrlHandler(on_ctrl, TRUE);
+    if (stop && WaitForSingleObject(stop, 0) == WAIT_OBJECT_0) { r.interrupted = true; return r; }
     wchar_t name[64], *path = wide(s->output);
     swprintf(name, 64, L"bare-test-%lu", GetCurrentProcessId());
     HDESK desktop = CreateDesktopW(name, NULL, NULL, 0, GENERIC_ALL, NULL);   /* never shown: nobody switches to it */
@@ -232,17 +251,15 @@ BareSpawnResult bare_spawn(const BareSpawn *s) {
         watch(s, p.hProcess, &r);
         kill_all(job);
         DWORD code = 0;
-        WaitForSingleObject(p.hProcess, 5000);
+        bool gone = WaitForSingleObject(p.hProcess, 5000) == WAIT_OBJECT_0;
         GetExitCodeProcess(p.hProcess, &code);
-        if (code != KILLED) r.timed_out = false;   /* it ended by itself just before */
-        r.crashed = !r.timed_out && !r.interrupted && is_crash(code, r.why, sizeof r.why);
+        if (gone && code != KILLED) r.timed_out = false;   /* it ended by itself just before */
+        r.perhaps_abort = !r.timed_out && !r.interrupted && code == 3;
+        r.crashed = !r.timed_out && !r.interrupted && is_crash(code, r.why, sizeof r.why) && code != 3;
         r.exit_code = (int)code;
     }
     close(p.hProcess), close(job);
     if (desktop) CloseDesktop(desktop);
-    SetConsoleCtrlHandler(on_ctrl, FALSE);
-    close(stop);
-    stop = NULL;
     free(path);
     return r;
 }

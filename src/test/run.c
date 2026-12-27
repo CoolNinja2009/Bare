@@ -11,6 +11,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <signal.h>
+#endif
 #if defined(_MSC_VER) && defined(_DEBUG)
 #include <crtdbg.h>
 #endif
@@ -23,6 +26,7 @@ static struct {
     FILE  *report;
     int    frames;           /* of this settling */
     double load_end;         /* bare__clock; 0: nothing was loading yet */
+    bool   slow_load;        /* something was still loading then */
 #ifdef _WIN32
     wchar_t path[1024];
 #else
@@ -49,6 +53,7 @@ static bool settled(double wait) {
             bare__headless_rest(t.load_end - now);   /* its wake brings the next turn */
             return false;
         }
+        t.slow_load = true;
     }
     if (wait == 0) return ++t.frames >= SETTLE_FRAMES;   /* an animation without an end is normal in some apps */
     return !bare__headless_rest(0);
@@ -62,7 +67,7 @@ static int turn(void *user, double wait, BareEvent *out, void **windows, int max
     if (!t.done && t.report) {
         if (!settled(wait)) return 0;
         if (t.frames >= SETTLE_FRAMES) line("note still animating after 5 seconds");
-        if (t.load_end > 0 && bare__clock() >= t.load_end) line("note still loading pictures or videos after 5 seconds");
+        if (t.slow_load) line("note still loading pictures or videos after 5 seconds");
         line("done");
         t.done = true;
     }
@@ -101,9 +106,18 @@ static bool take_path(void) {
     return true;
 }
 
+#ifdef _WIN32
+/* Some C runtimes end abort() with exit code 3, which an app can return too. The tool must be able to tell them apart. */
+static void on_abort(int sig) {
+    (void)sig;
+    TerminateProcess(GetCurrentProcess(), 0xC0000409);   /* what the newest runtime ends with */
+}
+#endif
+
 /* A dialog about a crash would stay on a desktop that nobody sees, and the test would only run out of time. */
 static void no_dialogs(void) {
 #ifdef _WIN32
+    signal(SIGABRT, on_abort);
     _set_error_mode(_OUT_TO_STDERR);
 #if defined(_MSC_VER) && defined(_DEBUG)
     int kinds[] = { _CRT_WARN, _CRT_ERROR, _CRT_ASSERT };
@@ -118,7 +132,7 @@ static void no_dialogs(void) {
 void bare__test_start(void) {
     if (take_path()) {
         bare__test_quit();
-        t.on = true, t.begun = t.done = false, t.frames = 0, t.load_end = 0;
+        t.on = true, t.begun = t.done = false, t.frames = 0, t.load_end = 0, t.slow_load = false;
         BareHeadlessOptions o = read_options(getenv("BARE_TEST_OPTIONS"));
         bare__headless_options(&o);
         bare__headless_drive(turn, NULL);

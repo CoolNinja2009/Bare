@@ -22,13 +22,20 @@ typedef struct BareSpawnResult {
     int exit_code;
     double started_at;          /* bare__clock, right before the start */
     long hard_faults;           /* -1 = unknown */
-    bool interrupted;           /* Ctrl+C: the app was killed */
+    bool interrupted;           /* Ctrl+C and the like: the app was killed, or not even started */
+    bool perhaps_abort;         /* Windows, exit code 3: a crash if the app hadn't opened a window yet. `why` is set */
     char why[200];              /* why it didn't start, or what kind of crash */
     char note[200];             /* something the user should know, or empty */
 } BareSpawnResult;
 
-/* Returns when the app and every process it started are gone. One at a time. */
+/* Returns when the app is gone. The processes it started are killed too: on Windows they are gone by then, elsewhere they were only
+ * sent SIGKILL, and one that made a session of its own (setsid) escapes. One at a time. */
 BareSpawnResult bare_spawn(const BareSpawn *s);
+
+/* Between these two, what would end this tool (Ctrl+C, the terminal closes) only sets a flag for bare_spawn, so that no app and no
+ * temporary folder stays behind. Only kill -9 and its like still can do that. */
+void bare_hold_stop(void);
+void bare_release_stop(void);
 
 char **bare_arguments(int *argc, char **argv);        /* main's, in UTF-8; never freed */
 FILE  *bare_open(const char *path, const char *mode);

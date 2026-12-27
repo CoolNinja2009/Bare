@@ -37,7 +37,7 @@ static char **environment(const BareSpawn *s) {
         if (!replaced) all[at++] = environ[i];
     }
     for (int k = 0; k < s->env_count; k++)
-        if (s->env[k][strlen(s->env[k]) - 1] != '=') all[at++] = (char *)s->env[k];
+        if (strchr(s->env[k], '=')[1]) all[at++] = (char *)s->env[k];
     return all;
 }
 
@@ -46,11 +46,13 @@ static char **environment(const BareSpawn *s) {
 static volatile sig_atomic_t stop;
 static void on_signal(int sig) { (void)sig; stop = 1; }
 
-static const int stops[] = { SIGINT, SIGTERM, SIGHUP };
+static const int stops[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT };
 enum { STOPS = sizeof stops / sizeof stops[0] };
 
 /* The app is in a group of its own, so Ctrl+C in the terminal doesn't reach it: this tool has to end it. */
-static void catch_signals(struct sigaction *old) {
+static struct sigaction old[STOPS];
+
+void bare_hold_stop(void) {
     struct sigaction ours;
     memset(&ours, 0, sizeof ours);
     ours.sa_handler = on_signal;   /* without SA_RESTART: it ends a sleep */
@@ -60,6 +62,10 @@ static void catch_signals(struct sigaction *old) {
         sigaction(stops[i], NULL, &old[i]);
         if (old[i].sa_handler != SIG_IGN) sigaction(stops[i], &ours, NULL);   /* nohup stays */
     }
+}
+
+void bare_release_stop(void) {
+    for (int i = 0; i < STOPS; i++) sigaction(stops[i], &old[i], NULL);
 }
 
 static int start(const BareSpawn *s, pid_t *pid) {
@@ -78,6 +84,7 @@ static int start(const BareSpawn *s, pid_t *pid) {
     sigemptyset(&none);
     sigemptyset(&normal);
     for (int i = 0; i < STOPS; i++) sigaddset(&normal, stops[i]);
+    sigaddset(&normal, SIGCHLD);
     if (!error) error = posix_spawn_file_actions_addopen(&files, 0, "/dev/null", O_RDONLY, 0);
     if (!error) error = posix_spawn_file_actions_addopen(&files, 1, s->output, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0600);
     if (!error) error = posix_spawn_file_actions_adddup2(&files, 1, 2);
@@ -93,23 +100,24 @@ static int start(const BareSpawn *s, pid_t *pid) {
 }
 
 /* Has it ended? Its exit code isn't fetched yet (WNOWAIT): until then no other process can get its number, so the kill that
- * follows can't hit a stranger. */
-static bool ended(pid_t pid) {
+ * follows can't hit a stranger. -1: the system lost it. */
+static int ended(pid_t pid) {
     siginfo_t info;
     memset(&info, 0, sizeof info);
     int got;
     do got = waitid(P_PID, (id_t)pid, &info, WEXITED | WNOHANG | WNOWAIT);
     while (got < 0 && errno == EINTR);
-    return got < 0 || info.si_pid == pid;
+    return got < 0 ? -1 : info.si_pid == pid;
 }
 
-/* Until it ends or may not go on. */
-static void watch(const BareSpawn *s, pid_t pid, BareSpawnResult *r) {
+/* Until it ends or may not go on. False: the system lost it. */
+static bool watch(const BareSpawn *s, pid_t pid, BareSpawnResult *r) {
     double end = r->started_at + s->timeout, asked = 0;
     bool over = false;
-    while (!ended(pid)) {
+    for (int gone; (gone = ended(pid)) != 1;) {
+        if (gone < 0) return false;
         double now = bare__clock();
-        if (stop) { r->interrupted = true; return; }
+        if (stop) { r->interrupted = true; return true; }
         if (!over && s->over && now - asked >= 0.05) {
             asked = now;
             if (s->over(s->user)) over = true, end = now + END_S;
@@ -117,35 +125,45 @@ static void watch(const BareSpawn *s, pid_t pid, BareSpawnResult *r) {
         if (now >= end) {
             if (!over && s->over && s->over(s->user)) { over = true, end = now + END_S; continue; }
             r->timed_out = true;
-            return;
+            return true;
         }
         nanosleep(&(struct timespec){ 0, 5000000 }, NULL);
     }
+    return true;
 }
 
 BareSpawnResult bare_spawn(const BareSpawn *s) {
     BareSpawnResult r = { .hard_faults = -1 };
-    struct sigaction old[STOPS];
-    catch_signals(old);
+    if (stop) { r.interrupted = true; return r; }
+    /* A parent can leave SIGCHLD ignored, and exec keeps that. Then the system throws the app's exit code away. */
+    struct sigaction normal, child;
+    memset(&normal, 0, sizeof normal);
+    normal.sa_handler = SIG_DFL;
+    sigemptyset(&normal.sa_mask);
+    sigaction(SIGCHLD, &normal, &child);
     pid_t pid = 0;
     r.started_at = bare__clock();
     int error = start(s, &pid);
     r.started = !error;
     if (error) snprintf(r.why, sizeof r.why, "%s", strerror(error));
     if (r.started) {
-        watch(s, pid, &r);
-        kill(-pid, SIGKILL);   /* the app if it is there, and in any case its children */
+        /* When the system lost it, its number may be another's by now: no kill */
+        if (watch(s, pid, &r)) kill(-pid, SIGKILL);   /* the app if it is there, and in any case its children */
         int status = 0;
         pid_t got;
         do got = waitpid(pid, &status, 0);
         while (got < 0 && errno == EINTR);
+        if (got != pid) {
+            r.started = false;   /* nobody knows how it ended, so there is no verdict */
+            snprintf(r.why, sizeof r.why, "it started, but its end was lost: %s", strerror(errno));
+        }
         bool by_signal = got == pid && WIFSIGNALED(status);
         if (!by_signal || WTERMSIG(status) != SIGKILL) r.timed_out = false;   /* it ended by itself just before */
         r.crashed = by_signal && !r.timed_out && !r.interrupted;
         r.exit_code = by_signal ? 128 + WTERMSIG(status) : got == pid ? WEXITSTATUS(status) : -1;
         if (r.crashed) snprintf(r.why, sizeof r.why, "%s (signal %d)", strsignal(WTERMSIG(status)), WTERMSIG(status));
     }
-    for (int i = 0; i < STOPS; i++) sigaction(stops[i], &old[i], NULL);
+    sigaction(SIGCHLD, &child, NULL);
     return r;
 }
 

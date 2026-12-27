@@ -121,8 +121,10 @@ static int run_test(const Options *o) {
         free(exe);
         return refuse("no such app: ", o->app);
     }
+    bare_hold_stop();   /* until the folder is deleted */
     char folder[4096];
     if (!bare_make_folder(folder, (int)sizeof folder)) {
+        bare_release_stop();
         free(exe);
         return refuse("can't make a temporary folder", "");
     }
@@ -144,9 +146,10 @@ static int run_test(const Options *o) {
         if (end.interrupted) {
             refuse("interrupted, the app was killed", "");
         } else if (!end.started) {
-            fprintf(stderr, "bare: can't start %s: %s\n", o->app, end.why);
+            fprintf(stderr, "bare: can't run %s: %s\n", o->app, end.why);
         } else {
             BareReport r = bare_report_load(report);
+            if (end.perhaps_abort && !r.text) end.crashed = true;   /* no report: no window yet, so nothing told abort() apart */
             verdict = judge(o, &end, &r);
             if (!r.done || end.crashed) bare_print_tail(output);
             bare_report_free(&r);
@@ -156,6 +159,7 @@ static int run_test(const Options *o) {
     bare_delete_file(report);
     bare_delete_file(output);
     if (!bare_delete_folder(folder)) fprintf(stderr, "bare: couldn't delete %s\n", folder);
+    bare_release_stop();
     free(script), free(report), free(output), free(env[0]), free(env[1]), free(exe);
     return verdict;
 }
