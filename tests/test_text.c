@@ -845,6 +845,137 @@ TEST(chinese_wraps_between_characters) {
     bare_ctx_end(ctx, NULL);
 }
 
+/* ---- right-to-left text -------------------------------------------------------------- */
+
+#define ALEF "\xD7\x90"       /* Hebrew, two bytes each */
+#define BET  "\xD7\x91"
+#define GIMEL "\xD7\x92"
+
+TEST(rtl_runs_are_reversed_and_the_extension_stays_right) {
+    fresh(false);
+    begin(1);
+    BareText *t = wrap("abc", 1000, false);
+    CHECK(t->level == NULL && t->vx == NULL);
+    t = wrap(ALEF BET ".txt", 1000, false);
+    CHECK(t->vx != NULL && t->glyph_count == 6);
+    CHECK_NEAR(t->vx[0], 5, 0.01f);
+    CHECK_NEAR(t->vx[1], 0, 0.01f);
+    for (int g = 2; g < 6; g++) CHECK_NEAR(t->vx[g], 5.0f * (float)g, 0.01f);
+    t = wrap(ALEF " 12 " BET, 1000, false);              /* the number keeps its order inside the run */
+    CHECK_NEAR(t->vx[0], 25, 0.01f);
+    CHECK_NEAR(t->vx[2], 10, 0.01f);
+    CHECK_NEAR(t->vx[3], 15, 0.01f);
+    CHECK_NEAR(t->vx[5], 0, 0.01f);
+    t = wrap("a\xE2\x80\xAE" "bc", 1000, false);         /* an override can't disguise a name */
+    CHECK(t->vx == NULL);
+    bare_ctx_end(ctx, NULL);
+}
+
+TEST(rtl_brackets_are_turned_round) {
+    fresh(false);
+    begin(1);
+    BareText *t = wrap(ALEF " (2).b", 1000, false);
+    CHECK(t->glyphs[2].glyph == ')' && t->glyphs[4].glyph == '(');
+    CHECK(t->vx[4] < t->vx[3] && t->vx[3] < t->vx[2] && t->vx[2] < t->vx[0] && t->vx[0] < t->vx[5]);
+    CHECK(t->str[3] == '(');                             /* the text itself stays */
+    t = wrap("a (" ALEF ")", 1000, false);
+    CHECK(t->glyphs[2].glyph == '(' && t->glyphs[4].glyph == ')');
+    bare_ctx_end(ctx, NULL);
+}
+
+TEST(rtl_carets_clicks_and_selections_follow_the_screen) {
+    fresh(false);
+    begin(1);
+    BareText *t = wrap("ab" ALEF BET GIMEL "cd", 1000, false);   /* a b g b a c d; bytes 0 1 2 4 6 8 9 */
+    bool up;
+    CHECK_NEAR(bare__text_caret(t, 2, false, 1000).x, 10, 0.01f);
+    CHECK_NEAR(bare__text_caret(t, 4, false, 1000).x, 20, 0.01f);
+    CHECK_NEAR(bare__text_caret(t, 8, false, 1000).x, 10, 0.01f);
+    CHECK_NEAR(bare__text_caret(t, 9, false, 1000).x, 30, 0.01f);
+    CHECK(bare__text_hit(t, 11, 1, 1000, &up) == 8);     /* the left half of gimel: after it */
+    CHECK(bare__text_hit(t, 14, 1, 1000, &up) == 6);
+    CHECK(bare__text_hit(t, 24, 1, 1000, &up) == 2);
+    CHECK(bare__text_hit(t, 500, 1, 1000, &up) == 10);
+    BareRect r[8];
+    CHECK(bare__text_range_rects(t, 0, 10, 1000, r, 8) == 1);
+    CHECK_NEAR(r[0].w, 35, 0.01f);
+    CHECK(bare__text_range_rects(t, 1, 4, 1000, r, 8) == 2);     /* b and alef are apart */
+    CHECK_NEAR(r[0].x, 5, 0.01f);
+    CHECK_NEAR(r[1].x, 20, 0.01f);
+    int at = 10, steps = 0;                              /* Left always goes left, and gets to the start */
+    float x = bare__text_caret(t, at, false, 1000).x;
+    while (at != 0 && steps++ < 20) {
+        at = bare__text_step(t, at, false, -1, &up);
+        float to = bare__text_caret(t, at, up, 1000).x;
+        CHECK(to < x);
+        x = to;
+    }
+    CHECK(at == 0 && steps == 6);                        /* one less than the characters: the run has one place at its ends */
+    for (steps = 0; at != 10 && steps < 20; steps++) at = bare__text_step(t, at, false, 1, &up);
+    CHECK(at == 10 && steps == 6);
+    CHECK(bare__text_step(wrap("ab", 1000, false), 1, false, 1, &up) == -1);
+    bare_ctx_end(ctx, NULL);
+}
+
+TEST(rtl_text_wraps_and_cuts) {
+    fresh(false);
+    begin(1);
+    BareText *t = wrap(ALEF BET " " GIMEL ALEF, 12, false);
+    CHECK(t->line_count == 2);
+    CHECK_NEAR(t->vx[1], 0, 0.01f);
+    CHECK_NEAR(t->vx[0], 5, 0.01f);
+    CHECK_NEAR(t->vx[4], 0, 0.01f);
+    BareTextStyle st = { .size = 10, .font = fake, .nowrap = true, .ellipsis = true };
+    t = bare__text_new(ctx, ALEF BET GIMEL ALEF BET, 10, &st);
+    bare__text_wrap(ctx, t, 20);
+    CHECK(t->lines[0].cut);
+    CHECK_NEAR(t->lines[0].ell_x, 0, 0.01f);             /* where the reader comes to the cut */
+    CHECK_NEAR(t->vx[0] + 5, t->lines[0].width, 0.01f);
+    bare_ctx_end(ctx, NULL);
+}
+
+/* With a real font, where this computer has one. */
+static uint32_t one_glyph(BareFont f, const char *s) {
+    BareTextStyle st = { .size = 20, .font = f };
+    BareText *t = bare__text_new(ctx, s, (int)strlen(s), &st);
+    return t->glyphs[0].glyph;
+}
+
+TEST(arabic_letters_join) {
+    fresh(true);
+    BareFont f = bare_font_load("C:/Windows/Fonts/segoeui.ttf");
+    if (!f) { printf("    (no Arabic font here)\n"); return; }
+    begin(1);
+    BareTextStyle st = { .size = 20, .font = f, .nowrap = true };
+#define BEH "\xD8\xA8"
+    BareText *t = bare__text_new(ctx, BEH BEH BEH, 6, &st);
+    CHECK(t->glyph_count == 3);
+    CHECK(t->glyphs[0].glyph == one_glyph(f, "\xEF\xBA\x91"));       /* initial U+FE91 */
+    CHECK(t->glyphs[1].glyph == one_glyph(f, "\xEF\xBA\x92"));       /* medial U+FE92 */
+    CHECK(t->glyphs[2].glyph == one_glyph(f, "\xEF\xBA\x90"));       /* final U+FE90 */
+    t = bare__text_new(ctx, BEH "\xD9\x8E" BEH, 6, &st);             /* a mark between them doesn't part them */
+    CHECK(t->glyphs[0].glyph == one_glyph(f, "\xEF\xBA\x91") && t->glyphs[2].glyph == one_glyph(f, "\xEF\xBA\x90"));
+    CHECK_NEAR(t->glyphs[1].advance, 0, 1e-6);
+    CHECK(t->glyphs[1].x_offset != 0 || t->glyphs[1].y_offset != 0);
+    t = bare__text_new(ctx, "\xD8\xAF" BEH, 4, &st);                 /* dal joins only to the letter before it */
+    CHECK(t->glyphs[1].glyph == one_glyph(f, "\xEF\xBA\x8F"));
+    t = bare__text_new(ctx, "\xD9\x84\xD8\xA7", 4, &st);             /* lam-alef: one glyph, two characters */
+    CHECK(t->glyph_count == 2 && t->glyphs[0].glyph == one_glyph(f, "\xEF\xBB\xBB"));
+    CHECK_NEAR(t->glyphs[0].advance, t->glyphs[1].advance, 1e-4);
+
+    BareSpanIn spans[2] = { { 0, { .size = 20, .font = f } }, { 2, { .size = 20, .font = f, .color = BARE_RGB(255, 0, 0) } } };
+    t = bare__text_runs(ctx, BEH BEH, 4, &st, spans, 2);             /* a colour doesn't part them either */
+    CHECK(t->glyphs[0].glyph == one_glyph(f, "\xEF\xBA\x91") && t->glyphs[1].glyph == one_glyph(f, "\xEF\xBA\x90"));
+    CHECK(t->grun[0] == 0 && t->grun[1] == 1);
+
+    bare_font_add_fallback(f);                                       /* from a font without Arabic: the same */
+    st.font = 0;
+    t = bare__text_new(ctx, "a" BEH BEH, 5, &st);
+    CHECK(t->gface && t->gface[0] == 0 && t->gface[1] == f + 1 && t->gface[2] == f + 1);
+    CHECK(t->glyphs[1].glyph == one_glyph(f, "\xEF\xBA\x91") && t->glyphs[2].glyph == one_glyph(f, "\xEF\xBA\x90"));
+    bare_ctx_end(ctx, NULL);
+}
+
 int main(void) {
     RUN(utf8_valid_sequences);
     RUN(utf8_invalid_bytes_become_replacement_characters);
@@ -890,6 +1021,11 @@ int main(void) {
     RUN(fallback_font_loads_on_the_first_missing_character);
     RUN(fallback_draws_with_its_own_face_and_weight);
     RUN(chinese_wraps_between_characters);
+    RUN(rtl_runs_are_reversed_and_the_extension_stays_right);
+    RUN(rtl_brackets_are_turned_round);
+    RUN(rtl_carets_clicks_and_selections_follow_the_screen);
+    RUN(rtl_text_wraps_and_cuts);
+    RUN(arabic_letters_join);
     if (ctx) bare_ctx_destroy(ctx);
     return test_report();
 }

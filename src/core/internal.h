@@ -130,7 +130,7 @@ typedef struct BareSpanIn { int start; BareTextStyle style; } BareSpanIn;   /* a
 
 /* A line after wrapping. cut: ends in the ellipsis. y, h: its line box from
  * the text's top; asc: baseline from the line box's top. */
-typedef struct BareTextLine { int first, count; float width; bool cut; float y, h, asc; } BareTextLine;
+typedef struct BareTextLine { int first, count; float width; bool cut; float y, h, asc; float ell_x; } BareTextLine;   /* ell_x: only with BareText.vx */
 
 /* What a text field or editor line draws with its text (field.c): selection
  * and marks behind, carets and the IME underline in front. Byte offsets into
@@ -172,6 +172,8 @@ typedef struct BareText {
     BareTextLine    *lines;  int line_count;
     float            height;                /* of all lines, after wrapping */
     BareTextDeco    *deco;                  /* text fields only */
+    const uint8_t   *level;                 /* bidi.c: the direction at each byte (odd: right to left); NULL: all left to right */
+    float           *vx;                    /* with level, after wrapping: each glyph's x from its line's start */
 } BareText;
 
 typedef struct BareFontRec {
@@ -204,6 +206,15 @@ typedef struct BareGlyphSlot {              /* a rasterized glyph in the atlas *
 
 typedef struct BareShelf { int y, h, x; } BareShelf;
 
+/* bidi.c: right-to-left scripts */
+typedef enum BareJoin { BARE__JOIN_NONE, BARE__JOIN_RIGHT, BARE__JOIN_BOTH, BARE__JOIN_SKIP } BareJoin;   /* RIGHT: to the letter before; SKIP: a mark */
+BareJoin bare__joining(uint32_t c);
+bool     bare__rtl_mark(uint32_t c);
+bool     bare__rtl_letter(uint32_t c);
+bool     bare__has_rtl(const char *s, int len);
+uint8_t *bare__bidi_levels(BareContext *ctx, const char *s, int len, const char **mirrored);
+float    bare__bidi_place(BareContext *ctx, BareText *t, int first, int end, float gap);
+
 uint32_t bare__utf8_decode(const char *s, int len, int *i);   /* advances *i; U+FFFD for bad bytes */
 const BareFontBackend *bare__font_backend(const BareContext *ctx);
 void *bare__font_handle(BareContext *ctx, BareFont *id);       /* *id becomes the face that stood in; NULL: none */
@@ -229,6 +240,9 @@ void  bare__fonts_free(BareContext *ctx);                     /* the shared font
 int      bare__text_line_start(const BareText *t, int line);
 int      bare__text_line_end(const BareText *t, int line, bool *upstream);
 int      bare__text_line_of(const BareText *t, int offset, bool upstream);
+/* One step of an arrow key as seen on the screen (dir -1: left), for text with right-to-left parts. -1: it has none. */
+int      bare__text_step(const BareText *t, int offset, bool upstream, int dir, bool *up);
+int      bare__text_rects_cap(const BareText *t);   /* the most rects that bare__text_range_rects gives */
 float    bare__text_x_on_line(const BareText *t, int line, int offset, float box_w);
 BareRect bare__text_caret(const BareText *t, int offset, bool upstream, float box_w);
 int      bare__text_offset_at(const BareText *t, int line, float x, float box_w, bool *upstream);

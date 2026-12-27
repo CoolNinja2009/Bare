@@ -127,6 +127,15 @@ static BareTextStyle span_style(const BareTextStyle *base, const BareTextStyle *
     return o;
 }
 
+/* Whether two runs meet inside a word of joined letters: they are shaped together, so a colour doesn't cut the word. */
+static bool same_word(const BareText *t, const BareTextRun *a, const BareTextRun *b) {
+    if (!t->level || a->font != b->font || a->size != b->size || a->spacing != b->spacing) return false;
+    int p = b->start - 1, q = b->start;
+    if (p < 0 || q >= t->len) return false;
+    while (p > 0 && ((unsigned char)t->str[p] & 0xC0) == 0x80) p--;
+    return bare__rtl_letter(bare__utf8_decode(t->str, t->len, &p)) && bare__rtl_letter(bare__utf8_decode(t->str, t->len, &q));
+}
+
 static void set_run(BareContext *ctx, BareTextRun *r, int start, const BareTextStyle *st, float lh_mult) {
     memset(r, 0, sizeof *r);
     r->start = start;
@@ -163,6 +172,26 @@ static void tab_stops(BareContext *ctx, BareText *t, int tab_size) {
 }
 
 /* Glyph g is missing in `face`: from a fallback, if one has it. `end`: where its run ends. */
+static uint32_t char_at(const char *s, int len, int at) { return bare__utf8_decode(s, len, &at); }
+
+/* Right-to-left letters take their shape from their neighbours: the missing ones after g go to the same fallback, together. */
+static void other_face_run(BareContext *ctx, BareText *t, const char *shown, int g, int count, BareFont from, float size) {
+    int first = (int)t->glyphs[g].cluster, e = g + 1, end;
+    while (e < count && t->glyphs[e].glyph == 0 && bare__rtl_letter(char_at(t->str, t->len, (int)t->glyphs[e].cluster))) e++;
+    end = (int)t->glyphs[e - 1].cluster;
+    bare__utf8_decode(t->str, t->len, &end);
+    BareFont f = from - 1;
+    void *h = bare__font_handle(ctx, &f);
+    BareShapedGlyph *got = bare__arena_alloc(&ctx->frame, sizeof *got * (size_t)(e - g), 16);
+    if (!h || !got || bare__font_backend(ctx)->shape(h, size, shown + first, end - first, got, e - g) != e - g) return;
+    for (int i = g; i < e; i++) {
+        if (got[i - g].glyph == 0) continue;     /* stays missing: the next fallback may have it */
+        t->glyphs[i] = got[i - g];
+        t->glyphs[i].cluster += (uint32_t)first;
+        t->gface[i] = from;
+    }
+}
+
 static void other_face(BareContext *ctx, BareText *t, int g, BareFont face, float size, int end) {
     int at = (int)t->glyphs[g].cluster;
     BareShapedGlyph found = t->glyphs[g];
@@ -219,6 +248,8 @@ BareText *bare__text_runs(BareContext *ctx, const char *str, int len, const Bare
             if (st.transform) transform_case(copy + spans[i].start, end - spans[i].start, st.transform);
         }
     }
+    const char *shown = copy;   /* what is shaped: brackets are turned round in right-to-left text */
+    t->level = bare__bidi_levels(ctx, copy, len, &shown);
     t->uniform = true;
     for (int i = 0; i < nr; i++)
         if (fabsf(runs[i].lh - t->line_height) > 0.01f || fabsf(runs[i].ascent - t->ascent) > 0.01f ||
@@ -230,19 +261,27 @@ BareText *bare__text_runs(BareContext *ctx, const char *str, int len, const Bare
         if (nr > 1) t->grun = bare__arena_alloc(&ctx->frame, sizeof *t->grun * (size_t)len, 16);
         if (t->glyphs && (nr == 1 || t->grun)) {
             for (int i = 0; i < nr; i++) {
-                int a = runs[i].start, b = i + 1 < nr ? runs[i + 1].start : len;
+                int r = i;
+                while (i + 1 < nr && same_word(t, &runs[i], &runs[i + 1])) i++;
+                int a = runs[r].start, b = i + 1 < nr ? runs[i + 1].start : len;
                 BareFont f = runs[i].font;
                 void *h = bare__font_handle(ctx, &f);
                 if (!h || b <= a) continue;
-                int n = fb->shape(h, runs[i].size, copy + a, b - a, t->glyphs + t->glyph_count, len - t->glyph_count);
+                int n = fb->shape(h, runs[i].size, shown + a, b - a, t->glyphs + t->glyph_count, len - t->glyph_count);
                 /* Letter spacing goes after every character, as in CSS, so carets
                  * and hit tests (which walk the advances) agree with what's drawn. */
+                for (int g = t->glyph_count; g < t->glyph_count + n; g++) t->glyphs[g].cluster += (uint32_t)a;
                 for (int g = t->glyph_count; g < t->glyph_count + n; g++) {
-                    t->glyphs[g].cluster += (uint32_t)a;
-                    if (t->glyphs[g].glyph == 0 && ctx->shared->fallback_count) other_face(ctx, t, g, f, runs[i].size, b);
-                    if (runs[i].spacing != 0 && copy[t->glyphs[g].cluster] != '\n')
+                    int at = (int)t->glyphs[g].cluster;
+                    if (t->glyphs[g].glyph == 0 && ctx->shared->fallback_count) {
+                        other_face(ctx, t, g, f, runs[i].size, b);
+                        if (t->level && t->gface && t->gface[g] && bare__rtl_letter(char_at(copy, len, at)))
+                            other_face_run(ctx, t, shown, g, t->glyph_count + n, t->gface[g], runs[i].size);
+                    }
+                    if (runs[i].spacing != 0 && copy[at] != '\n' && !(t->level && t->level[at] == 1))   /* joined letters stay joined */
                         t->glyphs[g].advance += runs[i].spacing;
-                    if (t->grun) t->grun[g] = (uint16_t)i;
+                    while (r < i && runs[r + 1].start <= at) r++;
+                    if (t->grun) t->grun[g] = (uint16_t)r;
                 }
                 t->glyph_count += n;
             }
@@ -430,6 +469,15 @@ void bare__text_wrap(BareContext *ctx, BareText *t, float width) {
         for (int l = 0; l < t->line_count; l++)
             if (!t->lines[l].cut) cut_line(t, &t->lines[l], width, false);
     line_metrics(t);
+    if (!t->level || !n) return;
+    t->vx = bare__arena_alloc(&ctx->frame, sizeof *t->vx * (size_t)n, 16);
+    for (int l = 0; t->vx && l < t->line_count; l++) {
+        BareTextLine *line = &t->lines[l];
+        int end = line->first + line->count, next = l + 1 < t->line_count ? t->lines[l + 1].first : n;
+        if (!line->cut) end = next;   /* its hanging spaces too */
+        line->ell_x = bare__bidi_place(ctx, t, line->first, end, line->cut ? t->ell_w : 0);
+        for (int g = end; g < next; g++) t->vx[g] = line->width;   /* cut off */
+    }
 }
 
 float bare__text_height(const BareText *t) {
@@ -548,7 +596,17 @@ static void run_decorations(BareContext *ctx, const BareText *t, int l, float x0
     for (int g = line->first; g < end;) {
         int r = run_of(t, g), e = g;
         float a = pen, b = pen;
-        while (e < end && run_of(t, e) == r) {
+        if (t->vx) {   /* in visual order: up to where the next glyph isn't beside this one */
+            a = x0 + t->vx[g] * k;
+            b = a + t->glyphs[g].advance * k;
+            for (e = g + 1; e < end && run_of(t, e) == r; e++) {
+                float l0 = x0 + t->vx[e] * k, l1 = l0 + t->glyphs[e].advance * k;
+                if (char_class(t, e) == CH_SPACE && e + 1 == end) continue;
+                if (fabsf(l0 - b) > 0.01f && fabsf(l1 - a) > 0.01f && !(l0 >= a - 0.01f && l1 <= b + 0.01f)) break;
+                a = fminf(a, l0);
+                b = fmaxf(b, l1);
+            }
+        } else while (e < end && run_of(t, e) == r) {
             pen += t->glyphs[e].advance * k;
             if (char_class(t, e) != CH_SPACE || e + 1 < end) b = pen;
             e++;
@@ -609,12 +667,14 @@ void bare__text_emit(BareContext *ctx, const BareText *t, BareRect r, float vsca
             for (int g = line->first; g < line->first + line->count; g++) {   /* spaces and controls draw nothing */
                 int run = run_of(t, g);
                 BareColorF c = t->runs[run].color.a ? color_f(t->runs[run].color, opacity) : color;
+                if (t->vx) p.x = x0 + t->vx[g] * k;
                 put_glyph(&p, &t->glyphs[g], run, t->gface ? t->gface[g] : 0, (unsigned char)t->str[t->glyphs[g].cluster] <= ' ', c);
             }
             if (line->cut && ell_font) {
                 void *h0 = p.handles[0];
                 BareFont f0 = p.faces[0];
                 p.handles[0] = ell_font;
+                if (t->vx) p.x = x0 + line->ell_x * k;
                 p.faces[0] = ell_face;
                 for (int g = 0; g < t->ell_count; g++) put_glyph(&p, &t->ell[g], 0, 0, false, color);
                 p.handles[0] = h0;

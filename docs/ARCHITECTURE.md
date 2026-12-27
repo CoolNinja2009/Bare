@@ -52,6 +52,7 @@ src/
     text.c             UTF-8, line breaking, rich text runs, glyph cache and atlas (font backend below)
     font.c             font handles and families: the built-in faces, bare_font_add_face, .weight / .italic
     font_stb.c         stb_truetype implementation of the font backend
+    bidi.c             right-to-left text: direction of each character, visual order of a line, joining of Arabic letters
     doc.c, doc.h       BareDoc: lines (copy on write from the loaded file), selections, undo groups, the watcher, find
     doc_edit.c         the editor's commands on every caret: typing, pairs, indent, line moves, paste
     doc_view.c         bare_editor: visible lines only, wrapped rows, the gutter, find bar, minimap, mouse
@@ -685,7 +686,13 @@ typedef struct BareFontBackend {
 ```
 
   The stb version "shapes" by mapping code points to glyphs, with pair kerning from GPOS or `kern`. Sizes are em
-  sizes, as in CSS. HarfBuzz will do real shaping.
+  sizes, as in CSS. Arabic letters get their joined forms (GSUB `init`, `medi`, `fina`, `isol`), lam-alef its ligature,
+  and marks their anchors (GPOS `mark`, `mkmk`). Contextual lookups, Nastaliq and Indic scripts would need HarfBuzz.
+- **Right-to-left text** (`bidi.c`): UAX #9 with a left-to-right paragraph, without explicit embeddings (a file name
+  can't use them to disguise itself). Glyphs stay in logical order, one for each character, so wrapping, clusters and
+  runs don't change; `BareText.level` has the direction at each byte and `BareText.vx` each glyph's x in its line, and
+  drawing, carets, clicks and selections use those. Both are NULL for text without right-to-left characters, which pays
+  one look at each byte. Missing letters go to a fallback font as a whole word, so they still join.
 - **A text element** is a leaf `BareElem` with a `BareText` payload in the frame arena: the string (copied), its
   shaped glyphs at the logical size, ascent and descent, the unwrapped width and the longest unbreakable run; layout
   pass 3 adds the lines. Line boxes are `size × line_height` tall with the font's box centred in them (CSS

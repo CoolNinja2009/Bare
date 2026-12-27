@@ -161,6 +161,18 @@ static void row_bounds(BareDocCmd *c, BareTextPos p, bool upstream, int *a, int 
     *b = bare__text_line_end(t, r, b_up);
 }
 
+/* Left and right go where they point, also in right-to-left text. */
+static BareTextPos arrow(BareDocCmd *c, const BareSel *s, int dir, bool *up) {
+    int len;
+    const char *str = ln(c->doc, s->caret.line, &len);
+    BareText *t = bare__has_rtl(str, len) ? lay(c, s->caret.line) : NULL;
+    int at = t ? bare__text_step(t, s->caret.col, s->upstream, dir, up) : -1;
+    if (at >= 0 && at != s->caret.col) return pos(s->caret.line, at);
+    *up = false;
+    if (at < 0) return dir < 0 ? prev_pos(c->doc, s->caret) : next_pos(c->doc, s->caret);
+    return dir < 0 ? prev_pos(c->doc, pos(s->caret.line, 0)) : next_pos(c->doc, pos(s->caret.line, len));   /* the line's edge */
+}
+
 static void move(BareDocCmd *c, BareEditAction a, bool extend) {
     BareDoc *d = c->doc;
     bool mac = c->ctx && c->ctx->shared->mac_keys;
@@ -172,8 +184,8 @@ static void move(BareDocCmd *c, BareEditAction a, bool extend) {
         int len;
         const char *str = ln(d, s->caret.line, &len);
         switch (a) {
-        case BARE_EDIT_LEFT: to = sel && !extend ? lo : prev_pos(d, s->caret); break;
-        case BARE_EDIT_RIGHT: to = sel && !extend ? hi : next_pos(d, s->caret); break;
+        case BARE_EDIT_LEFT: to = sel && !extend ? lo : arrow(c, s, -1, &up); break;
+        case BARE_EDIT_RIGHT: to = sel && !extend ? hi : arrow(c, s, 1, &up); break;
         case BARE_EDIT_WORD_LEFT:
             to = to.col == 0 ? prev_pos(d, to) : pos(to.line, bare__edit_word_left(str, to.col));
             break;
