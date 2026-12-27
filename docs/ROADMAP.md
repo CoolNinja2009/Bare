@@ -214,6 +214,24 @@ Done 2026-12-24. [ARCHITECTURE.md](ARCHITECTURE.md) §15 has the design.
 (`atspi_linux.c` serves one); see-through windows on Linux, and a check of them on a Mac; one desktop capture per
 monitor instead of one per window.
 
+## [~] Invisible testing: `bare test`, `bare tree`, `bare time` (added by the user)
+
+Built 2026-12-27, checked on Windows. [TESTING.md](TESTING.md) is how to use it, [ARCHITECTURE.md](ARCHITECTURE.md) §14 how it works.
+
+- [x] A whole app runs unchanged with nothing on the desktop: headless platform, virtual clock, CPU drawing.
+- [x] `bare test`: scripts of plain commands, real mouse and key events, `expect`, file dialogs, drops, several windows, pictures.
+- [x] `bare tree`, and `--all` with source lines and layout mistakes.
+- [x] `--gpu`: the app's own shaders, without a window. `bare time`: startup to the first finished frame.
+- [x] `.disabled` on boxes and fields.
+- [x] The start of an app without a window passes in CI on Windows, Linux and macOS.
+- [ ] The commands, `bare tree`, `--gpu` and `bare time` on Linux and macOS: not built there yet.
+- [ ] `bare time --cold` with administrator rights: never run.
+- [ ] The trial with two weak local models, with the finished tool: written (`tests/models/trial.py`), not run yet.
+- [ ] Next: the guide for agents, whose examples this tests. Then agents that operate a running app.
+
+**Tests:** `test_headless.c`, `test_inspect.c`, `test_script.c`, `test_suggest.c`, `test_report.c`, `test_time.c`; the tool itself on the
+apps in `tests/apps/`; the examples of TESTING.md. `tests/models/trial.py` measures how weak models do (by hand, needs Ollama).
+
 ## [x] M4: Animation system
 
 Done 2026-11-23. `.scale` / `.offset` transforms had already arrived in M3. Channel sets are allocated only for

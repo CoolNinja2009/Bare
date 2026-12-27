@@ -580,6 +580,21 @@ expect #rows contains "Row 3"
     cli_test(tree_takes_no_script 2 ${never} WORD=tree ARGS=some.test "MATCH=commands after -c")
     cli_test(all_is_for_tree 2 ${never} ARGS=--all "MATCH=unknown option --all")
 
+    # The examples of docs/TESTING.md
+    if(BARE_BUILD_EXAMPLES)
+        foreach(name night signup save lines)
+            if(name STREQUAL "lines")
+                set(what -DLINES=ON)
+            else()
+                set(what -DNAME=${name})
+            endif()
+            add_test(NAME docs_${name} COMMAND ${CMAKE_COMMAND} -DBARE=$<TARGET_FILE:bare_cli> -DDOC=${PROJECT_SOURCE_DIR}/docs/TESTING.md
+                     -DBIN=$<TARGET_FILE_DIR:bare_cli> -DSUFFIX=${CMAKE_EXECUTABLE_SUFFIX} "-DSHOWS=night signup save" ${what}
+                     -DWORK=${CMAKE_CURRENT_BINARY_DIR}/docs/${name} -P ${CMAKE_CURRENT_SOURCE_DIR}/docs.cmake)
+            set_tests_properties(docs_${name} PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy" TIMEOUT 60)
+        endforeach()
+    endif()
+
     include(${CMAKE_CURRENT_SOURCE_DIR}/desk.cmake)
     include(${CMAKE_CURRENT_SOURCE_DIR}/gpu.cmake)
     include(${CMAKE_CURRENT_SOURCE_DIR}/time.cmake)

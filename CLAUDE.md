@@ -68,18 +68,22 @@ src/picture.c, video.c    background loaders (bare_picture, bare_video_load); th
 src/backend/              media_win32.c (system decoders), record_win32.c (BARE_RECORD encoder), backdrop_win32.c
 src/backend/sdl3/         SDL3 platform + SDL3 GPU renderer
 src/backend/sokol/        (M9)
+src/backend/headless/     no window at all: the platform and renderer that `bare test` runs an app on
+src/test/                 the app's side of `bare test`: script parser, targets, mouse and keys, expect, report
+tools/bare/               the `bare` tool: test, tree, time (starts the app where no window can show)
 shaders/                  bare.glsl (boxes, glyphs, images), glass.glsl (liquid glass); generated/ = compiled blobs;
                           denoise/ = bare_denoise's passes; bare_rt / bare_noise / bare_denoise.glsl for apps' shaders
 cmake/compile_shaders.cmake  the bare_shaders target's script (glslc + shadercross -> generated/bare_shaders.h)
 cmake/BareShaders.cmake   bare_add_shaders(): apps' own GLSL -> a header of BareShaderCode (canvas passes)
 assets/fonts/             default font (Inter Latin subset, OFL)
 assets/icon/              the logo (logo.png master), bare.ico (every example exe embeds it on Windows), bare-512.png
-tests/                    headless tests; bare_test.h is the runner
+tests/                    headless tests; bare_test.h is the runner; apps/ + scripts/ + cli.cmake test the bare tool;
+                          models/trial.py = weak local models writing scripts (by hand, not in ctest)
 examples/                 one small program per feature; fluid/ = canvas showcase with its own shaders
 bench/                    benchmarks vs the browser (bench.ps1; README.md has the method and results)
 neural/                   the learned denoiser (Python, PyTorch): dataset.py loads / checks pathtrace dumps,
                           make_dataset.py renders a training set (docs/DENOISER.md §9)
-docs/                     ARCHITECTURE.md, ROADMAP.md
+docs/                     ARCHITECTURE.md, ROADMAP.md, GUIDE.md, TESTING.md (how to use `bare`; its examples run in ctest)
 ```
 
 ## Conventions
@@ -119,7 +123,16 @@ ctest --test-dir build --output-on-failure
 
 Executables land in `build\bin\` (MSVC: `build-msvc\bin\Debug\`). The first configure downloads SDL 3.4.20 (~2 min).
 
-**Checking rendering by eye:** `BARE_CAPTURE=C:\path\out.bmp` (+ `BARE_CAPTURE_FRAMES=N`) saves frame N and quits;
+**Testing an app without a window** ([docs/TESTING.md](docs/TESTING.md)): prefer this to opening an example. Nothing shows on the desktop.
+
+```powershell
+.\build\bin\bare.exe tree build\bin\widgets              # the names of everything in it
+.\build\bin\bare.exe test build\bin\widgets my.test      # my.test: lines like  click checkbox "Night mode"
+.\build\bin\bare.exe time build\bin\widgets              # startup, a Release build for real numbers
+```
+
+**Checking rendering by eye:** `shot "a.png"` in a `bare test` script, or
+`BARE_CAPTURE=C:\path\out.bmp` (+ `BARE_CAPTURE_FRAMES=N`), which saves frame N and quits;
 convert with PIL and look at it. **Video:** `BARE_RECORD=C:\path\out.mp4` (+ `BARE_RECORD_SECONDS`, default 10;
 `BARE_RECORD_FPS`, default 60) records every frame on a fixed clock to H.264 and quits (Windows; faster than real time
 for light UIs); pull frames back out with `J:\msys\mingw64\bin\ffmpeg.exe` to check motion. `SDL_GPU_DRIVER=direct3d12|vulkan` forces a GPU driver (both must match pixel for
@@ -160,6 +173,16 @@ then update `bench/README.md` and the **Optimizations** list below. Keep `docs/G
 - GCC and MSVC Debug builds and headless suites passed before the final document regression; see current audit validation for the final run. MSVC reports existing CRT deprecation and Singularity C4701 warnings.
 
 ## Current status
+
+**2026-12-27: invisible testing (branch `invisible-testing`, TESTING.md, ARCHITECTURE §14).** `bare test APP script` runs an unchanged
+app with nothing on the desktop: `BARE_TEST` makes `bare.c` take `src/backend/headless/` (no SDL video, virtual clock, `soft.c`
+draws), `src/test/` runs the script's commands between frames as real mouse and key events, and `tools/bare/` starts the app on a
+hidden desktop with an empty home folder and judges the report. `bare tree` (`--all`: source lines, layout mistakes), `--gpu`,
+`bare time`. New for apps: `.disabled` on boxes and `bare_input`; one more frame after input that reached an element. Tests: `cli_*`,
+`docs_*` (the examples of TESTING.md). **The weak-model trial (`tests/models/trial.py`) is written but
+hasn't run**: under 10 GB of GPU memory were free. Run it when they are, and put the numbers into TESTING.md. Limits: the actions, `expect`, the tree,
+dialogs, `--gpu` and `time` were not built on Linux and macOS (CI last ran on 1714da6); `--cold` never ran with administrator rights;
+`bare_rt` apps can't be tested; see TESTING.md for what counts as visible.
 
 **2026-12-26: a window that the CPU draws (branch `cpu-window`).** `bare_window_cpu(true)` draws with `soft.c` and closes the GPU
 device, or makes none when it is called before the window opens. A canvas wakes the device for 4 seconds. Windows ignores GDI in a

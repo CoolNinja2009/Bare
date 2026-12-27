@@ -495,10 +495,11 @@ half opacity; give a box of your own the look you want. `bare_input` has it too:
 .disabled = true)`.
 
 **Keys:** `bare_key_down(BARE_KEY_SHIFT)` is true while held; `bare_key_pressed(BARE_KEY_S)` is true in the frame it
-goes down (and again on auto-repeat, like `keydown`). Letters follow the user's keyboard layout. A shortcut:
+goes down (and again on auto-repeat, like `keydown`). Letters follow the user's keyboard layout. A shortcut
+(`BARE_KEY_SHORTCUT` is Ctrl, or Cmd on a Mac):
 
 ```c
-if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_S)) save();
+if (bare_key_down(BARE_KEY_SHORTCUT) && bare_key_pressed(BARE_KEY_S)) save();
 ```
 
 `bare_mouse()` is the mouse position.
@@ -1373,6 +1374,8 @@ window only: there a second `bare_window_new` logs and returns 0. On Linux the s
 
 ## 16. Debugging
 
+- **Test the whole app without a window:** `bare tree myapp` prints what is in it, and `bare test myapp my.test` clicks,
+  types and checks as a script says. Nothing appears on the desktop. [TESTING.md](TESTING.md) has the commands.
 - **Mistakes are logged, not crashes:** unclosed containers and duplicate IDs print a message with the file and line
   to stderr.
 - **Screenshot a frame:** set `BARE_CAPTURE` and the app saves a frame as .bmp and quits. `BARE_CAPTURE_FRAMES=N`

@@ -59,6 +59,7 @@ src/
     emit.c             tree -> BareDrawList
     gpu.c              images, canvases, shaders and passes: GPU ops queued in call order
     context.c          BareContext, frame begin/end, the current-context pointer
+    inspect.c          every element of the last frame as plain data, for tests: role, name, value, state, place
     widgets.c          button, checkbox, slider, list item: built only from public elements
   bare.c               the simple API: bare_window / bare_frame / bare_run / bare_quit on top of
                        the core context and the backend chosen at build time; the windows (§15)
@@ -70,13 +71,16 @@ src/
     sdl3/see_through_*.c     see-through windows: layered windows on Windows, a see-through layer on macOS
     sdl3/blur_win32.c        bare_window_blur: a companion window of Windows.UI.Composition visuals
     sokol/                   (M9) platform_sapp.c, renderer_sgfx.c
+    headless/                BarePlatform and BareRenderer with no window, for `bare test` (§14)
+  test/                the app's side of `bare test`: the script, targets, mouse and keys, expect, the report
+tools/bare/            the command line tool `bare`: starts the app where no window can show, judges the report; bare time
 shaders/
   bare.glsl            boxes, glyphs and images (vertex + fragment)
   glass.glsl           liquid glass
   pass.glsl            the vertex half of every canvas pass (one fullscreen triangle)
   generated/           compiled blobs as C headers (SPIR-V, DXIL, MSL), committed
 assets/fonts/          the default font (Inter, Latin subset, OFL), embedded at build time
-tests/                 headless unit tests (no SDL)
+tests/                 headless unit tests (no SDL); apps/ and scripts/ for the bare tool; models/ = the weak-model trial
 examples/              hello.c, cards.c, ... one feature per example; fluid/ has its own shaders
 bench/                 benchmarks against the browser (bench/README.md)
 cmake/                 BareShaders.cmake: bare_add_shaders() for apps' own shaders
@@ -729,6 +733,25 @@ a single header (`tests/bare_test.h`) with no dependencies, one executable per a
 
 Globals: the core has exactly one, the current-context pointer in `context.c` (so the public element calls work in
 headless tests too). `bare.c` owns the app state and the backend pair.
+
+**Whole apps: `bare test`, `bare tree`, `bare time`.** [TESTING.md](TESTING.md) says how to use them. The app is unchanged:
+
+```
+bare (tools/bare)                          the app
+  reads the script, starts the app  ---->  bare.c sees BARE_TEST and takes the headless platform
+  waits, with a time limit                 src/test/run.c runs the commands between frames
+  prints the report                 <----  writes the report file line by line; then bare_frame() returns false
+```
+
+- `src/backend/headless/` is a `BarePlatform` that never starts SDL's video part: windows are numbers, there is one monitor, a
+  private clipboard, and file dialogs that a script answers. `soft.c` draws, only when a picture is needed. With `--gpu` SDL's
+  `offscreen` driver and the usual GPU renderer draw into a texture, without a swapchain.
+- The clock is virtual: it moves 1/60 s a frame, and jumps to the next timer when the app sleeps. So an animation takes
+  milliseconds, and a run repeats exactly. `bare time` uses the real clock.
+- `src/core/inspect.c` lists the elements. `src/test/target.c` finds the one a command means, `aim.c` settles, scrolls it into view
+  and checks that the mouse would really hit it, and `act.c` sends ordinary events. The screen reader's click isn't used: it
+  would reach a covered button.
+- The tool starts the app on a desktop that is never shown (Windows) or without a display (Linux), with a new home folder.
 
 **Capture.** With `BARE_CAPTURE=out.bmp` (and optionally `BARE_CAPTURE_FRAMES=N`, default 2) the SDL3 backend never
 sleeps, saves frame N to the file and quits. It is how rendering is checked without screenshots, and the basis of the
