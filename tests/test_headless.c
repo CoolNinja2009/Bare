@@ -149,7 +149,8 @@ static int sleep_until_woken(void) {
 #endif
     int frames = 0;
     bool ok = true;
-    while (ok && !woke && frames < 1000) ok = bare_frame(), frames++;
+    do ok = bare_frame(), frames++;   /* first: the thread can be done before this one gets here, and its wake is kept */
+    while (ok && !woke && frames < 1000);
 #ifdef _WIN32
     WaitForSingleObject(t, INFINITE);
     CloseHandle(t);
@@ -290,6 +291,27 @@ TEST(two_windows_have_their_own_pictures) {
     CHECK(pixel(0, 10, 10) == 0xFF00FF00u);
 }
 
+TEST(focus_returns_when_a_window_closes) {
+    CHECK(open_app((BareHeadlessOptions){ 0 }, 200, 100));
+    BareWindow w[4];
+    for (int i = 0; i < 4; i++) {
+        w[i] = bare_window_new(.width = 100, .height = 80, .no_focus = i == 3);
+        CHECK(w[i]);
+        CHECK(frame());
+        CHECK(bare_use(w[i]));   /* it shows after this frame, so they show in this order */
+        CHECK(frame());
+    }
+    bare_window_focus(w[0]);
+    CHECK(frame());
+    CHECK(bare_window_focused(w[0]));
+    bare_window_free(w[0]);
+    CHECK(frame());
+    CHECK(bare_window_focused(w[2]) && !bare_window_focused(w[3]));   /* the last one shown that takes the keyboard */
+    bare_window_show(w[2], false);
+    CHECK(frame());
+    CHECK(bare_window_focused(w[1]) && !bare_window_focused(w[2]));
+}
+
 TEST(windows_close_and_an_app_starts_again) {
     CHECK(open_drawn(200, 100));
     CHECK(frame());
@@ -405,14 +427,13 @@ TEST(clipboard_is_its_own) {
     CHECK(!strcmp(bare_clipboard(), ""));
 }
 
-/* Files that aren't there: the loaders are busy until the app has the answer. */
+/* Files that aren't there. A loader can be done with one at once, so this doesn't ask for busy, only for what comes after it. */
 TEST(loaders_say_when_they_are_busy) {
     CHECK(!bare__pictures_busy() && !bare__videos_busy());
     CHECK(open_app((BareHeadlessOptions){ 0 }, 200, 100));
     CHECK(frame());
     const char *none = "bare_test_no_such_file.png";
     CHECK(bare_picture(none, .width = 8, .height = 8) == 0);
-    CHECK(bare__pictures_busy());
     BareVideo v = bare_video_load("bare_test_no_such_file.mp4", .width = 8);
     CHECK(v);
     double start = real();
@@ -441,6 +462,7 @@ int main(void) {
     RUN(a_driver_moves_the_clock_and_the_mouse);
     RUN(a_driver_frame_takes_time);
     RUN(two_windows_have_their_own_pictures);
+    RUN(focus_returns_when_a_window_closes);
     RUN(windows_close_and_an_app_starts_again);
     RUN(a_window_changes_its_size);
     RUN(scale_two_doubles_pixels);

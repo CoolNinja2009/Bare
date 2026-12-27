@@ -21,6 +21,7 @@ typedef struct Window {
     int  min_w, min_h;
     bool maximized, shown, no_focus;
     bool wants_focus;            /* asked for while hidden: bare_window_show comes a frame before the window */
+    unsigned shown_at;           /* h.shows when it was last shown */
     bool resized;                /* its BARE_EVENT_RESIZE is due */
 } Window;
 
@@ -39,6 +40,7 @@ static struct {
     Window *windows;             /* oldest first */
     bool    opened;              /* the first window took the size of the options */
     Window *focused, *told;      /* who has the keyboard, and who the app thinks has it */
+    unsigned shows;              /* counts show_window */
     char   *clipboard;
 } h;
 
@@ -239,14 +241,19 @@ static void focus(void *self) {
 static void show_window(void *self) {
     Window *w = self;
     w->shown = true;
+    w->shown_at = ++h.shows;
     if (w->wants_focus || !h.focused) focus(w);
     w->wants_focus = false;
 }
 
+/* The keyboard goes to the window that was shown last, as on a desktop. */
 static void hide_window(void *self) {
     Window *w = self;
     w->shown = false;
-    if (h.focused == w) h.focused = NULL;
+    if (h.focused != w) return;
+    h.focused = NULL;
+    for (Window *o = h.windows; o; o = o->next)
+        if (o->shown && !o->no_focus && (!h.focused || o->shown_at > h.focused->shown_at)) h.focused = o;
 }
 
 static void close_window(void *self) {

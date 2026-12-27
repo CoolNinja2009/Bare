@@ -31,6 +31,7 @@ bool         bare__headless_used_canvas(void);           /* a picture can have a
 /* What a driver asks the rest of Bare. */
 BareContext *bare__window_ctx(void *platform_self);      /* bare.c; NULL: no such window */
 const char  *bare__window_title(void *platform_self);
-/* Something is being loaded, and the frame that shows it (or that it failed) is still to come. */
+/* Something is being loaded. This ends when its wake is sent, not when a frame shows it, and that can be in the middle of a turn. So a
+ * turn with wait < 0 asks these two first, then bare__headless_rest(0): only when all three say no is the app settled. */
 bool         bare__pictures_busy(void);                  /* picture.c */
 bool         bare__videos_busy(void);                    /* video.c */

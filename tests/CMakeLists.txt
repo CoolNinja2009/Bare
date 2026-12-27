@@ -87,7 +87,7 @@ target_link_libraries(test_headless PRIVATE bare)
 target_include_directories(test_headless PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_options(test_headless PRIVATE ${BARE_WARNINGS})
 add_test(NAME headless COMMAND test_headless)
-set_tests_properties(headless PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy")
+set_tests_properties(headless PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy" TIMEOUT 60)
 
 # Where anchored windows go (src/place.c), plain C.
 add_executable(test_place test_place.c ${PROJECT_SOURCE_DIR}/src/place.c)
