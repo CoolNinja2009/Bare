@@ -1,9 +1,14 @@
-scroll #rows 300
-scroll list "Rows" -100
-scroll #rows to 4000
-click #row[4000]
-scroll #rows to 7
-click list-item "Row 7"
-scroll #few to 12
-click #few[12]
-click #few[0]
+# examples/scroll.c
+expect text "Only the rows on screen are declared. Click one."
+click #row[2]
+expect text "Selected:"
+scroll #rows to 5000
+expect text "Row 5001"
+click #row[5000]
+expect text "Row 5001" count 2
+scroll #strip[0] to 11
+expect #card[11]
+scroll #page 600
+expect text "Trash"
+expect #strip[5]
+tree

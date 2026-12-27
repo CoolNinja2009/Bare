@@ -1,0 +1,25 @@
+# examples/widgets.c
+expect list-item "Living room" selected
+click list-item "Kitchen"
+expect list-item "Kitchen" selected
+expect text "Kitchen"
+expect checkbox "Night mode" unchecked
+click checkbox "Night mode"
+expect checkbox "Night mode" checked
+click checkbox "Dark theme"
+expect checkbox "Dark theme" unchecked
+click slider "Volume"
+expect slider "Volume" value "50"
+expect text "50%"
+key Right
+expect text "50%" gone
+drag slider "Warmth" by 60 0
+expect text "3200 K" gone
+click button "Save"
+click button "Save"
+expect text "Saved 2 times."
+click button "Reset"
+expect slider "Volume" value "40"
+expect text "3200 K"
+expect checkbox "Night mode" unchecked
+tree

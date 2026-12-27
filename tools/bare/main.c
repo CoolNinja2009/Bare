@@ -24,7 +24,8 @@ enum { PASSED, FAILED, COULD_NOT_RUN };
 #define LAST_TREE "\ntree\n"
 
 static const char *const usage =
-    "usage: bare test APP [SCRIPT | -c COMMANDS] [--size WxH] [--scale N] [--timeout SECONDS] [-- arguments for the app]\n"
+    "usage: bare test APP [SCRIPT | -c COMMANDS] [--size WxH] [--scale N] [--timeout SECONDS] [--keep-profile]\n"
+    "                [-- arguments for the app]\n"
     "       bare tree APP [-c COMMANDS] [--all] [the same options]\n"
     "\n"
     "Runs a Bare app with nothing on the desktop, uses it as the commands say, and says how it ended.\n"
@@ -44,6 +45,8 @@ static const char *const usage =
     "  --size       the window's size, in place of the app's own\n"
     "  --scale      physical pixels for a logical one, 0.5 to 4, 1 by default\n"
     "  --timeout    real seconds for the whole run, 30 by default\n"
+    "  --keep-profile  the app sees the user's own files. Without it the variables for the home folder, settings and data (HOME,\n"
+    "               USERPROFILE, APPDATA, LOCALAPPDATA, XDG_...) lead to a new, empty folder, which is deleted afterwards\n"
     "A failure has a picture of the window in the folder bare-test.\n"
     "Exit code: 0 passed, 1 a check failed, 2 the test couldn't run or the app crashed\n";
 
@@ -53,7 +56,7 @@ typedef struct Options {
     int width, height;
     const char *const *args;
     int arg_count;
-    bool tree, all;
+    bool tree, all, keep_profile;
     bool ends;                  /* the last command is expect exit */
 } Options;
 
@@ -106,6 +109,8 @@ static int read_arguments(int argc, char **argv, bool tree, Options *o) {
             char *end = NULL;
             o->scale = ++i < argc ? strtod(argv[i], &end) : 0;
             if (!end || end == argv[i] || *end || !(o->scale >= 0.5 && o->scale <= 4)) return refuse("--scale needs a number from 0.5 to 4", "");
+        } else if (!strcmp(a, "--keep-profile")) {
+            o->keep_profile = true;
         } else if (tree && !strcmp(a, "--all")) {
             o->all = true;
         } else if (*a == '-') {
@@ -224,6 +229,47 @@ static char *picture_start(const Options *o) {
     return all;
 }
 
+/* A home for this run alone, in the run's folder, so that the app neither reads nor changes the user's settings. All variables are set
+ * on every system: apps that came from another one look for its. */
+static const char *const profile_folders[] = {   /* a folder is after the one that it is in */
+    "", "/AppData", "/AppData/Roaming", "/AppData/Local", "/.config", "/.cache", "/.local", "/.local/share", "/.local/state",
+#ifdef __APPLE__
+    "/Library", "/Library/Caches", "/Library/Application Support", "/Library/Preferences",   /* no variables: apps add them to HOME */
+#endif
+};
+static const char *const profile_variables[][2] = {
+    { "HOME=", "" }, { "USERPROFILE=", "" }, { "APPDATA=", "/AppData/Roaming" }, { "LOCALAPPDATA=", "/AppData/Local" },
+    { "XDG_CONFIG_HOME=", "/.config" }, { "XDG_CACHE_HOME=", "/.cache" }, { "XDG_DATA_HOME=", "/.local/share" },
+    { "XDG_STATE_HOME=", "/.local/state" },
+};
+enum { PROFILE_FOLDERS = sizeof profile_folders / sizeof profile_folders[0], PROFILE_VARIABLES = sizeof profile_variables / sizeof profile_variables[0] };
+
+static char *profile_path(const char *home, const char *in) {
+    char *path = join(home, in);
+#ifdef _WIN32
+    for (char *c = path; *c; c++) if (*c == '/') *c = '\\';   /* as Windows would write it */
+#endif
+    return path;
+}
+
+/* env gets PROFILE_VARIABLES more. */
+static bool make_profile(const char *folder, char **env) {
+    char *home = join(folder, "/home");
+    bool ok = true;
+    for (int i = 0; i < PROFILE_FOLDERS; i++) {
+        char *path = profile_path(home, profile_folders[i]);
+        ok = ok && bare_new_folder(path);
+        free(path);
+    }
+    for (int i = 0; i < PROFILE_VARIABLES; i++) {
+        char *path = profile_path(home, profile_variables[i][1]);
+        env[i] = join(profile_variables[i][0], path);
+        free(path);
+    }
+    free(home);
+    return ok;
+}
+
 static int run_test(const Options *o, const char *commands, size_t size) {
     char *exe = join(o->app, bare_is_file(o->app) ? "" : ".exe");   /* build/bin/widgets, on every system */
     if (!bare_is_file(exe)) {
@@ -247,20 +293,22 @@ static int run_test(const Options *o, const char *commands, size_t size) {
         snprintf(options + n, sizeof options - n, "scale=%d.%04d", part / 10000, part % 10000);
     }
     char folder_here[4096], *here = join("BARE_TEST_FOLDER=", bare_current_folder(folder_here, (int)sizeof folder_here) ? folder_here : "");
-    char *env[] = { join("BARE_TEST=", script), join("BARE_TEST_REPORT=", report), picture_start(o), options,
+    enum { FIXED = 7 };
+    char *env[FIXED + PROFILE_VARIABLES] = { join("BARE_TEST=", script), join("BARE_TEST_REPORT=", report), picture_start(o), options,
                     here,
                     /* Linux: a window that the app opens itself finds no screen. Without WAYLAND_DISPLAY libwayland would try
                      * wayland-0, which is often the user's, so it gets a name that isn't there. */
                     "DISPLAY=", "WAYLAND_DISPLAY=bare-test-no-display" };
     int verdict = COULD_NOT_RUN;
     FILE *f = bare_open(script, "wb");
-    bool written = f && fwrite(commands, 1, size, f) == size && (!o->tree || fputs(LAST_TREE, f) >= 0);
+    bool profile = o->keep_profile || make_profile(folder, env + FIXED);
+    bool written = profile && f && fwrite(commands, 1, size, f) == size && (!o->tree || fputs(LAST_TREE, f) >= 0);
     if (f && fclose(f)) written = false;
     if (!written) {
         refuse("can't write to ", folder);
     } else {
         BareSpawn s = { .exe = exe, .args = o->args, .arg_count = o->arg_count, .env = (const char *const *)env,
-                        .env_count = (int)(sizeof env / sizeof env[0]), .output = output, .timeout = o->timeout,
+                        .env_count = o->keep_profile ? FIXED : FIXED + PROFILE_VARIABLES, .output = output, .timeout = o->timeout,
                         .over = bare_report_done, .user = report };
         BareSpawnResult end = bare_spawn(&s);
         if (end.interrupted) {
@@ -275,12 +323,10 @@ static int run_test(const Options *o, const char *commands, size_t size) {
             bare_report_free(&r);
         }
     }
-    bare_delete_file(script);
-    bare_delete_file(report);
-    bare_delete_file(output);
-    if (!bare_delete_folder(folder)) fprintf(stderr, "bare: couldn't delete %s\n", folder);
+    if (!bare_delete_folder(folder)) fprintf(stderr, "bare: couldn't delete the test's folder %s\n", folder);
     bare_release_stop();
     free(script), free(report), free(output), free(env[0]), free(env[1]), free(env[2]), free(here), free(exe);
+    for (int i = 0; i < PROFILE_VARIABLES; i++) free(env[FIXED + i]);   /* NULL with --keep-profile */
     return verdict;
 }
 

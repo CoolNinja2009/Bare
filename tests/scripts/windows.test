@@ -1,0 +1,19 @@
+# examples/windows.c
+expect text "The bar was clicked 0 times"
+window "Bar"
+click button "Click"
+click button "Click"
+expect text "2 clicks"
+window "Windows"
+expect text "The bar was clicked 2 times"
+click button "Show the popup"
+window "Popup"
+expect text "A popup"
+window "Windows"
+click button "Hide the popup"
+expect button "Show the popup"
+click button "Close the bar"
+expect button "Close the bar" gone
+tree
+close
+expect exit

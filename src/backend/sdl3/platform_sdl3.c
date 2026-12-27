@@ -46,6 +46,8 @@ typedef struct SdlPlatform {
     char       *clipboard;
     TextChunk  *text;              /* copies of this poll's text events */
     Uint32      file_event;        /* a dialog's answer, pushed from whatever thread SDL calls back on */
+    bool        dropped;           /* something was, since the drag came */
+    SDL_WindowID left;             /* a drag left this window, and Bare isn't told yet. 0: none */
     char       *chosen;            /* the last answer's path, freed at the next poll */
     SDL_DialogFileFilter filters[16];
     char        filter_text[1024]; /* what `filters` point into: SDL reads them until the dialog closes */
@@ -506,8 +508,15 @@ static bool translate(const SDL_Event *e, BareEvent *out, void **window) {
     case SDL_EVENT_DROP_COMPLETE:
         out->kind = BARE_EVENT_FILES_OVER;
         out->as.over = e->type == SDL_EVENT_DROP_BEGIN;
+        /* The drag moved the mouse (DROP_POSITION). When it leaves again, SDL says only this, and what was under it would stay hovered. */
+        if (e->type == SDL_EVENT_DROP_COMPLETE && !sdl.dropped) sdl.left = e->drop.windowID;
+        sdl.dropped = false;
         return true;
+    case SDL_EVENT_DROP_TEXT:
+        sdl.dropped = true;
+        return false;
     case SDL_EVENT_DROP_FILE: {
+        sdl.dropped = true;
         int len = 0;
         out->kind = BARE_EVENT_FILE_DROPPED;
         out->as.file.request = 0;
@@ -548,11 +557,24 @@ static bool translate(const SDL_Event *e, BareEvent *out, void **window) {
     }
 }
 
+/* The second event of a drag that left, after the one that translate made; n with it. */
+static int add_left(BareEvent *out, void **windows, int n, int max) {
+    if (!sdl.left || n >= max) return n;
+    SdlWindow *w = window_of(sdl.left);
+    sdl.left = 0;
+    if (!w) return n;
+    memset(&out[n], 0, sizeof out[n]);
+    out[n].kind = BARE_EVENT_MOUSE_LEAVE;
+    out[n].time = SDL_GetTicksNS() / 1e9;
+    windows[n] = w;
+    return n + 1;
+}
+
 static int poll_events(BareEvent *out, void **windows, int max, double wait) {
-    int n = 0;
+    int n = add_left(out, windows, 0, max);
     for (TextChunk *c = sdl.text; c; c = c->next) c->used = 0;   /* the last batch has been handled */
     SDL_Event e;
-    if (wait != 0 && max > 0) {
+    if (wait != 0 && max > 0 && n == 0) {
         Sint32 ms = wait < 0 ? -1 : (Sint32)(wait * 1000.0);
         /* Block until something Bare cares about arrives (or the timeout). */
         while (n == 0) {
@@ -561,8 +583,10 @@ static int poll_events(BareEvent *out, void **windows, int max, double wait) {
             if (ms >= 0) break;
         }
     }
+    n = add_left(out, windows, n, max);
     while (n < max && SDL_PollEvent(&e)) {
         if (translate(&e, &out[n], &windows[n])) n++;
+        n = add_left(out, windows, n, max);
     }
     return n;
 }

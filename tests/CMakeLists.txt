@@ -134,7 +134,11 @@ add_test(NAME place COMMAND test_place)
 # The bare tool on small apps of its own (tests/apps). They go beside the tests, not into bin, which CI packs. The dummy driver is
 # there in case an app ever got past BARE_TEST.
 if(TARGET bare_cli)
-    foreach(name plain crash hang early noisy launch form tricky lively loader mistake seen rows desk)
+    set(apps plain crash hang early noisy launch form tricky lively loader mistake seen rows desk home)
+    if(WIN32)
+        list(APPEND apps rude)
+    endif()
+    foreach(name IN LISTS apps)
         add_executable(app_${name} apps/${name}.c)
         set_target_properties(app_${name} PROPERTIES OUTPUT_NAME ${name} RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/apps)
         target_link_libraries(app_${name} PRIVATE bare)
@@ -226,7 +230,7 @@ if(TARGET bare_cli)
         "SAW=shortcut s\;key a\;name a\;name aB\;shortcut s\;name aB \;name aB -\;name aB -!\;name C\;submitted C\;plus hovered\;plus clicked")
     cli_test(type 0 ${form} SCRIPT=${scripts}/type.test
         "SAW=name A\;name Ad\;name Ada\;name Ada \;name Ada L\;name Ada Lo\;name Ada Lov\;name Ada Love\;email a\;email ad\;email ada\;email ada@\;email ada@x\;note 1 o\;note 2 on\;note 3 one\;note 4 \;note 5 t\;note 6 tw\;note 7 two\;email ada@xH\;email ada@xHi\;email ada@xHi \;email éada@xHi \;note 8 two!")
-    cli_test(scroll 0 ${form} SCRIPT=${scripts}/scroll.test "SAW=rows at 300\;rows at 200\;rows at 120000\;row 4000\;rows at 210\;row 7\;few 12\;few 0")
+    cli_test(scroll 0 ${form} SCRIPT=${scripts}/scrolling.test "SAW=rows at 300\;rows at 200\;rows at 120000\;row 4000\;rows at 210\;row 7\;few 12\;few 0")
     cli_test(scroll_past_the_end 1 ${form} "DO=scroll #rows to 5000" "MATCH=no item 5000.*0 to 4999")
     cli_test(scroll_past_the_end_few 1 ${form} "DO=scroll #few to 20" "MATCH=no item 20.*0 to 19")
     cli_test(drag 0 ${form} SCRIPT=${scripts}/drag.test
@@ -515,6 +519,49 @@ expect #rows contains "Row 3"
     cli_test(mistake_image 1 ${mistake} "ARGS=--\;image" "MATCH=mistake in the app: bare_image_load: can't load \"no/such.png\"")
     cli_test(mistake_font 1 ${mistake} "ARGS=--\;font" "MATCH=mistake in the app: bare_font_load: can't read \"no/such.ttf\"")
     cli_test(harmless_notes_pass 0 ${mistake} "ARGS=--\;harmless" "DO=expect text \"Hello\"" "MATCH=passed.*note bare: bare_image_free: image 12345 isn't alive")
+
+    # The user's files. The app writes into every folder that a variable leads to, and links to the real home from there.
+    set(home APP=$<TARGET_FILE:app_home> REAL_HOME=ON)
+    foreach(name HOME USERPROFILE APPDATA LOCALAPPDATA XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME)
+        string(APPEND new "${name} is new\\;")
+        list(APPEND real "${name} is real")
+    endforeach()
+    string(APPEND new "wrote 8 files and more")
+    string(REPLACE ";" "\\;" real "${real}")
+    cli_test(profile 0 ${home} "ARGS=--\;write" "SAW=${new}" MATCH=passed "NOT_MATCH=couldn't delete")
+    cli_test(profile_of_a_crash 2 ${home} "ARGS=--\;write\;crash" "SAW=${new}" MATCH=crashed)
+    cli_test(profile_of_a_timeout 2 ${home} "ARGS=--timeout\;2\;--\;write\;hang" "SAW=${new}" "MATCH=timed out")
+    cli_test(profile_when_interrupted 2 ${home} "LAUNCH=${launch}\;interrupt" "ARGS=--\;write\;hang" "SAW=${new}" MATCH=interrupted)
+    cli_test(profile_kept 0 ${home} "ARGS=--keep-profile\;--" "SAW=${real}" MATCH=passed)
+
+    # Whole apps, as a user would test them.
+    if(BARE_BUILD_EXAMPLES)
+        set(examples $<TARGET_FILE_DIR:bare_cli>)
+        foreach(name widgets editor scroll windows)
+            cli_test(example_${name} 0 APP=${examples}/${name}${CMAKE_EXECUTABLE_SUFFIX} SCRIPT=${scripts}/${name}.test MATCH=^passed)
+        endforeach()
+        add_test(NAME cli_same_50_times COMMAND ${CMAKE_COMMAND} -DBARE=$<TARGET_FILE:bare_cli> -DAPP=${examples}/editor${CMAKE_EXECUTABLE_SUFFIX}
+                 -DSCRIPT=${scripts}/editor.test -DCOUNT=50 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli/same -P ${CMAKE_CURRENT_SOURCE_DIR}/same.cmake)
+        set_tests_properties(cli_same_50_times PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy" TIMEOUT 60)
+    endif()
+
+    # What is on the desktop meanwhile.
+    if(WIN32)
+        add_executable(test_unseen_win32 test_unseen_win32.c)
+        target_compile_options(test_unseen_win32 PRIVATE ${BARE_WARNINGS})
+        target_link_libraries(test_unseen_win32 PRIVATE user32)
+        if(MSVC)
+            target_compile_definitions(test_unseen_win32 PRIVATE _CRT_SECURE_NO_WARNINGS)
+        endif()
+        if(BARE_BUILD_EXAMPLES)
+            foreach(name widgets windows)
+                add_test(NAME unseen_${name} COMMAND test_unseen_win32 0 0 $<TARGET_FILE:bare_cli> test ${examples}/${name}.exe ${scripts}/${name}.test)
+                list(APPEND unseen unseen_${name})
+            endforeach()
+        endif()
+        add_test(NAME unseen_rude COMMAND test_unseen_win32 2 2 $<TARGET_FILE:bare_cli> test $<TARGET_FILE:app_rude>)
+        set_tests_properties(unseen_rude ${unseen} PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy" TIMEOUT 60)
+    endif()
 
     # bare tree
     if(BARE_BUILD_EXAMPLES)

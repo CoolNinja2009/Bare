@@ -4,6 +4,7 @@
 #endif
 #include "spawn.h"
 #include "../../src/test/clock.h"
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -186,5 +187,33 @@ bool bare_make_folder(char *out, int cap) {
     return n > 0 && n < cap && mkdtemp(out);
 }
 
-void bare_delete_file(const char *path) { unlink(path); }
-bool bare_delete_folder(const char *path) { return !rmdir(path); }
+bool bare_new_folder(const char *path) { return !mkdir(path, 0700); }
+
+/* What `name` is in the folder `in`. Only a real folder is opened (O_NOFOLLOW), and its contents are deleted by way of that opening, so
+ * no link leads out, also not one that takes a folder's place meanwhile. */
+static bool delete_all(int in, const char *name) {
+    if (!unlinkat(in, name, 0) || errno == ENOENT) return true;
+    const int how = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    struct stat st;
+    int fd = openat(in, name, how);
+    if (fd < 0 && errno == EACCES && !fstatat(in, name, &st, AT_SYMLINK_NOFOLLOW) && S_ISDIR(st.st_mode) && !fchmodat(in, name, 0700, 0))
+        fd = openat(in, name, how);   /* the app took its own rights away */
+    if (fd < 0) return false;
+    fchmod(fd, 0700);
+    DIR *all = fdopendir(fd);
+    if (!all) { close(fd); return false; }
+    bool gone = true;
+    for (struct dirent *e; (e = readdir(all)) != NULL;)
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..") && !delete_all(fd, e->d_name)) gone = false;
+    closedir(all);
+    return !unlinkat(in, name, AT_REMOVEDIR) && gone;
+}
+
+bool bare_delete_folder(const char *path) {
+    bool gone = false;
+    for (int i = 0; i < 40 && !gone; i++) {
+        if (i) nanosleep(&(struct timespec){ 0, 50000000 }, NULL);
+        gone = delete_all(AT_FDCWD, path);
+    }
+    return gone;
+}

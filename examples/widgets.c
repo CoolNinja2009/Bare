@@ -24,12 +24,12 @@ int main(void) {
                 if (bare_checkbox("Dark theme", &dark)) bare_set_theme(dark ? bare_theme_dark() : bare_theme_light());
                 bare_row(.gap = 16, .align = BARE_CENTER) {
                     bare_row(.width = 70) { bare_text("Volume", .style = &t->body); }
-                    bare_slider(&volume, 0, 100, .width = 240);
+                    bare_slider(&volume, 0, 100, .width = 240, .a11y.label = "Volume");
                     bare_textf("%.0f%%", volume);
                 }
                 bare_row(.gap = 16, .align = BARE_CENTER) {
                     bare_row(.width = 70) { bare_text("Warmth", .style = &t->body); }
-                    bare_slider(&warmth, 2000, 6500, .width = 240);
+                    bare_slider(&warmth, 2000, 6500, .width = 240, .a11y.label = "Warmth");
                     bare_textf("%.0f K", warmth);
                 }
                 bare_box(.height = BARE_GROW);

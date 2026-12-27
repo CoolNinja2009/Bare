@@ -42,5 +42,7 @@ FILE  *bare_open(const char *path, const char *mode);
 bool   bare_is_file(const char *path);
 bool   bare_current_folder(char *out, int cap);       /* its full path; false: it isn't known or doesn't fit */
 bool   bare_make_folder(char *out, int cap);          /* a new, empty temporary folder; its full path */
-void   bare_delete_file(const char *path);            /* also when it isn't there */
-bool   bare_delete_folder(const char *path);          /* only when it is empty */
+bool   bare_new_folder(const char *path);             /* its parent is there; false: it couldn't be made, or was there already */
+/* With everything in it. A link in it is deleted and never followed, so nothing outside is touched. Tries for 2 s: a virus scanner can
+ * hold a new file for a moment, and a killed process can take one to be gone. False: something is left. */
+bool   bare_delete_folder(const char *path);

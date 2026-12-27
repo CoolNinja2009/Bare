@@ -1,0 +1,29 @@
+# examples/editor.c
+expect edit "Ada Lovelace" value ""
+type "Ada" in edit "Ada Lovelace"
+key Tab
+type "ada.example.com"
+key Tab
+type "correct horse"
+key Enter
+expect text "Almost: a name, an email with @ and 8+ password characters."
+type "ada@example.com" in edit "ada@example.com"
+key shortcut+z
+expect edit "ada@example.com" value "ada.example.com"
+key shortcut+a
+type "ada@example.com"
+type "Line one" in edit "A few lines about you. Enter starts a new line."
+key Enter
+type "two"
+expect edit "A few lines about you. Enter starts a new line." value "Line one\ntwo"
+click text "Sign up"
+expect text "Welcome, Ada! (12 characters of bio)"
+type "mango" in edit "Type to filter 5,000 rows"
+expect text "263 matches"
+expect text "apple 1" absent
+expect text "mango 11"
+scroll text "mango 11" 500
+expect text "mango 11" gone
+click text "Light theme"
+expect text "Dark theme"
+tree

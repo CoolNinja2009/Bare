@@ -9,10 +9,10 @@ checkbox "Power" checked [296,106 78x21]
 checkbox "Night mode" unchecked [296,143 118x21]
 checkbox "Dark theme" checked [296,180 117x21]
 text "Volume" [296,218 57x21]
-slider "" 40 (0..100) [382,217 240x24]   ! no name: give it .a11y.label
+slider "Volume" 40 (0..100) [382,217 240x24]
 text "40%" [638,218 36x21]
 text "Warmth" [296,258 59x21]
-slider "" 3200 (2000..6500) [382,257 240x24]   ! no name: give it .a11y.label
+slider "Warmth" 3200 (2000..6500) [382,257 240x24]
 text "3200 K" [638,258 55x21]
 button "Reset" [296,467 78x41]
 button "Save" [384,467 73x41]

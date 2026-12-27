@@ -314,16 +314,47 @@ bool bare_make_folder(char *out, int cap) {
     return false;
 }
 
-/* A virus scanner can hold a new file for a moment. */
-static bool delete_in_time(BOOL (WINAPI *delete)(LPCWSTR), const char *path) {
+bool bare_new_folder(const char *path) {
     wchar_t *p = wide(path);
-    bool gone = false;
+    bool made = CreateDirectoryW(p, NULL);
+    free(p);
+    return made;
+}
+
+#define LONGEST 32768   /* what Windows takes with \\?\ before it. An app can make a path that is longer than MAX_PATH */
+
+/* What `path` names; `path` has room for LONGEST and is the same afterwards. The calls that take attributes or a name act on a link
+ * itself, and only a real folder is looked into. */
+static bool delete_all(wchar_t *path, DWORD attributes) {
+    if (attributes & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
+    if (!(attributes & FILE_ATTRIBUTE_DIRECTORY)) return DeleteFileW(path);
+    bool gone = true;
+    size_t n = wcslen(path);
+    if (!(attributes & FILE_ATTRIBUTE_REPARSE_POINT) && n + 2 < LONGEST) {
+        WIN32_FIND_DATAW f;
+        wcscpy(path + n, L"\\*");
+        HANDLE all = FindFirstFileW(path, &f);
+        for (BOOL more = all != INVALID_HANDLE_VALUE; more; more = FindNextFileW(all, &f)) {
+            if (!wcscmp(f.cFileName, L".") || !wcscmp(f.cFileName, L"..")) continue;
+            if (n + 1 + wcslen(f.cFileName) >= LONGEST) { gone = false; continue; }
+            wcscpy(path + n + 1, f.cFileName);
+            if (!delete_all(path, f.dwFileAttributes)) gone = false;
+        }
+        if (all != INVALID_HANDLE_VALUE) FindClose(all);
+        path[n] = 0;
+    }
+    return RemoveDirectoryW(path) && gone;
+}
+
+bool bare_delete_folder(const char *path) {
+    wchar_t *p = wide(path), *full = need(calloc(LONGEST, sizeof *full));
+    bool network = p[0] == L'\\' && p[1] == L'\\', gone = false;
+    if (wcslen(p) + 10 < LONGEST) swprintf(full, LONGEST, L"%ls%ls", network ? L"\\\\?\\UNC\\" : L"\\\\?\\", network ? p + 2 : p);
     for (int i = 0; i < 40 && !gone; i++) {
         if (i) Sleep(50);
-        gone = delete(p) || GetLastError() == ERROR_FILE_NOT_FOUND;
+        DWORD a = GetFileAttributesW(full);
+        gone = a == INVALID_FILE_ATTRIBUTES ? GetLastError() == ERROR_FILE_NOT_FOUND : delete_all(full, a);
     }
-    free(p);
+    free(p), free(full);
     return gone;
 }
-void bare_delete_file(const char *path) { delete_in_time(DeleteFileW, path); }
-bool bare_delete_folder(const char *path) { return delete_in_time(RemoveDirectoryW, path); }
