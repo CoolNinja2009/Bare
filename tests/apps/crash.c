@@ -1,5 +1,6 @@
-/* Crashes in its second frame. crash abort: with abort(). crash late: when the test is over. */
+/* Crashes in its second frame. crash abort: with abort(). crash late: after its loop, while closing. */
 #include "bare.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -16,7 +17,11 @@ int main(int argc, char **argv) {
         if (!strcmp(how, "abort")) abort();
         crash();
     }
-    if (!strcmp(how, "late")) crash();
+    if (!strcmp(how, "late")) {
+        printf("the last words\n");
+        fflush(stdout);
+        crash();
+    }
     bare_quit();
     return 0;
 }
