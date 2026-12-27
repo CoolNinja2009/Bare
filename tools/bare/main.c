@@ -34,7 +34,9 @@ static const char *const usage =
     "                 type \"text\" [in TARGET], key ctrl+s\n"
     "                 scroll TARGET PIXELS, scroll TARGET to ITEM\n"
     "                 drag TARGET to TARGET, drag TARGET by X Y, wait SECONDS\n"
-    "                 expect TARGET [STATE], tree\n"
+    "                 expect TARGET [STATE], tree, shot \"file.png\"\n"
+    "                 window \"title\", resize 600x400, close, expect exit (the last one: the app has ended)\n"
+    "                 answer-dialog \"path\" or answer-dialog cancel (before what opens the dialog), drop \"path\" (where the mouse is)\n"
     "               TARGET: button \"Save\", #save, #row[3], button \"Delete\" in #dialog\n"
     "               STATE:  none: it is visible. gone, absent, checked, unchecked, selected, focused, enabled, disabled,\n"
     "                       value \"text\", contains \"text\", count 3\n"
@@ -52,6 +54,7 @@ typedef struct Options {
     const char *const *args;
     int arg_count;
     bool tree, all;
+    bool ends;                  /* the last command is expect exit */
 } Options;
 
 static int refuse(const char *what, const char *about) {
@@ -147,7 +150,7 @@ static bool blank(const char *s) {
 }
 
 /* Before the app is started: a mistake in the last line shouldn't take a run to find. */
-static int check_script(const Options *o, const char *text, size_t size) {
+static int check_script(Options *o, const char *text, size_t size) {
     BareScript s;
     bool ok = bare__script_parse(text, size, !o->script, &s);
     /* bare tree adds one, which the app reads again */
@@ -165,14 +168,9 @@ static int check_script(const Options *o, const char *text, size_t size) {
         fprintf(stderr, "%s: no commands\n", script_name(o));
         bad = COULD_NOT_RUN;
     }
-    for (int i = 0; i < s.count && !bad; i++) {
-        BareCommandKind kind = s.at[i].kind;
-        if (kind <= BARE_CMD_WAIT || kind == BARE_CMD_EXPECT || kind == BARE_CMD_TREE) continue;
-        if (o->script) snprintf(where, sizeof where, ":%d", s.at[i].line);
-        fprintf(stderr, "%s%s: %s: not supported yet\n", script_name(o), where, s.at[i].source);
-        bad = COULD_NOT_RUN;
-    }
+    o->ends = s.count && s.at[s.count - 1].kind == BARE_CMD_EXPECT_EXIT;
     bare__script_free(&s);
+    if (o->ends && o->tree) return refuse("bare tree shows the app after the commands, so leave out expect exit, or use bare test", "");
     return bad;
 }
 
@@ -189,14 +187,21 @@ static int judge(const Options *o, const BareSpawnResult *end, const BareReport 
         bare_report_print(r, script_name(o), o->tree);
         if (end->timed_out) printf("  note the app didn't end within 5 s after the script was done, and was killed\n");
         else if (end->exit_code) printf("  note the app ended with exit code %d\n", end->exit_code);
+    } else if (r->over && !r->failed && o->ends && !end->crashed && !end->timed_out) {
+        verdict = end->exit_code ? FAILED : PASSED;
+        if (verdict) printf("failed  %s: the app ended with exit code %d, and expect exit needs 0\n", o->app, end->exit_code);
+        else printf("passed  %s\n", o->app);
+        bare_report_print(r, script_name(o), o->tree);
     } else {
         /* the app makes the report's file right before its first window, and writes begin at its first frame */
-        const char *when = r->begun ? "before the script was done" : r->text ? "before it drew a frame" : "before it opened a window";
+        const char *when = r->over && end->crashed ? "while closing, after the last command" : r->begun ? "before the script was done" : r->text ? "before it drew a frame" : "before it opened a window";
         verdict = end->crashed || end->timed_out ? COULD_NOT_RUN : FAILED;
         if (end->timed_out) printf("timed out  %s: killed after %g s, %s\n", o->app, o->timeout, when);
         else if (end->crashed) printf("crashed  %s: %s, %s\n", o->app, end->why, when);
         else printf("failed  %s: the app ended %s, with exit code %d\n", o->app, when, end->exit_code);
         bare_report_running(r, script_name(o));
+        if (r->over && !r->failed && end->timed_out) printf("  it had all of the commands, and didn't end after them\n");
+        else if (r->over && !r->failed && !end->crashed) printf("  if that is right, end the script with expect exit\n");
         if (end->timed_out && !r->text) printf("  is it a Bare app, built with a version that has bare test?\n");
         bare_report_print(r, script_name(o), o->tree);
     }
@@ -240,7 +245,9 @@ static int run_test(const Options *o, const char *commands, size_t size) {
         int part = (int)(o->scale * 10000 + 0.5);
         snprintf(options + n, sizeof options - n, "scale=%d.%04d", part / 10000, part % 10000);
     }
+    char folder_here[4096], *here = join("BARE_TEST_FOLDER=", bare_current_folder(folder_here, (int)sizeof folder_here) ? folder_here : "");
     char *env[] = { join("BARE_TEST=", script), join("BARE_TEST_REPORT=", report), picture_start(o), options,
+                    here,
                     /* Linux: a window that the app opens itself finds no screen. Without WAYLAND_DISPLAY libwayland would try
                      * wayland-0, which is often the user's, so it gets a name that isn't there. */
                     "DISPLAY=", "WAYLAND_DISPLAY=bare-test-no-display" };
@@ -263,7 +270,7 @@ static int run_test(const Options *o, const char *commands, size_t size) {
             BareReport r = bare_report_load(report);
             if (end.perhaps_abort && !r.text) end.crashed = true;   /* no report: no window yet, so nothing told abort() apart */
             verdict = judge(o, &end, &r);
-            if (!r.done || end.crashed) bare_print_tail(output);
+            if (verdict != PASSED && (!r.done || end.crashed)) bare_print_tail(output);
             bare_report_free(&r);
         }
     }
@@ -272,7 +279,7 @@ static int run_test(const Options *o, const char *commands, size_t size) {
     bare_delete_file(output);
     if (!bare_delete_folder(folder)) fprintf(stderr, "bare: couldn't delete %s\n", folder);
     bare_release_stop();
-    free(script), free(report), free(output), free(env[0]), free(env[1]), free(env[2]), free(exe);
+    free(script), free(report), free(output), free(env[0]), free(env[1]), free(env[2]), free(here), free(exe);
     return verdict;
 }
 

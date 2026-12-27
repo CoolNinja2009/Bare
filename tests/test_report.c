@@ -20,6 +20,7 @@ TEST(reads_a_report) {
     CHECK(reads("", false, false, 0, 0));
     CHECK(reads("begin\ndone\n", true, true, 0, 0));
     CHECK(reads("begin\nstart 1 1 click #a\nok 1\nstart 2 4 click #b\nfail 2\n  found    done\ndone\n", true, true, 0, 1));
+    CHECK(reads("begin\nstart 1 1 close\nover\n", true, false, 1, 0));
     CHECK(reads("mark window 1.5\nbegin\nstart 12\nnote done\n", true, false, 12, 0));
 }
 

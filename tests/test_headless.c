@@ -270,10 +270,7 @@ TEST(two_windows_have_their_own_pictures) {
     CHECK(pixel(1, 10, 10) == 0xFF00FF00u);
     CHECK(!strcmp(bare__window_title(bare__headless_window(1)), "Second"));
     CHECK(!bare__headless_window(2) && !bare__headless_window(-1));
-    CHECK(!bare_window_focused(second));   /* the first one has the keyboard */
-    bare_window_focus(second);
-    CHECK(frame());
-    CHECK(bare_window_focused(second));
+    CHECK(bare_window_focused(second));    /* a window that opens takes the keyboard */
     bare_window_resize(second, 60, 40);
     for (int i = 0; i < 2; i++) {
         CHECK(frame());
@@ -289,6 +286,60 @@ TEST(two_windows_have_their_own_pictures) {
     bare_box(.width = 50, .height = 50, .color = GREEN);
     CHECK(frame());
     CHECK(pixel(0, 10, 10) == 0xFF00FF00u);
+}
+
+static bool chosen(const char *name, const char *want) {
+    const char *p = bare_file_chosen(bare_id(name));
+    return want ? p && !strcmp(p, want) : !p;
+}
+
+/* Answers come in the order of the dialogs, whichever was there first, and one that has none stays open. */
+TEST(dialogs_and_answers_queue_up) {
+    CHECK(open_app((BareHeadlessOptions){ 0 }, 200, 100));
+    BareWindow w = bare_window_new(.width = 100, .height = 80);
+    CHECK(w);
+    CHECK(frame());
+    if (bare_use(w)) bare_box(.width = 5, .height = 5);
+    CHECK(frame());
+    CHECK(!bare__headless_unanswered() && !bare__headless_dialog());
+    bare__headless_answer("first");
+    bare__headless_answer(NULL);
+    CHECK(frame());
+    bare_file_dialog(bare_id("a"), BARE_FILE_OPEN, "Text:txt", NULL);
+    bare_file_dialog(bare_id("b"), BARE_FILE_SAVE, NULL, "x");
+    bare_file_dialog(bare_id("c"), BARE_FILE_FOLDER, NULL, NULL);
+    CHECK(bare__headless_unanswered());
+    CHECK(bare__headless_dialog()->kind == BARE_FILE_FOLDER && bare__headless_dialog()->request == bare_id("c"));
+    CHECK(frame());
+    CHECK(chosen("a", "first") && chosen("b", NULL));
+    CHECK(!bare_window_focused(w));        /* the third dialog has the keyboard */
+    CHECK(frame());
+    CHECK(chosen("b", "") && chosen("c", NULL));
+    bare__headless_answer("last");
+    CHECK(!bare__headless_unanswered());
+    CHECK(frame());
+    CHECK(chosen("c", "last"));
+    CHECK(bare_window_focused(w));
+    CHECK(frame());
+    CHECK(chosen("c", NULL));
+    bare_file_dialog(bare_id("a"), BARE_FILE_OPEN, NULL, NULL);
+    CHECK(bare__headless_unanswered());
+    CHECK(open_app((BareHeadlessOptions){ 0 }, 200, 100));
+    CHECK(!bare__headless_unanswered());
+}
+
+TEST(a_closed_window_is_never_another_one) {
+    CHECK(open_app((BareHeadlessOptions){ 0 }, 200, 100));
+    void *was[8];
+    for (int i = 0; i < 8; i++) {
+        BareWindow w = bare_window_new(.width = 100, .height = 80);
+        CHECK(w);
+        was[i] = bare__headless_window(1);
+        for (int k = 0; k < i; k++) CHECK(was[k] != was[i]);
+        CHECK(!bare__headless_shown(was[i]));
+        bare_window_free(w);
+    }
+    CHECK(!bare__headless_shown(was[0]));
 }
 
 TEST(focus_returns_when_a_window_closes) {
@@ -489,8 +540,8 @@ static bool reports(const char *want, bool endless) {
 }
 
 TEST(the_test_driver_settles_and_ends_the_app) {
-    CHECK(reports("begin\ndone\n", false));
-    CHECK(reports("begin\nnote still animating after 5 seconds\ndone\n", true));
+    CHECK(reports("begin\nover\ndone\n", false));
+    CHECK(reports("begin\nover\nnote still animating after 5 seconds\ndone\n", true));
 }
 
 int main(void) {
@@ -506,6 +557,8 @@ int main(void) {
     RUN(a_driver_frame_takes_time);
     RUN(two_windows_have_their_own_pictures);
     RUN(focus_returns_when_a_window_closes);
+    RUN(dialogs_and_answers_queue_up);
+    RUN(a_closed_window_is_never_another_one);
     RUN(windows_close_and_an_app_starts_again);
     RUN(a_window_changes_its_size);
     RUN(scale_two_doubles_pixels);

@@ -27,6 +27,12 @@ void bare__headless_draw_next(void) { r.asked++; }
 const char *bare__headless_needs_gpu(void) { return r.needs_gpu; }
 bool bare__headless_used_canvas(void) { return r.used_canvas; }
 
+bool bare__headless_drawn(void *window) {
+    const Picture *p = r.pictures;
+    while (p && p->window != window) p = p->next;
+    return p && p->px && p->drawn == r.asked;
+}
+
 const uint32_t *bare__headless_pixels(void *window, int *w, int *h) {
     const Picture *p = r.pictures;
     while (p && p->window != window) p = p->next;

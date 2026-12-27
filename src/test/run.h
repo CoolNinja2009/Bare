@@ -4,6 +4,7 @@
  *     BARE_TEST_REPORT   the report file; without it nothing here does anything
  *     BARE_TEST_OPTIONS  size=760x560;scale=1.5;gpu;tree;all;numbered;time   any of them. tree: it is for bare tree, all: with every box,
  *                        numbered: the commands have no lines of a file
+ *     BARE_TEST_FOLDER   the folder where the tool was started: paths in the script are relative to it
  *     BARE_TEST_PICTURE  how the full path of a failure's picture starts. After it come the line, or the command's number, and .png
  *
  * The report is UTF-8, each line flushed when written, so what is there survives a crash:
@@ -11,7 +12,9 @@
  *     begin              the app's first frame is due
  *     start N LINE TEXT  command N of the script, from 1: its line and how it was written
  *     ok N
- *     fail N             and indented lines that say why. The script ends there. 0: the app itself, not a command
+ *     over               the app has all of the commands but expect exit: it may end from now on
+ *     fail N             and indented lines that say why. The script ends there. 0: the app itself, not a command. An answer that no
+ *                        dialog used fails at the end, after a second start N
  *     note TEXT
  *     tree               and indented lines
  *     mark NAME SECONDS  on bare__clock

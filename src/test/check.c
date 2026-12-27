@@ -19,6 +19,7 @@
 #define FAST_S  5.0     /* virtual */
 #define REAL_S  5.0
 #define SHOWN   5       /* elements in a list of a failure */
+#define IN_WINDOW 8     /* and of a window that should be gone */
 
 enum { START, FAST, REAL };
 
@@ -79,29 +80,52 @@ static int count_there(const BareContext *ctx, const BareSeenList *l, const Bare
     return there;
 }
 
-/* The elements of the window that commands are for. false: they can't be known now, so nothing may be concluded from an empty list. */
-static bool look(BareContext **ctx, BareSeenList *l) {
-    void *w = bare__aim_window();
-    if (!w) return false;
-    *ctx = bare__window_ctx(w);
+/* false: the elements can't be known now, so nothing may be concluded from an empty list. */
+static bool look_at(void *w, BareContext **ctx, BareSeenList *l) {
+    *ctx = w ? bare__window_ctx(w) : NULL;
+    if (!*ctx) return false;
     *l = bare__inspect(*ctx, false);
     return l->count > 0 || bare__inspect(*ctx, true).count > 0;
 }
 
-void bare__check_watch(int from) {
+/* That of the window that commands are for. */
+static bool look(BareContext **ctx, BareSeenList *l) { return look_at(bare__aim_window(), ctx, l); }
+
+/* The checks from `from` up to the next `window` command, in one window. Returns that command's index. */
+static int watch(void *w, int from) {
     BareContext *ctx = NULL;
     BareSeenList l;
-    for (int i = from; k.past && i < k.script->count; i++) {
+    bool can_see = true;
+    int i = from;
+    for (; i < k.script->count && k.script->at[i].kind != BARE_CMD_WINDOW; i++) {
         const BareCommand *c = &k.script->at[i];
-        Past *p = &k.past[i];
-        if (!says_gone(c)) continue;
-        if (!ctx && !look(&ctx, &l)) return;
-        if (count_there(ctx, &l, &c->target) > 0) p->sighted = p->recent = true;
+        if (!says_gone(c) || !can_see) continue;
+        if (!ctx && !(can_see = look_at(w, &ctx, &l))) continue;
+        if (count_there(ctx, &l, &c->target) > 0) k.past[i].sighted = k.past[i].recent = true;
+    }
+    return i;
+}
+
+/* What was in one window says nothing about another. Which one a later check is for is known by its title only. */
+void bare__check_watch(int from) {
+    if (!k.past) return;
+    if (from < k.script->count && k.script->at[from].kind == BARE_CMD_WINDOW && bare__aim_picked_by() == from) from++;   /* it is running */
+    int i = watch(bare__aim_window(), from);
+    while (i < k.script->count) {
+        void *w;
+        int next = i + 1;
+        while (next < k.script->count && k.script->at[next].kind != BARE_CMD_WINDOW) next++;
+        for (int n = 0; (w = bare__headless_window(n)) != NULL; n++) {
+            const char *title = bare__window_title(w);
+            if (bare__headless_shown(w) && title && !strcmp(title, k.script->at[i].text)) watch(w, i + 1);
+        }
+        i = next;
     }
 }
 
 void bare__check_acted(const BareCommand *c) {
-    if (c->kind == BARE_CMD_EXPECT || c->kind == BARE_CMD_TREE || !k.past) return;
+    if (c->kind == BARE_CMD_EXPECT || c->kind == BARE_CMD_TREE || c->kind == BARE_CMD_WINDOW || c->kind == BARE_CMD_SHOT ||
+        c->kind == BARE_CMD_ANSWER || !k.past) return;
     for (int i = 0; i < k.script->count; i++) k.past[i].recent = false;
     k.acted = true;
 }
@@ -206,6 +230,7 @@ static bool is_true(void) {
     BareSeenList l;
     const BareCommand *c = k.c;
     int i;
+    if (c->kind == BARE_CMD_EXPECT_EXIT) return false;   /* else nobody would be here to ask */
     if (!look(&ctx, &l)) return false;
     if (says_gone(c) || c->want == BARE_WANT_COUNT) {
         int n = count_there(ctx, &l, &c->target);
@@ -260,6 +285,25 @@ static void say_count(BareContext *ctx, const BareSeenList *l) {
     }
 }
 
+/* What the user of an app that should be gone still sees. */
+static void still_open(void) {
+    void *w;
+    bare__test_fail(bare__headless_window(0) ? "the app is still open" : "the app is still running, without a window");
+    for (int i = 0; (w = bare__headless_window(i)) != NULL; i++) {
+        BareContext *ctx;
+        BareSeenList l;
+        int n = 0, more = 0;
+        bare__test_line("  window   %s%s", bare__aim_title(w), bare__headless_shown(w) ? "" : "   ! hidden");
+        if (!bare__headless_shown(w) || !look_at(w, &ctx, &l)) continue;
+        for (int j = 0; j < l.count; j++) {
+            if (bare__unseen(ctx, &l, j, true)) continue;
+            if (n < IN_WINDOW) bare__test_line("    %s", printed(&l, j)), n++;
+            else more++;
+        }
+        if (more) bare__test_line("    and %d more", more);
+    }
+}
+
 static BareActResult fail(void) {
     const BareCommand *c = k.c;
     BareActResult r = k.drawn ? BARE_ACT_FAILED_DRAWN : BARE_ACT_FAILED;
@@ -267,7 +311,9 @@ static BareActResult fail(void) {
     BareSeenList l;
     void *window;
     int i;
-    if (!look(&ctx, &l)) { bare__test_fail(bare__aim_window() ? "the elements of the window can't be read" : "no window is open"); return r; }
+    if (c->kind == BARE_CMD_EXPECT_EXIT) { still_open(); return r; }
+    if (!bare__aim_window()) { bare__aim_no_window(); return r; }
+    if (!look(&ctx, &l)) { bare__test_fail("the elements of the window can't be read"); return r; }
     if (says_gone(c) || c->want == BARE_WANT_COUNT) { say_count(ctx, &l); return r; }
     if (!bare__aim_find(&c->target, true, BARE_HOLDS, &window, &l, &i)) return r;
     const char *why = not_so(ctx, &l, i, c);
@@ -333,6 +379,7 @@ static BareActResult drawn_frame(BareActEvents *e) {
 BareActResult bare__check(double wait, BareActEvents *e) {
     bool settled = k.settled;
     k.settled = false;
+    if (k.c->kind == BARE_CMD_EXPECT && bare__aim_picked_closed()) return fail();   /* waiting doesn't bring it back */
     if (is_true()) {
         if (settled || !says_gone(k.c)) return pass();
         k.settled = true;   /* it may only be between two places */
@@ -382,7 +429,7 @@ void bare__show_tree(void) {
     BareContext *ctx = w ? bare__window_ctx(w) : NULL;
     BareSeenList l = bare__inspect(ctx, k.all);
     bare__test_line("tree");
-    if (!l.count) bare__test_line("  (%s)", w ? "nothing" : "no window is open");
+    if (!l.count) bare__test_line("  (%s)", w ? "nothing" : bare__aim_no_window_short());
     for (int i = 0; i < l.count; i++) {
         const BareSeen *s = &l.at[i];
         bare__sight_mark(ctx, &l, i, hidden, sizeof hidden);

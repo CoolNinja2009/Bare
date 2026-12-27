@@ -18,4 +18,5 @@ typedef struct BareActEvents { BareEvent *out; void **windows; int count, max; }
 
 void          bare__act_begin(const BareCommand *c);                /* of a settled app; c stays until the end */
 BareActResult bare__act(double wait, BareActEvents *e);             /* wait: poll_events' own */
+bool          bare__act_sent(void);                                 /* the app has all that the command does to it: it may end now */
 bool          bare__act_release(BareActEvents *e);                  /* lets go of what is still held down. false: nothing was */

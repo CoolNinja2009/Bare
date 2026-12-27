@@ -10,6 +10,9 @@
 #   WORD       "tree" for `bare tree`. Default: test
 #   SAME       a file with exactly the expected output, in which APP and SCRIPT stand for their paths
 #   BLOCK      there is a file where the folder of the pictures should be
+#   FILES      files to make in WORK before, a list; one that ends in / is a folder
+#   LEFT       files that must be in WORK afterwards, a list
+#   PICTURE_IS the picture's width and height, as in the file: 16 hexadecimal digits
 #   PICTURE    a file that must be in WORK afterwards, "none": no folder of pictures
 #   EXIT       the exit code to expect
 #   MATCH      regular expressions that the output must have, a list; NOT_MATCH: must not have
@@ -22,6 +25,14 @@ file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}/tmp ü")
 foreach(name TMP TEMP TMPDIR)
     set(ENV{${name}} "${WORK}/tmp ü")
+endforeach()
+
+foreach(file IN LISTS FILES)
+    if(file MATCHES "/$")
+        file(MAKE_DIRECTORY "${WORK}/${file}")
+    else()
+        file(WRITE "${WORK}/${file}" "something")
+    endif()
 endforeach()
 
 if(COPY)
@@ -102,7 +113,15 @@ elseif(PICTURE)
     if(NOT head MATCHES "^89504e470d0a1a0a")
         message(SEND_ERROR "there is no picture ${PICTURE}")
     endif()
+    if(PICTURE_IS AND NOT head MATCHES "${PICTURE_IS}$")
+        message(SEND_ERROR "the picture isn't ${PICTURE_IS}: ${head}")
+    endif()
 endif()
+foreach(file IN LISTS LEFT)
+    if(NOT EXISTS "${WORK}/${file}")
+        message(SEND_ERROR "there is no ${file}")
+    endif()
+endforeach()
 if(DEFINED SAW)
     set(lines)
     if(EXISTS "${WORK}/log.txt")

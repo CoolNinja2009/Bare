@@ -25,8 +25,15 @@ typedef struct BareSpot {
     int      frames;
 } BareSpot;
 
-/* The window that commands are for: the oldest one with a frame, NULL if there is none. */
+/* The window that commands are for: the picked one, else the main one, else the oldest. NULL: it is closed or hidden, or none is open. */
 void         *bare__aim_window(void);
+void          bare__aim_pick(void *window, int command);    /* command: the index of `window "title"`. NULL and -1: none is picked */
+int           bare__aim_picked_by(void);                    /* that index, -1: none */
+bool          bare__aim_picked_closed(void);                /* the commands are for a window that is gone */
+bool          bare__aim_no_window(void);                    /* fails: why bare__aim_window is NULL. Always false */
+const char   *bare__aim_no_window_short(void);
+const char   *bare__aim_title(void *window);                /* in quotes, as a script has it. Valid until the call after the next */
+void          bare__aim_list_windows(void);                 /* after a failure: the open ones */
 bool          bare__aim_open(const void *window);
 /* Call it when the app has settled, and again as its result says. DONE: the point is good now. */
 BareActResult bare__aim(BareSpot *s);

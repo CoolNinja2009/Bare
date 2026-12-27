@@ -5,6 +5,7 @@
 #include "act.h"
 #include "aim.h"
 #include "check.h"
+#include "desk.h"
 #include "run.h"
 #include "../backend/headless/headless.h"
 #include "../core/internal.h"
@@ -29,6 +30,8 @@ static struct {
     int           keys[5], key_count, mods;             /* held down, the last one first up */
     const char   *text;         /* still to type */
     bool          waited;
+    bool          sent;
+    bool          keyboard;     /* the window was given it */
     double        until;
     double        before;       /* scrolled() before the wheel */
     BareActEvents *e;
@@ -41,8 +44,11 @@ void bare__act_begin(const BareCommand *c) {
     a.from = (BareSpot){ .target = &c->target, .presses = presses };
     a.to = (BareSpot){ .target = &c->to, .loose = true };
     a.text = c->text;
-    if (c->kind == BARE_CMD_EXPECT) bare__check_begin(c);
+    if (c->kind == BARE_CMD_EXPECT || c->kind == BARE_CMD_EXPECT_EXIT) bare__check_begin(c);
+    bare__desk_begin(c);
 }
+
+bool bare__act_sent(void) { return a.sent || bare__desk_sent(); }
 
 static BareContext *ctx_of(void) { return bare__window_ctx(a.window); }
 
@@ -60,7 +66,16 @@ static BareEvent *event(BareEventKind kind) {
     return out;
 }
 
+/* The mouse leaves the window it was in first, as SDL reports it. */
 static void move(BareVec2 p) {
+    BareActEvents *l = a.e;
+    void *w;
+    for (int i = 0; (w = bare__headless_window(i)) != NULL; i++) {
+        const BareContext *ctx = bare__window_ctx(w);
+        if (w == a.window || !ctx || !ctx->mouse_in || l->count >= l->max) continue;
+        l->out[l->count] = (BareEvent){ .kind = BARE_EVENT_MOUSE_LEAVE, .time = -1 };
+        l->windows[l->count++] = w;
+    }
     BareEvent *e = event(BARE_EVENT_MOUSE_MOVE);
     e->as.mouse.x = p.x, e->as.mouse.y = p.y;
 }
@@ -179,6 +194,7 @@ static BareActResult point(void) {
         a.window = a.from.window;
         keep_apart(ctx_of());
         move(a.from.at);
+        a.sent = a.c->kind == BARE_CMD_HOVER;
         a.step = ON;
         return BARE_ACT_FRAME;
     }
@@ -189,15 +205,19 @@ static BareActResult point(void) {
     }
     BareHold hold = bare__aim_holds(&a.from, true);
     if (hold == BARE_HOLDS) return BARE_ACT_DONE;
-    a.from = (BareSpot){ .target = a.from.target, .presses = a.from.presses, .lost = hold,
+    a.from = (BareSpot){ .target = a.from.target, .presses = a.from.presses, .lost = hold, .window = a.from.window,
                            .id = a.from.id, .role = a.from.role, .sure = a.from.sure };
     if (++a.tries == TRIES) { bare__aim_lost(&a.from); return BARE_ACT_FAILED; }
     a.step = AIM;
     return BARE_ACT_SETTLE;
 }
 
+/* A press gives the window the keyboard before it gets the button. */
 static BareActResult press(int which) {
+    BareActEvents *e = a.e;
+    e->count += bare__headless_focus(a.window, e->out + e->count, e->windows + e->count, e->max - e->count);
     button(which, true);
+    a.sent = a.c->kind == BARE_CMD_CLICK || a.c->kind == BARE_CMD_RIGHT || (a.c->kind == BARE_CMD_DOUBLE && a.clicks > 0);
     a.step = DOWN;
     return BARE_ACT_FRAME;
 }
@@ -227,6 +247,7 @@ static BareActResult click(void) {
 
 static BareActResult let_go(void) {
     button(BARE_MOUSE_LEFT, false);
+    a.sent = true;
     a.step = UP;
     return BARE_ACT_FRAME;
 }
@@ -307,6 +328,23 @@ static bool no_focus(const char *why) {
     return false;
 }
 
+/* Keys go to the window that has the keyboard. The commands are for another one, so its user goes there first. DONE: it has it. */
+static BareActResult take_keyboard(void) {
+    void *has = bare__headless_focused();
+    BareActEvents *e = a.e;
+    if (has == a.window) return BARE_ACT_DONE;
+    int n = a.keyboard ? 0 : bare__headless_focus(a.window, e->out + e->count, e->windows + e->count, e->max - e->count);
+    if (bare__headless_flags(a.window) & BARE_WINDOW_NO_FOCUS) bare__test_fail("this window never takes the keyboard: it is .no_focus");
+    else if (!n && has) bare__test_fail("the window %s took the keyboard", bare__aim_title(has));
+    else if (!n) bare__test_fail("this window doesn't get the keyboard");
+    if (!n) return BARE_ACT_FAILED;
+    e->count += n;
+    a.keyboard = true;
+    if (has) bare__test_line("note window %s had the keyboard, so %s was activated first, as with Alt+Tab: %s", bare__aim_title(has),
+                             bare__aim_title(a.window), a.c->source);
+    return BARE_ACT_FRAME;
+}
+
 static const BareElem *focused_field(const BareContext *ctx) {
     if (ctx->ti_kind == BARE_TEXT_INPUT_NONE) return NULL;
     for (int i = 0; i < ctx->elem_count; i++) if (ctx->elems[i].id == ctx->focus_id) return &ctx->elems[i];
@@ -336,8 +374,12 @@ static BareActResult type_text(void) {
     if (a.key_count) { keys_up(); return BARE_ACT_FRAME; }
     if (!*a.text) return BARE_ACT_DONE;
     if (!a.window) a.window = bare__aim_window();
-    if (!a.window) { bare__test_fail("no window is open"); return BARE_ACT_FAILED; }
+    if (!a.window) { bare__aim_no_window(); return BARE_ACT_FAILED; }
     if (!bare__aim_open(a.window)) { bare__test_fail("the window closed before \"%s\" was typed", a.text); return BARE_ACT_FAILED; }
+    BareActResult r = take_keyboard();
+    if (r == BARE_ACT_FAILED && a.text != a.c->text) bare__test_line("  untyped  \"%s\"", a.text);
+    if (r != BARE_ACT_DONE) return r;
+    a.keyboard = true;   /* what takes it from now on gets the rest of the text */
     const BareElem *field = focused_field(ctx_of());
     if (!field) {
         if (a.text == a.c->text) { no_focus("no text field has the focus"); return BARE_ACT_FAILED; }
@@ -356,6 +398,7 @@ static BareActResult type_text(void) {
     else if (c >= 0x20 && c != 0x7F) text(a.text, n);
     else { bare__test_fail("no key types the character \\x%02x", (unsigned)c); return BARE_ACT_FAILED; }
     a.text += n;
+    a.sent = !*a.text;
     return BARE_ACT_FRAME;
 }
 
@@ -382,8 +425,12 @@ static BareActResult press_key(void) {
         a.step = UP;
         return BARE_ACT_FRAME;
     }
-    a.window = bare__aim_window();
-    if (!a.window) { bare__test_fail("no window is open"); return BARE_ACT_FAILED; }
+    if (!a.window) a.window = bare__aim_window();
+    if (!a.window) { bare__aim_no_window(); return BARE_ACT_FAILED; }
+    if (!bare__aim_open(a.window)) { bare__test_fail("the window closed when it was activated"); return BARE_ACT_FAILED; }
+    BareActResult r = take_keyboard();
+    if (r != BARE_ACT_DONE) return r;
+    a.sent = true;
     keys_down(a.c->key, bare__edit_mods(ctx_of(), a.c->mods));
     a.step = DOWN;
     return BARE_ACT_FRAME;
@@ -413,6 +460,7 @@ static BareActResult scroll_by(void) {
     BareEvent *e = event(BARE_EVENT_WHEEL);
     e->as.wheel.dy = -a.c->y;
     e->as.wheel.precise = true;   /* pixels */
+    a.sent = true;
     a.step = UP;
     return BARE_ACT_FRAME;
 }
@@ -533,6 +581,7 @@ static BareActResult pass_time(double wait) {
     double now = bare__headless_clock();
     if (!a.phase) a.until = now + (double)a.c->x;
     a.phase = 1;
+    a.sent = true;   /* it is all right when the app doesn't need all of it */
     double left = a.until - now, step = wait < 0 ? left : wait > 0 ? wait : FRAME_S;
     if (left < 1e-6) return BARE_ACT_DONE;
     bare__headless_advance(step < left ? step : left);
@@ -549,10 +598,8 @@ BareActResult bare__act(double wait, BareActEvents *e) {
     case BARE_CMD_SCROLL_TO: return scroll_to();
     case BARE_CMD_DRAG_TO: case BARE_CMD_DRAG_BY: return drag();
     case BARE_CMD_WAIT:      return pass_time(wait);
-    case BARE_CMD_EXPECT:    return bare__check(wait, e);
+    case BARE_CMD_EXPECT: case BARE_CMD_EXPECT_EXIT: return bare__check(wait, e);
     case BARE_CMD_TREE:      bare__show_tree(); return BARE_ACT_DONE;
-    default:
-        bare__test_fail("not supported yet");
-        return BARE_ACT_FAILED;
+    default:                 return bare__desk(e);
     }
 }

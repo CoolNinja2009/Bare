@@ -33,7 +33,31 @@ const uint32_t *bare__headless_pixels(void *window, int *w, int *h);   /* BGRA o
 const char  *bare__headless_needs_gpu(void);             /* why this app can't run on the CPU, or NULL */
 bool         bare__headless_used_canvas(void);           /* a picture can have a placeholder in it */
 
+/* What a user does with windows. A window that closed is never another one's address again, so a driver can keep it. */
+bool         bare__headless_shown(const void *window);   /* it is on the screen: open, and not hidden by the app */
+unsigned     bare__headless_flags(const void *window);   /* BARE_WINDOW_* it was opened with */
+void        *bare__headless_focused(void);               /* who has the keyboard, NULL: nobody, or a file dialog */
+/* The user goes to this window. Writes what the app is told of that, in SDL's order, and returns how many events. 0 also for a window
+ * that never takes the keyboard. */
+int          bare__headless_focus(void *window, BareEvent *out, void **windows, int max);
+void         bare__headless_resize(void *window, int width, int height);   /* logical pixels, not below its smallest size; the corner stays */
+void         bare__headless_size(const void *window, int *w, int *h, int *min_w, int *min_h);   /* logical pixels */
+bool         bare__headless_drawn(void *window);         /* its picture is of a frame after the last bare__headless_draw_next */
+
+/* File dialogs. Each is open until it has an answer, and has the keyboard meanwhile. The oldest is answered first. */
+typedef struct BareHeadlessDialog {
+    void    *window;
+    uint64_t request;
+    int      kind;             /* BareFileDialog */
+    char     filters[1024];    /* as the app wrote them, cut like SDL's */
+} BareHeadlessDialog;
+const BareHeadlessDialog *bare__headless_dialog(void);   /* the oldest one without an answer, NULL: none */
+void         bare__headless_answer(const char *path);    /* NULL: cancelled. For the oldest dialog, or if none is open the next one */
+bool         bare__headless_unanswered(void);            /* also after bare_quit, if one was open then */
+
 /* What a driver asks the rest of Bare. */
+void        *bare__window_main(void);                    /* bare_window's, NULL: there is none (any more) */
+int          bare__window_drops(void *platform_self);    /* dropped files that the app didn't ask for yet */
 BareContext *bare__window_ctx(void *platform_self);      /* bare.c; NULL: no such window */
 const char  *bare__window_title(void *platform_self);
 /* Something is being loaded. This ends when its wake is sent, not when a frame shows it, and that can be in the middle of a turn. So a

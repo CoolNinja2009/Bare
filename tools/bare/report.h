@@ -5,6 +5,7 @@
 typedef struct BareReport {
     char *text;        /* the whole file; NULL: there is none */
     bool  begun, done;
+    bool  over;        /* the app may end: all that is left is expect exit, if anything */
     int   running;     /* the command that was started and has no result; 0 = none */
     int   failed;      /* commands that failed */
 } BareReport;

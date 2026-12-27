@@ -9,6 +9,9 @@
 #include "aim.h"
 #include "check.h"
 #include "clock.h"
+#include "desk.h"
+#include "paths.h"
+#include "picture.h"
 #include "bare.h"
 #include "../backend/headless/headless.h"
 #include "../core/internal.h"
@@ -17,42 +20,14 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
-#include <direct.h>
 #include <signal.h>
-#else
-#include <sys/stat.h>
 #endif
 #if defined(_MSC_VER) && defined(_DEBUG)
 #include <crtdbg.h>
 #endif
 
-#define STB_IMAGE_WRITE_IMPLEMENTATION
-#define STB_IMAGE_WRITE_STATIC   /* the app may have its own */
-#define STBI_WRITE_NO_STDIO
-#if defined(_MSC_VER)
-#  pragma warning(push, 0)
-#  pragma warning(disable : 4505)
-#elif defined(__GNUC__)
-#  pragma GCC diagnostic push
-#  pragma GCC diagnostic ignored "-Wunused-function"
-#endif
-#include "stb_image_write.h"
-#if defined(_MSC_VER)
-#  pragma warning(pop)
-#elif defined(__GNUC__)
-#  pragma GCC diagnostic pop
-#endif
-
 #define SETTLE_FRAMES 300   /* 5 s of the virtual clock */
 #define LOAD_S        5.0   /* real seconds for pictures and videos */
-
-#ifdef _WIN32
-typedef wchar_t PathChar;   /* getenv and fopen can't have every name */
-#define PATH_MAX_ 1024
-#else
-typedef char PathChar;
-#define PATH_MAX_ 4096
-#endif
 
 enum { SETTLE, ACT, PICTURE, RELEASE };
 
@@ -61,7 +36,7 @@ enum { SETTLE, ACT, PICTURE, RELEASE };
 static struct {
     bool   on, begun, done;
     FILE  *report;
-    PathChar path[PATH_MAX_];
+    char   path[BARE_PATH_BYTES];
     BareScript script;
     bool   readable;         /* the script could be read */
     int    at;               /* the command, from 0 */
@@ -72,8 +47,9 @@ static struct {
     double load_end;         /* bare__clock; 0: nothing was loading yet */
     bool   gave_up;          /* something was still loading then */
     bool   said_animating, said_loading;
+    bool   over;             /* `over` was written */
     bool   tree, numbered;   /* of BARE_TEST_OPTIONS */
-    PathChar picture[PATH_MAX_];
+    char   picture[BARE_PATH_BYTES];   /* how the paths of pictures start */
     bool   has_picture;
     const BareTarget *near_to;   /* bare__test_near */
     int    near_but;
@@ -230,57 +206,35 @@ static void end_script(void) {
     t.done = true;
 }
 
-static void put_png(void *file, void *data, int size) {
-    if (fwrite(data, 1, (size_t)size, file) != (size_t)size) t.has_picture = false;
-}
-
-static FILE *open_path(const PathChar *path, const char *mode);
-
 /* Of the last drawn frame of the window that commands are for. The path is told as the tool's user would write it: bare-test/form-4.png */
 static void save_picture(void) {
-    if (!t.has_picture) { bare__test_line("  picture  none: the path of the current folder is unknown or too long"); return; }
-    static PathChar path[PATH_MAX_ + 32];
-    static char shown[PATH_MAX_ * 3];
-    int w = 0, h = 0, n = 0, folder = 0, from = 0;
+    static char path[BARE_PATH_BYTES + 32];
     void *window = bare__aim_window();
-    const uint32_t *px = window ? bare__headless_pixels(window, &w, &h) : NULL;
-    if (!px) { bare__test_line("  picture  none: %s", window ? "the window wasn't drawn" : "no window is open"); return; }
+    if (!t.has_picture) { bare__test_line("  picture  none: the path of the current folder is unknown or too long"); return; }
+    if (!window) { bare__test_line("  picture  none: %s", bare__aim_no_window_short()); return; }
+    snprintf(path, sizeof path, "%s%d.png", t.picture, !t.running ? 0 : t.numbered ? t.at + 1 : t.script.at[t.at].line);
+    const char *shown = bare__path_name(path);
+    if (shown > path) for (shown--; shown > path && shown[-1] != '/' && shown[-1] != '\\'; shown--) {}   /* with its folder */
+    const char *why = bare__picture_save(window, path);
+    if (!why) bare__test_line("  picture  %s%s", shown, bare__picture_mark());
+    else bare__test_line("  picture  none: %s%s%s", why, strcmp(why, "can't write") ? "" : " ", strcmp(why, "can't write") ? "" : shown);
+}
 
-    for (; t.picture[n]; n++) {
-        path[n] = t.picture[n];
-        if (path[n] == '/' || path[n] == '\\') from = folder ? folder + 1 : 0, folder = n;
+/* What the target t would be in another window. */
+static void say_elsewhere(const BareTarget *target) {
+    void *w, *here = bare__aim_window();
+    for (int i = 0; (w = bare__headless_window(i)) != NULL; i++) {
+        int found;
+        if (w == here || !bare__headless_shown(w) || !bare__window_ctx(w)) continue;
+        BareSeenList l = bare__inspect(bare__window_ctx(w), false);
+        if (bare__find(&l, target, &found, 1))
+            bare__test_line("  window   %s has it: write window %s before this line", bare__aim_title(w), bare__aim_title(w));
     }
-    path[folder] = 0;
-#ifdef _WIN32
-    _wmkdir(path);
-#else
-    mkdir(path, 0777);
-#endif
-    path[folder] = t.picture[folder];
-    char number[32];
-    snprintf(number, sizeof number, "%d.png", !t.running ? 0 : t.numbered ? t.at + 1 : t.script.at[t.at].line);
-    for (int i = 0; i == 0 || number[i - 1]; i++) path[n + i] = (PathChar)number[i];
-#ifdef _WIN32
-    if (!WideCharToMultiByte(CP_UTF8, 0, path + from, -1, shown, sizeof shown, NULL, NULL)) shown[0] = 0;
-#else
-    snprintf(shown, sizeof shown, "%s", path + from);
-#endif
-
-    unsigned char *rgb = malloc((size_t)w * (size_t)h * 3);
-    FILE *f = rgb ? open_path(path, "wb") : NULL;
-    for (size_t i = 0; f && i < (size_t)w * (size_t)h; i++) {
-        rgb[i * 3] = (unsigned char)(px[i] >> 16), rgb[i * 3 + 1] = (unsigned char)(px[i] >> 8), rgb[i * 3 + 2] = (unsigned char)px[i];
-    }
-    bool ok = f && stbi_write_png_to_func(put_png, f, w, h, 3, rgb, w * 3) && t.has_picture;
-    if (f && fclose(f)) ok = false;
-    free(rgb);
-    if (!ok) bare__test_line("  picture  none: can't write %s", shown);
-    else bare__test_line("  picture  %s%s", shown, bare__headless_used_canvas() ? "   ! canvases are only marked in it: the CPU can't draw them" : "");
 }
 
 /* After the reason of a failure, all that may explain it. */
 static void explain(void) {
-    if (t.running && t.at > 0) bare__test_line("  after    %s", t.script.at[t.at - 1].source);
+    if (t.running && t.at > 0 && t.script.at[t.at].kind != BARE_CMD_ANSWER) bare__test_line("  after    %s", t.script.at[t.at - 1].source);
     void *w = t.near_to ? bare__aim_window() : NULL;
     if (w) {
         static char line[BARE_SEEN_LINE], mark[BARE_SEEN_LINE + 100];
@@ -293,8 +247,40 @@ static void explain(void) {
             bare__test_line("  near     %s%s", line, mark);
         }
     }
+    if (w) say_elsewhere(t.near_to);
     t.near_to = NULL;
     tell_mistakes(false);
+}
+
+/* All commands have done their part, or only expect exit is left: the app may end now, if that is what the script wants. */
+static bool may_end(void) {
+    int left = t.script.count - t.at;
+    if (t.running && (t.acted || bare__act_sent())) left--;
+    if (left > 0 && t.script.at[t.script.count - 1].kind == BARE_CMD_EXPECT_EXIT) left--;
+    return left == 0;
+}
+
+/* An answer that nobody asked for: the failure is that of its own line. */
+static void blame_answer(int i) {
+    const BareCommand *c = &t.script.at[i];
+    t.at = i;
+    t.running = true;
+    bare__test_line("start %d %d %s", i + 1, c->line, c->source);
+    bare__desk_say_unused();
+}
+
+/* An app whose last command closes it gets no turn after that. exit() comes here too. */
+static void at_exit(void) {
+    if (!t.on || t.done || !t.readable || !t.begun) return;
+    if (!t.report) t.report = bare__path_open(t.path, "ab");
+    bool end = may_end();
+    int i = bare__desk_unused();
+    if (any_mistake()) tell_mistakes(true);
+    else if (bare__headless_unanswered() && i < 0) bare__desk_say_dialog(true);
+    else if (bare__headless_unanswered()) bare__test_fail("the app ended while its file dialog was open");
+    else if (end && i >= 0) blame_answer(i);
+    if (end && !t.over) bare__test_line("over");
+    bare__test_quit();
 }
 
 static bool release(BareActEvents *e) {
@@ -324,17 +310,35 @@ static bool go_on(double wait, BareActEvents *e) {
         tell_mistakes(true);
         return failed(false, e);
     }
+    bool next_answers = !t.running && t.at < t.script.count && t.script.at[t.at].kind == BARE_CMD_ANSWER;
+    switch (bare__desk_dialogs(t.running, next_answers || (t.running && t.script.at[t.at].kind == BARE_CMD_ANSWER && !t.acted), e)) {
+    case BARE_DESK_FRAME:
+        if (t.state == SETTLE) settle_again();
+        return true;
+    case BARE_DESK_FAILED: return failed(false, e);
+    case BARE_DESK_QUIET: break;
+    }
     if (t.state == SETTLE) {
         if (!settled(wait, e)) return true;
         t.state = ACT;
         if (t.acted) { bare__test_line("ok %d", ++t.at); t.running = t.acted = false; }
-        if (t.at == t.script.count) { end_script(); return true; }
+        if (t.at == t.script.count) {
+            int i = bare__desk_unused();
+            if (i >= 0) { blame_answer(i); return failed(false, e); }
+            end_script();
+            return true;
+        }
     }
     if (!t.running) {
         const BareCommand *c = &t.script.at[t.at];
         bare__test_line("start %d %d %s", t.at + 1, c->line, c->source);
         bare__act_begin(c);
         t.running = true;
+        bool any_window = c->kind == BARE_CMD_WINDOW || c->kind == BARE_CMD_ANSWER || c->kind == BARE_CMD_WAIT || c->kind == BARE_CMD_EXPECT_EXIT;
+        if (!any_window && bare__aim_picked_closed()) {
+            bare__aim_no_window();
+            return failed(false, e);
+        }
     }
     switch (bare__act(wait, e)) {
     case BARE_ACT_FRAME: return true;
@@ -358,6 +362,10 @@ static int turn(void *user, double wait, BareEvent *out, void **windows, int max
     if (t.begun && !t.done && t.readable) bare__check_watch(t.at);
     t.begun = true;
     if (!t.done && t.report && t.readable) while (!go_on(wait, &e)) {}
+    if (!t.done && !t.over && t.report && t.readable && may_end() && bare__desk_unused() < 0 && !bare__headless_unanswered() && !any_mistake()) {
+        t.over = true;   /* now, as an app can end without at_exit */
+        bare__test_line("over");
+    }
     if (t.done || !t.report || !t.readable) bare_quit_loop();   /* also when the app opens another window after this one */
     return e.count;
 }
@@ -388,35 +396,10 @@ static BareHeadlessOptions read_options(const char *s, bool *all) {
     return o;
 }
 
-/* A path in the environment. */
-static bool get_path(const char *name, PathChar *out) {
-#ifdef _WIN32
-    wchar_t wide[64];
-    int i = 0;
-    do wide[i] = (wchar_t)name[i]; while (name[i++]);
-    DWORD n = GetEnvironmentVariableW(wide, out, PATH_MAX_);
-    return n > 0 && n < PATH_MAX_;
-#else
-    const char *path = getenv(name);
-    if (!path || !*path || strlen(path) >= PATH_MAX_) return false;
-    strcpy(out, path);
-    return true;
-#endif
-}
-
-static FILE *open_path(const PathChar *path, const char *mode) {
-#ifdef _WIN32
-    wchar_t wide[4] = { (wchar_t)mode[0], (wchar_t)mode[1] };
-    return _wfopen(path, wide);
-#else
-    return fopen(path, mode);
-#endif
-}
-
 /* Takes the report's name out of the environment: a Bare app that this one starts is hidden too, but must not write its own `done`
  * into this report. */
 static bool take_path(void) {
-    if (!get_path("BARE_TEST_REPORT", t.path)) return false;
+    if (!bare__path_env("BARE_TEST_REPORT", t.path, sizeof t.path)) return false;
 #ifdef _WIN32
     SetEnvironmentVariableW(L"BARE_TEST_REPORT", NULL);
 #else
@@ -427,8 +410,8 @@ static bool take_path(void) {
 
 /* The tool has read it before, so a mistake in it is one of the tool and this app. Then there is no `done`, and nothing passes. */
 static bool read_script(void) {
-    static PathChar path[PATH_MAX_];
-    FILE *f = get_path("BARE_TEST", path) ? open_path(path, "rb") : NULL;
+    static char path[BARE_PATH_BYTES];
+    FILE *f = bare__path_env("BARE_TEST", path, sizeof path) ? bare__path_open(path, "rb") : NULL;
     char *text = f ? malloc(BARE_SCRIPT_BYTES + 1) : NULL;
     size_t n = text ? fread(text, 1, BARE_SCRIPT_BYTES + 1, f) : 0;
     bool ok = text && !ferror(f) && bare__script_parse(text, n, false, &t.script);
@@ -465,21 +448,26 @@ void bare__test_start(void) {
     if (take_path()) {
         bare__test_quit();
         bare__script_free(&t.script);
-        t.on = true, t.begun = t.done = t.running = t.acted = t.gave_up = t.said_animating = t.said_loading = false, t.at = 0;
+        static bool listens;
+        if (!listens) listens = !atexit(at_exit);
+        t.on = true, t.over = t.begun = t.done = t.running = t.acted = t.gave_up = t.said_animating = t.said_loading = false, t.at = 0;
         settle_again();
         t.tree = t.numbered = false, t.said_count = 0, t.near_to = NULL;
         memset(t.wrong, 0, sizeof t.wrong);
-        t.has_picture = get_path("BARE_TEST_PICTURE", t.picture);
+        t.has_picture = bare__path_env("BARE_TEST_PICTURE", t.picture, sizeof t.picture);
+        bare__path_start();
+        bare__aim_pick(NULL, -1);
         t.readable = read_script();
         bool all = false;
         BareHeadlessOptions o = read_options(getenv("BARE_TEST_OPTIONS"), &all);
         bare__check_script(&t.script, all);
+        bare__desk_script(&t.script);
         bare__headless_options(&o);
         bare__headless_drive(turn, NULL);
         no_dialogs();
     }
     if (!t.on || t.report || t.done) return;   /* an app can quit and open a window again: the same test goes on */
-    t.report = open_path(t.path, "ab");
+    t.report = bare__path_open(t.path, "ab");
     if (!t.report) fprintf(stderr, "bare: BARE_TEST_REPORT: can't write the report\n");
 }
 

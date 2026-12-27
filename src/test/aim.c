@@ -9,17 +9,73 @@
 #include <string.h>
 
 #define STILL_FRAMES 300    /* 5 s of the virtual clock for something to stop moving */
+#define QUOTED       1100   /* a title of 255 bytes, each as \xNN */
 #define MATCHES      5      /* so many are printed */
 
 /* ---- windows ------------------------------------------------------------------ */
 
+static struct { void *window; int command; char title[256]; } picked = { NULL, -1, "" };
+
+/* A user sees it, and it has had a frame. */
+static bool usable(const void *w) {
+    const BareContext *ctx = w && bare__headless_shown(w) ? bare__window_ctx((void *)w) : NULL;
+    return ctx && ctx->hit_count > 0;
+}
+
+static void keep_title(void) {
+    const char *title = bare__window_title(picked.window);
+    if (title) snprintf(picked.title, sizeof picked.title, "%s", title);
+}
+
+void bare__aim_pick(void *window, int command) {
+    picked.window = window;
+    picked.command = command;
+    keep_title();
+}
+
+int bare__aim_picked_by(void) { return picked.command; }
+
 void *bare__aim_window(void) {
     void *w;
-    for (int i = 0; (w = bare__headless_window(i)) != NULL; i++) {
-        const BareContext *ctx = bare__window_ctx(w);
-        if (ctx && ctx->hit_count > 0) return w;
+    if (picked.window) {
+        keep_title();   /* the one that a message names when it is gone */
+        return bare__aim_open(picked.window) && usable(picked.window) ? picked.window : NULL;
     }
+    if (usable(w = bare__window_main())) return w;
+    for (int i = 0; (w = bare__headless_window(i)) != NULL; i++) if (usable(w)) return w;
     return NULL;
+}
+
+const char *bare__aim_title(void *window) {
+    static char text[2][QUOTED];
+    static int at;
+    const char *title = bare__window_title(window);
+    at = !at;
+    bare__quote(title ? title : "", text[at], QUOTED);
+    return text[at];
+}
+
+bool bare__aim_picked_closed(void) { return picked.window && !bare__aim_open(picked.window); }
+
+const char *bare__aim_no_window_short(void) {
+    if (picked.window) return bare__aim_picked_closed() ? "the window closed" : "the window is hidden";
+    return bare__headless_window(0) ? "no window is on the screen" : "no window is open";
+}
+
+void bare__aim_list_windows(void) {
+    void *w;
+    for (int i = 0; (w = bare__headless_window(i)) != NULL; i++)
+        bare__test_line("  open     %s%s", bare__aim_title(w), bare__headless_shown(w) ? "" : "   ! hidden");
+}
+
+bool bare__aim_no_window(void) {
+    char title[QUOTED];
+    bare__quote(picked.title, title, sizeof title);
+    if (picked.window) bare__test_fail("the window %s %s: pick another with window \"title\"", title,
+                                       bare__aim_picked_closed() ? "closed" : "is hidden now");
+    else bare__test_fail("%s", bare__aim_no_window_short());
+    bare__aim_list_windows();
+    return false;
 }
 
 bool bare__aim_open(const void *window) {
@@ -78,7 +134,7 @@ bool bare__aim_find(const BareTarget *t, bool seen, BareHold lost, void **window
     int at[MATCHES];
     char mark[BARE_SEEN_LINE + 100];
     *window = bare__aim_window();
-    if (!*window) { bare__test_fail("no window is open"); return false; }
+    if (!*window) return bare__aim_no_window();
     BareContext *ctx = bare__window_ctx(*window);
     *l = bare__inspect(ctx, false);
     int n = bare__pick(ctx, l, t, seen, at, MATCHES);
@@ -219,7 +275,17 @@ static void take(BareSpot *s, const BareSeenList *l, int i, BareVec2 at) {
 BareActResult bare__aim(BareSpot *s) {
     BareSeenList l;
     int i, top;
+    if (s->window && !bare__aim_open(s->window)) {   /* not on in another window, which can have the same IDs */
+        bare__test_fail(s->id ? "the window closed when the mouse was on it" : "the window closed");
+        bare__aim_list_windows();
+        return BARE_ACT_FAILED;
+    }
     s->window = bare__aim_window();
+    if (!s->window) { bare__aim_no_window(); return BARE_ACT_FAILED; }
+    if (bare__headless_flags(s->window) & BARE_WINDOW_CLICK_THROUGH) {
+        bare__test_fail("the mouse goes through this window: it is .click_through");
+        return BARE_ACT_FAILED;
+    }
     l = bare__inspect(bare__window_ctx(s->window), false);
     if ((i = known(s, &l)) < 0 && !bare__aim_find(s->target, false, s->lost, &s->window, &l, &i)) return BARE_ACT_FAILED;
     BareContext *ctx = bare__window_ctx(s->window);

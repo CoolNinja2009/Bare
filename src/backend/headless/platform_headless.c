@@ -14,13 +14,22 @@
 #define MONITOR_H BARE_HEADLESS_H
 #define FRAME_S   (1.0 / 60)
 
+typedef struct Dialog {
+    struct Dialog *next;
+    BareHeadlessDialog ask;
+    bool  answered;              /* its BARE_EVENT_FILE_CHOSEN is due */
+    char *path;                  /* NULL: cancelled */
+} Dialog;
+
+typedef struct Answer { struct Answer *next; char *path; } Answer;
+
 typedef struct Window {
     struct Window *next;
     int  x, y, w, h;             /* physical pixels */
     int  old[4];                 /* x, y, w, h from before it was maximized */
     int  min_w, min_h;
     bool maximized, shown, no_focus;
-    bool wants_focus;            /* asked for while hidden: bare_window_show comes a frame before the window */
+    unsigned flags;              /* BARE_WINDOW_* */
     unsigned shown_at;           /* h.shows when it was last shown */
     bool resized;                /* its BARE_EVENT_RESIZE is due */
 } Window;
@@ -42,6 +51,12 @@ static struct {
     Window *focused, *told;      /* who has the keyboard, and who the app thinks has it */
     unsigned shows;              /* counts show_window */
     char   *clipboard;
+    Dialog *dialogs;             /* oldest first */
+    bool    left_open;           /* the app quit with a dialog open. It stays until the next app */
+    Answer *answers;             /* for dialogs that aren't there yet */
+    char   *chosen;              /* the last answer's path: the event has it until the next poll */
+    /* and this is never emptied: the address of a closed window doesn't become another one's */
+    Window *closed;
 } h;
 
 static void get_ready(void) {
@@ -117,6 +132,63 @@ bool bare__headless_rest(double seconds) {
     return woken;
 }
 
+/* ---- file dialogs -------------------------------------------------------------- */
+
+static char *copy_text(const char *s) {
+    char *copy = s ? malloc(strlen(s) + 1) : NULL;
+    return copy ? strcpy(copy, s) : NULL;
+}
+
+static Dialog *open_dialog(void) {
+    Dialog *d = h.dialogs;
+    while (d && d->answered) d = d->next;
+    return d;
+}
+
+const BareHeadlessDialog *bare__headless_dialog(void) { const Dialog *d = open_dialog(); return d ? &d->ask : NULL; }
+bool bare__headless_unanswered(void) { return h.left_open || open_dialog() != NULL; }
+
+static void give(Dialog *d, char *path) { d->path = path, d->answered = true; }
+
+void bare__headless_answer(const char *path) {
+    char *copy = copy_text(path);
+    Dialog *d = open_dialog();
+    if (d) { give(d, copy); return; }
+    Answer *a = calloc(1, sizeof *a), **end = &h.answers;
+    if (!a) { free(copy); return; }
+    a->path = copy;
+    while (*end) end = &(*end)->next;
+    *end = a;
+}
+
+static void file_dialog(void *self, uint64_t request, int kind, const char *filters, const char *path) {
+    (void)path;   /* where it starts: the answer says where it ended */
+    Dialog *d = calloc(1, sizeof *d), **end = &h.dialogs;
+    if (!d) return;
+    d->ask.window = self, d->ask.request = request, d->ask.kind = kind;
+    size_t n = filters ? strlen(filters) : 0;
+    if (n >= sizeof d->ask.filters) n = sizeof d->ask.filters - 1;
+    if (n) memcpy(d->ask.filters, filters, n);
+    while (*end) end = &(*end)->next;
+    *end = d;
+    Answer *a = h.answers;
+    if (!a) return;
+    h.answers = a->next;
+    give(d, a->path);
+    free(a);
+}
+
+/* window NULL: all of them. A window takes its dialogs along. */
+static void drop_dialogs(const void *window) {
+    for (Dialog **at = &h.dialogs; *at;) {
+        Dialog *d = *at;
+        if (window && d->ask.window != window) { at = &d->next; continue; }
+        *at = d->next;
+        free(d->path);
+        free(d);
+    }
+}
+
 /* ---- events ------------------------------------------------------------------ */
 
 static int put(BareEvent *out, void **windows, int n, Window *w, BareEventKind kind) {
@@ -125,6 +197,31 @@ static int put(BareEvent *out, void **windows, int n, Window *w, BareEventKind k
     out[n].time = h.clock;
     windows[n] = w;
     return n + 1;
+}
+
+/* One window loses the keyboard before the other gets it. */
+static int tell_focus(BareEvent *out, void **windows, int n, int max) {
+    Window *now = open_dialog() ? NULL : h.focused;   /* the dialog has it */
+    if (h.told == now || n + 2 > max) return n;
+    if (h.told) n = put(out, windows, n, h.told, BARE_EVENT_FOCUS);
+    if (now) {
+        n = put(out, windows, n, now, BARE_EVENT_FOCUS);
+        out[n - 1].as.focused = true;
+    }
+    h.told = now;
+    return n;
+}
+
+/* After its window got the keyboard back. One for each call: the event keeps the path until the next. */
+static int tell_answer(BareEvent *out, void **windows, int n, int max) {
+    Dialog *d = h.dialogs;
+    if (!d || !d->answered || n >= max) return n;
+    n = put(out, windows, n, d->ask.window, BARE_EVENT_FILE_CHOSEN);
+    out[n - 1].as.file.request = d->ask.request;
+    out[n - 1].as.file.path = h.chosen = d->path;
+    h.dialogs = d->next;
+    free(d);
+    return n;
 }
 
 /* The platform's own events. What does not fit waits for the next call. */
@@ -136,14 +233,7 @@ static int take(BareEvent *out, void **windows, int max) {
     h.woken = false;
     unlock(&h.lock);
     if (woken) n = put(out, windows, n, NULL, BARE_EVENT_EXPOSE);   /* bare.c drops BARE_EVENT_NONE */
-    if (h.told != h.focused && n + 2 <= max) {
-        if (h.told) n = put(out, windows, n, h.told, BARE_EVENT_FOCUS);
-        if (h.focused) {
-            n = put(out, windows, n, h.focused, BARE_EVENT_FOCUS);
-            out[n - 1].as.focused = true;
-        }
-        h.told = h.focused;
-    }
+    n = tell_focus(out, windows, n, max);
     for (Window *w = h.windows; w && n < max; w = w->next) {
         if (!w->resized) continue;
         w->resized = false;
@@ -160,8 +250,10 @@ static int collect(BareEvent *out, void **windows, int max, double wait) {
     if (h.turn) {
         int more = h.turn(h.user, n ? 0 : wait, out + n, windows + n, max - n);
         n += more > 0 ? more : 0;
-        return n + take(out + n, windows + n, max - n);   /* a wake that ended the driver's rest */
+        n += take(out + n, windows + n, max - n);   /* a wake that ended the driver's rest */
+        return tell_answer(out, windows, n, max);
     }
+    n = tell_answer(out, windows, n, max);
     if (wait > 0 && !n) h.clock += wait;
     while (wait < 0 && !n) {
         bare__headless_rest(60);
@@ -172,6 +264,8 @@ static int collect(BareEvent *out, void **windows, int max, double wait) {
 
 static int poll_events(BareEvent *out, void **windows, int max, double wait) {
     if (max <= 0) return 0;
+    free(h.chosen);
+    h.chosen = NULL;
     int n = collect(out, windows, max, wait);
     /* A real frame always takes time, and apps divide by bare_dt(). */
     if (h.clock == h.polled) h.clock += FRAME_S;
@@ -222,6 +316,8 @@ static void *open_window(int width, int height, const char *title, unsigned flag
     if (asked && h.options.width > 0) width = h.options.width;
     if (asked && h.options.height > 0) height = h.options.height;
     h.opened = true;
+    h.left_open = false;
+    w->flags = flags;
     w->no_focus = (flags & BARE_WINDOW_NO_FOCUS) != 0;
     set_centered(w, to_physical(width), to_physical(height));
     if ((flags & BARE_WINDOW_MAXIMIZED) && !asked) maximize(w);
@@ -235,16 +331,14 @@ static void *open_window(int width, int height, const char *title, unsigned flag
 static void focus(void *self) {
     Window *w = self;
     if (w->no_focus) return;
-    if (w->shown) h.focused = w;
-    else w->wants_focus = true;
+    if (w->shown) h.focused = w;   /* one that isn't yet gets it when it shows */
 }
 
 static void show_window(void *self) {
     Window *w = self;
     w->shown = true;
     w->shown_at = ++h.shows;
-    if (w->wants_focus || !h.focused) focus(w);
-    w->wants_focus = false;
+    focus(w);   /* as on a desktop: a window that opens is the one that is used next */
 }
 
 /* The keyboard goes to the window that was shown last, as on a desktop. */
@@ -263,11 +357,23 @@ static void close_window(void *self) {
     if (h.told == w) h.told = NULL;
     for (Window **at = &h.windows; *at; at = &(*at)->next)
         if (*at == w) { *at = w->next; break; }
-    free(w);
+    drop_dialogs(w);
+    w->next = h.closed;
+    h.closed = w;
 }
 
 static void quit(void) {
+    h.left_open = open_dialog() != NULL;
     while (h.windows) close_window(h.windows);
+    drop_dialogs(NULL);
+    while (h.answers) {
+        Answer *a = h.answers;
+        h.answers = a->next;
+        free(a->path);
+        free(a);
+    }
+    free(h.chosen);
+    h.chosen = NULL;
     free(h.clipboard);
     h.clipboard = NULL;
     h.opened = false;
@@ -296,6 +402,11 @@ static void set_min_size(void *self, int width, int height) {
     set_window_size(w, w->w, w->h);
 }
 
+static void click_through(void *self, bool on) {
+    Window *w = self;
+    w->flags = on ? w->flags | BARE_WINDOW_CLICK_THROUGH : w->flags & ~(unsigned)BARE_WINDOW_CLICK_THROUGH;
+}
+
 static void rect(void *self, int *x, int *y, int *width, int *height) {
     const Window *w = self;
     *x = w->x, *y = w->y, *width = w->w, *height = w->h;
@@ -315,6 +426,33 @@ static int monitors(BareMonitorInfo *out, int max) {
     return 1;
 }
 
+/* ---- what a user does with them ------------------------------------------------ */
+
+bool bare__headless_shown(const void *window) {
+    for (const Window *w = h.windows; w; w = w->next) if (w == window) return w->shown;
+    return false;
+}
+
+unsigned bare__headless_flags(const void *window) { return ((const Window *)window)->flags; }
+void *bare__headless_focused(void) { return h.told; }
+
+int bare__headless_focus(void *window, BareEvent *out, void **windows, int max) {
+    focus(window);
+    return tell_focus(out, windows, 0, max);
+}
+
+void bare__headless_resize(void *window, int width, int height) {
+    Window *w = window;
+    w->maximized = false;
+    set_window_size(w, to_physical(width), to_physical(height));
+}
+
+void bare__headless_size(const void *window, int *width, int *height, int *min_w, int *min_h) {
+    const Window *w = window;
+    *width = (int)lroundf((float)w->w / scale()), *height = (int)lroundf((float)w->h / scale());
+    *min_w = (int)lroundf((float)w->min_w / scale()), *min_h = (int)lroundf((float)w->min_h / scale());
+}
+
 /* ---- the rest ---------------------------------------------------------------- */
 
 static void set_cursor(void *self, BareCursor cursor) { (void)self, (void)cursor; }
@@ -331,7 +469,7 @@ static void clipboard_set(void *self, const char *text) {
     h.clipboard = copy;
 }
 
-/* What is missing here is optional for bare.c: no native window, no dialogs, nothing behind the window, no pace. */
+/* What is missing here is optional for bare.c: no native window, nothing behind the window, no pace. */
 BarePlatform bare__headless_platform(void) {
     get_ready();
     BarePlatform p = {
@@ -348,11 +486,13 @@ BarePlatform bare__headless_platform(void) {
         .set_title = set_title,
         .clipboard_get = clipboard_get,
         .clipboard_set = clipboard_set,
+        .file_dialog = file_dialog,
         .maximize = maximize,
         .maximized = maximized,
         .set_size = set_size,
         .set_min_size = set_min_size,
         .monitors = monitors,
+        .click_through = click_through,
         .rect = rect,
         .set_rect = set_rect,
         .focus = focus,

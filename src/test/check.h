@@ -1,4 +1,4 @@
-/* check.h: does the commands of a script that look at the app: expect and tree (check.c). run.c tells it of every frame. */
+/* check.h: does the commands of a script that look at the app: expect, expect exit and tree (check.c). run.c tells it of every frame. */
 #pragma once
 #include "act.h"
 

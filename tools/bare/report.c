@@ -29,6 +29,7 @@ BareReport bare_report_parse(char *text) {
     while (at && !r.done && (s = next_line(&at, &n))) {
         if (is(s, n, "begin")) r.begun = true;
         else if (is(s, n, "done")) r.done = true;
+        else if (is(s, n, "over")) r.over = true;
         else if (!strncmp(s, "start ", 6)) r.running = atoi(s + 6);
         else if (!strncmp(s, "ok ", 3)) r.running = 0;
         else if (!strncmp(s, "fail ", 5)) r.running = 0, r.failed++;

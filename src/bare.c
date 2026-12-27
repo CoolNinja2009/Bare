@@ -150,6 +150,8 @@ static Win *find_self(const void *self) {
 }
 BareContext *bare__window_ctx(void *platform_self) { const Win *w = find_self(platform_self); return w ? w->ctx : NULL; }
 const char *bare__window_title(void *platform_self) { const Win *w = find_self(platform_self); return w ? w->title : NULL; }
+void *bare__window_main(void) { return app.main ? app.main->platform.self : NULL; }
+int bare__window_drops(void *platform_self) { const Win *w = find_self(platform_self); return w ? w->drops : 0; }
 static void keep_title(Win *w, const char *title) { snprintf(w->title, sizeof w->title, "%s", title ? title : ""); }
 
 /* Screen readers: what they asked for goes in before the frame, the new tree out after it. */
@@ -362,7 +364,7 @@ static Win *window_make(const BareWindowOptions *o, bool is_main) {
     }
     Win *w = calloc(1, sizeof *w);
     if (!w) return NULL;
-    keep_title(w, o->title);
+    keep_title(w, o->title ? o->title : "Bare");   /* as the platform names it */
     float width = o->width > 0 ? (float)o->width : 1280, height = o->height > 0 ? (float)o->height : 800;
     unsigned flags = (o->transparent ? BARE_WINDOW_TRANSPARENT : 0) | (o->frameless ? BARE_WINDOW_FRAMELESS : 0) |
                      (o->topmost ? BARE_WINDOW_TOPMOST : 0) | (o->no_focus ? BARE_WINDOW_NO_FOCUS : 0) |

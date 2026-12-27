@@ -85,6 +85,12 @@ static void quoted(Out *o, const char *s) {
     put(o, "\"", 1);
 }
 
+void bare__quote(const char *s, char *out, size_t size) {
+    Out o = { out, 0, size - 1, false };
+    quoted(&o, s);
+    out[o.len] = 0;
+}
+
 static void print_id(Out *o, const char *id) {   /* "#room[1]" */
     bool plain = true;
     for (const char *c = id + 1; *c; c++)
