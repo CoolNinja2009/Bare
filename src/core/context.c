@@ -83,6 +83,7 @@ static void shared_release(BareContext *ctx) {
     if (--s->refs > 0) return;   /* what this window queued goes to the renderer with another window's frame */
     bare__fonts_free(ctx);
     bare__gpu_free(ctx);
+    bare__id_names_free(s);
     bare__free(&s->alloc, s->binds, sizeof *s->binds * (size_t)s->bind_cap);
     BareAllocator alloc = s->alloc;
     bare__free(&alloc, s, sizeof *s);
@@ -100,6 +101,7 @@ void bare_ctx_destroy(BareContext *ctx) {
     bare__text_free(ctx);
     bare__focus_free(ctx);
     bare__a11y_free(ctx);
+    bare__inspect_free(ctx);
     bare__free(&ctx->alloc, ctx->elems, (size_t)ctx->elem_cap * sizeof *ctx->elems);
     bare__free(&ctx->alloc, ctx->cmds, (size_t)ctx->cmd_cap * sizeof *ctx->cmds);
     bare__free(&ctx->alloc, ctx->hits, (size_t)ctx->hit_cap * sizeof *ctx->hits);

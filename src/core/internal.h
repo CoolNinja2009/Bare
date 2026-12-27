@@ -60,6 +60,7 @@ void  bare__arena_free(BareArena *arena);
 uint64_t bare__hash_bytes(uint64_t h, const void *data, size_t size);
 uint64_t bare__hash_str(uint64_t h, const char *s);
 uint64_t bare__hash_u64(uint64_t h, uint64_t v);
+BareId   bare__id_of(const char *name, bool has_index, uint32_t index);   /* bare_id or bare_id_index, not remembered */
 
 /* Per-frame map in the frame arena: key (never 0) -> int32. */
 typedef struct BareMap {
@@ -446,6 +447,7 @@ typedef struct BareShared {
     BareTheme     theme;            /* the current theme (style.c) */
     BareKeyBinding *binds; int bind_count, bind_cap;   /* NULL until first used: the defaults */
     bool          mac_keys;
+    struct BareIdNames *id_names;   /* inspect.c: the names behind the IDs, for a test to print. NULL: no test looks */
 } BareShared;
 
 struct BareContext {
@@ -557,6 +559,8 @@ struct BareContext {
     struct BareA11yBuf *a11y[2];     /* built alternately; [a11y_cur] is the newest */
     int           a11y_cur;
     bool          a11y_listening;    /* a bridge reads the trees: copy names as they're declared */
+    bool          names_kept;        /* they were copied through this whole frame (inspect.c) */
+    struct BareInspect *inspect;     /* the list a test reads (inspect.c); NULL until asked for */
 
     BareLogFn     log;
     void         *log_user;
@@ -565,6 +569,28 @@ struct BareContext {
 void bare__a11y_frame_end(BareContext *ctx);
 void bare__a11y_keep(BareContext *ctx, BareA11y *a);    /* its strings copied into the frame arena */   /* actions are done: forget them */
 void bare__a11y_free(BareContext *ctx);
+
+/* A tree and the memory it lives in. Who reads one has buffers of its own, so nobody takes another's events. */
+typedef struct BareA11yBuf {
+    BareA11yTree   tree;
+    BareA11yNode  *nodes;   int node_cap;
+    char          *str;     int str_len, str_cap;
+    BareA11yEvent *events;  int event_cap;
+    int32_t       *map;     int map_cap;          /* id -> node + 1, open addressing */
+} BareA11yBuf;
+/* The last frame's nodes into b, without events and map. elem_of (elem_count of them, or NULL) gets each node's element.
+ * false: out of memory, b's tree isn't one. */
+bool bare__a11y_build(BareContext *ctx, BareA11yBuf *b, BareArena *scratch, int32_t *elem_of);
+void bare__a11y_buf_free(BareContext *ctx, BareA11yBuf *b);
+/* Where each element's descendants end: they follow it in pre-order. NULL: out of memory. */
+int32_t *bare__subtree_ends(const BareContext *ctx, BareArena *scratch);
+/* The text of the elements from .. to - 1 as one name in b->str, skipping those with a role and what's in them. Its offset. */
+int bare__a11y_gather(BareContext *ctx, BareA11yBuf *b, BareArena *scratch, const int32_t *end, int from, int to);
+
+/* inspect.c (its interface for tests is inspect.h) */
+void bare__id_remember(BareContext *ctx, BareId id, const char *name, bool has_index, uint32_t index);
+void bare__id_names_free(BareShared *s);
+void bare__inspect_free(BareContext *ctx);
 
 void bare__log(BareContext *ctx, const char *fmt, ...)
 #if defined(__GNUC__)
@@ -594,6 +620,7 @@ void bare__transforms(BareContext *ctx);
 
 /* hit.c */
 void bare__hits_build(BareContext *ctx);
+bool bare__reacts(const BareElem *e);                                 /* looks clickable: a look, a cursor, focus */
 int  bare__hit_find(const BareContext *ctx, BareVec2 p);              /* topmost hit index, -1 */
 void bare__hit_chain(const BareContext *ctx, int index, BareChain *out);
 bool bare__chain_has(const BareChain *c, BareId id);

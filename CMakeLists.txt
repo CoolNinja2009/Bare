@@ -72,6 +72,7 @@ add_library(bare_core STATIC
     src/core/field.c
     src/core/widgets.c
     src/core/a11y.c
+    src/core/inspect.c
     src/core/doc.c
     src/core/doc_edit.c
     src/core/doc_view.c
@@ -142,6 +143,7 @@ if(BARE_BACKEND STREQUAL "SDL3")
             src/backend/sdl3/see_through_win32.c
             src/backend/headless/platform_headless.c
             src/test/run.c
+            src/test/target.c
             src/backend/dxbc.c
             src/backend/media_win32.c
             src/backend/record_win32.c

@@ -13,6 +13,13 @@ target_include_directories(test_dxbc PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT
 target_compile_options(test_dxbc PRIVATE ${BARE_WARNINGS})
 add_test(NAME dxbc COMMAND test_dxbc)
 
+# What a test sees: the core's list of elements, and the test tool's targets and lines.
+add_executable(test_inspect test_inspect.c ${PROJECT_SOURCE_DIR}/src/test/target.c)
+target_link_libraries(test_inspect PRIVATE bare_core)
+target_include_directories(test_inspect PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/src/core)
+target_compile_options(test_inspect PRIVATE ${BARE_WARNINGS})
+add_test(NAME inspect COMMAND test_inspect)
+
 # The Beater's snapshot file (instant start), plain C.
 add_executable(test_beater test_beater.c ${PROJECT_SOURCE_DIR}/src/beater.c)
 target_include_directories(test_beater PRIVATE ${PROJECT_SOURCE_DIR}/src)

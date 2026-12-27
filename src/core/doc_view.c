@@ -1300,7 +1300,7 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
     area.a11y.role = BARE_ROLE_EDIT;
     area.a11y.label = in->label;
     area.a11y.read_only = in->read_only;
-    if (ctx->a11y_listening) {   /* the value: the caret's line, at most 1 KB */
+    if (ctx->a11y_listening || ctx->shared->id_names) {   /* the value: the caret's line, at most 1 KB */
         int n;
         const char *s = bare_doc_line(doc, doc->sels[doc->main].caret.line, &n);
         if (n > 1024) {

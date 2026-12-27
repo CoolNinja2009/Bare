@@ -28,6 +28,14 @@ static BareRect intersect(BareRect a, BareRect b) {
     return r;
 }
 
+/* Something in how it was declared says that it answers the mouse. Scrolling isn't counted. */
+bool bare__reacts(const BareElem *e) {
+    const BareLook *hv = &e->box.hover, *pr = &e->box.press;
+    return e->box.cursor || e->box.focusable || e->focus ||
+           hv->color.a || hv->scale || hv->opacity || hv->border_color.a || hv->offset.x || hv->offset.y ||
+           pr->color.a || pr->scale || pr->opacity || pr->offset.x || pr->offset.y;
+}
+
 void bare__hits_build(BareContext *ctx) {
     ctx->hit_count = 0;
     if (!bare__grow(&ctx->alloc, (void **)&ctx->hits, &ctx->hit_cap, ctx->elem_count, sizeof *ctx->hits)) {
@@ -49,11 +57,7 @@ void bare__hits_build(BareContext *ctx) {
         h->bar = e->overlay;
         h->focus = e->focus;
         h->dialog = e->box.a11y.role == BARE_ROLE_DIALOG;
-        const BareLook *hv = &e->box.hover, *pr = &e->box.press;
-        bool reacts = e->box.cursor || e->box.focusable || e->focus || e->box.scroll ||
-                      hv->color.a || hv->scale || hv->opacity || hv->border_color.a || hv->offset.x || hv->offset.y ||
-                      pr->color.a || pr->scale || pr->opacity || pr->offset.x || pr->offset.y;
-        h->drag = e->box.window_drag ? 1 : reacts ? 2 : 0;
+        h->drag = e->box.window_drag ? 1 : e->box.scroll || bare__reacts(e) ? 2 : 0;
         /* Children of a clipping or scrolling box can't be hit outside it (inside its border). */
         if (e->parent < 0) {
             h->clip = everything;

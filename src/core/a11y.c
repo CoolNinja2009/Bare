@@ -9,14 +9,6 @@
 #include "edit.h"
 #include <string.h>
 
-typedef struct BareA11yBuf {
-    BareA11yTree   tree;
-    BareA11yNode  *nodes;   int node_cap;
-    char          *str;     int str_len, str_cap;
-    BareA11yEvent *events;  int event_cap;
-    int32_t       *map;     int map_cap;          /* id -> node + 1, open addressing */
-} BareA11yBuf;
-
 #define NAME_MAX_BYTES 1024   /* a name gathered from the text inside a control stops here */
 #define MAX_EVENTS 512        /* past this a frame's changes are one STRUCTURE event */
 
@@ -206,32 +198,39 @@ static void diff(BareContext *ctx, BareA11yBuf *b, const BareA11yTree *old) {
     if (now != was) event(ctx, b, BARE_A11Y_FOCUS, now);
 }
 
-const BareA11yTree *bare_ctx_a11y_update(BareContext *ctx) {
-    if (!ctx) return NULL;
-    if (!ctx->a11y_listening) {
-        /* Names weren't kept this frame: listen first, and the next frame has them. */
-        ctx->a11y_listening = true;
-        const BareA11yBuf *have = ctx->a11y[ctx->a11y_cur];
-        return have ? &have->tree : NULL;
-    }
-    const BareA11yBuf *prev = ctx->a11y[ctx->a11y_cur];
-    int which = prev ? 1 - ctx->a11y_cur : ctx->a11y_cur;
-    BareA11yBuf *b = buf_for(ctx, which);
-    if (!b) return prev ? &prev->tree : NULL;
+int32_t *bare__subtree_ends(const BareContext *ctx, BareArena *scratch) {
     int n = ctx->elem_count;
-
-    /* Scratch for the walk, in the frame arena (reset at the next begin). */
-    int32_t *end = bare__arena_alloc(&ctx->frame, (size_t)(n > 0 ? n : 1) * sizeof *end, sizeof *end);
-    int32_t *node_of = bare__arena_alloc(&ctx->frame, (size_t)(n > 0 ? n : 1) * sizeof *node_of, sizeof *node_of);
-    BareRect *clip = bare__arena_alloc(&ctx->frame, (size_t)(n > 0 ? n : 1) * sizeof *clip, sizeof(float));
-    if (!end || !node_of || !clip) return prev ? &prev->tree : NULL;
-
-    /* Where each element's descendants end: they follow it in pre-order. */
+    int32_t *end = bare__arena_alloc(scratch, (size_t)(n > 0 ? n : 1) * sizeof *end, sizeof *end);
+    if (!end) return NULL;
     for (int i = 0; i < n; i++) end[i] = i + 1;
     for (int i = n - 1; i > 0; i--) {
         int p = ctx->elems[i].parent;
         if (p >= 0 && end[i] > end[p]) end[p] = end[i];
     }
+    return end;
+}
+
+int bare__a11y_gather(BareContext *ctx, BareA11yBuf *b, BareArena *scratch, const int32_t *end, int from, int to) {
+    int at = str_add(ctx, b, "", 0);
+    if (at < 0) return -1;
+    for (int j = from; j < to;) {
+        const BareElem *c = &ctx->elems[j];
+        if (c->box.a11y.role) { j = end[j]; continue; }
+        if (c->text && c->text->len > 0 && c->opacity >= 0.01f) {
+            char *m = bare__arena_alloc(scratch, (size_t)c->text->len + 1, 1);
+            if (m) str_append(ctx, b, at, m, no_icons(c->text->str, c->text->len, m));
+        }
+        j++;
+    }
+    return at;
+}
+
+bool bare__a11y_build(BareContext *ctx, BareA11yBuf *b, BareArena *scratch, int32_t *elem_of) {
+    int n = ctx->elem_count;
+    int32_t *end = bare__subtree_ends(ctx, scratch);
+    int32_t *node_of = bare__arena_alloc(scratch, (size_t)(n > 0 ? n : 1) * sizeof *node_of, sizeof *node_of);
+    BareRect *clip = bare__arena_alloc(scratch, (size_t)(n > 0 ? n : 1) * sizeof *clip, sizeof(float));
+    if (!end || !node_of || !clip) return false;
 
     b->tree.count = 0;
     b->str_len = 0;
@@ -257,7 +256,7 @@ const BareA11yTree *bare_ctx_a11y_update(BareContext *ctx) {
             /* Text not inside a control is read on its own, unless it's only icons. */
             if (up >= 0 && takes_text(b->nodes[up].role)) continue;
             if (up >= 0 && b->nodes[up].role == BARE_ROLE_EDIT) continue;
-            char *m = bare__arena_alloc(&ctx->frame, (size_t)e->text->len + 1, 1);
+            char *m = bare__arena_alloc(scratch, (size_t)e->text->len + 1, 1);
             if (!m) continue;
             clean_len = no_icons(e->text->str, e->text->len, m);
             if (!clean_len) continue;
@@ -269,6 +268,7 @@ const BareA11yTree *bare_ctx_a11y_update(BareContext *ctx) {
         if (role >= BARE_ROLE_COUNT) role = BARE_ROLE_GROUP;
         if (!bare__grow(al(ctx), (void **)&b->nodes, &b->node_cap, b->tree.count + 1, sizeof *b->nodes)) break;
         int k = b->tree.count++;
+        if (elem_of) elem_of[k] = i;
         BareA11yNode *nd = &b->nodes[k];
         memset(nd, 0, sizeof *nd);
         nd->id = e->id;
@@ -329,22 +329,13 @@ const BareA11yTree *bare_ctx_a11y_update(BareContext *ctx) {
             nd->name = str_add(ctx, b, a->label, -1);
         } else if (takes_text(role)) {
             /* The text inside it, skipping controls of its own. */
-            nd->name = str_add(ctx, b, "", 0);
-            for (int j = i + 1; j < end[i];) {
-                const BareElem *c = &ctx->elems[j];
-                if (c->box.a11y.role) { j = end[j]; continue; }
-                if (c->text && c->text->len > 0 && c->opacity >= 0.01f) {
-                    char *m = bare__arena_alloc(&ctx->frame, (size_t)c->text->len + 1, 1);
-                    if (m) str_append(ctx, b, nd->name, m, no_icons(c->text->str, c->text->len, m));
-                }
-                j++;
-            }
+            nd->name = bare__a11y_gather(ctx, b, scratch, end, i + 1, end[i]);
         } else if (role == BARE_ROLE_DIALOG) {
             /* Named by its first text, as a window by its title. */
             for (int j = i + 1; j < end[i]; j++) {
                 const BareElem *c = &ctx->elems[j];
                 if (!c->text || c->text->len <= 0 || c->opacity < 0.01f) continue;
-                char *m = bare__arena_alloc(&ctx->frame, (size_t)c->text->len + 1, 1);
+                char *m = bare__arena_alloc(scratch, (size_t)c->text->len + 1, 1);
                 int len = m ? no_icons(c->text->str, c->text->len, m) : 0;
                 if (len) { nd->name = str_add(ctx, b, m, len); break; }
             }
@@ -380,6 +371,22 @@ const BareA11yTree *bare_ctx_a11y_update(BareContext *ctx) {
     b->tree.strings = b->str ? b->str : "";   /* diff compares names through it */
     b->tree.width = ctx->width;
     b->tree.height = ctx->height;
+    return true;
+}
+
+const BareA11yTree *bare_ctx_a11y_update(BareContext *ctx) {
+    if (!ctx) return NULL;
+    if (!ctx->a11y_listening) {
+        /* Names weren't kept this frame: listen first, and the next frame has them. */
+        ctx->a11y_listening = true;
+        const BareA11yBuf *have = ctx->a11y[ctx->a11y_cur];
+        return have ? &have->tree : NULL;
+    }
+    const BareA11yBuf *prev = ctx->a11y[ctx->a11y_cur];
+    int which = prev ? 1 - ctx->a11y_cur : ctx->a11y_cur;
+    BareA11yBuf *b = buf_for(ctx, which);
+    /* Scratch for the walk is the frame arena: reset at the next begin. */
+    if (!b || !bare__a11y_build(ctx, b, &ctx->frame, NULL)) return prev ? &prev->tree : NULL;
     map_build(ctx, b);
     diff(ctx, b, prev ? &prev->tree : NULL);
     if (b->tree.event_count < 0) b->tree.event_count = 1;
@@ -552,14 +559,18 @@ void bare__a11y_frame_end(BareContext *ctx) {
     ctx->a11y_value_id = 0;
 }
 
+void bare__a11y_buf_free(BareContext *ctx, BareA11yBuf *b) {
+    bare__free(al(ctx), b->nodes, (size_t)b->node_cap * sizeof *b->nodes);
+    bare__free(al(ctx), b->str, (size_t)b->str_cap);
+    bare__free(al(ctx), b->events, (size_t)b->event_cap * sizeof *b->events);
+    bare__free(al(ctx), b->map, (size_t)b->map_cap * sizeof *b->map);
+}
+
 void bare__a11y_free(BareContext *ctx) {
     for (int i = 0; i < 2; i++) {
         BareA11yBuf *b = ctx->a11y[i];
         if (!b) continue;
-        bare__free(al(ctx), b->nodes, (size_t)b->node_cap * sizeof *b->nodes);
-        bare__free(al(ctx), b->str, (size_t)b->str_cap);
-        bare__free(al(ctx), b->events, (size_t)b->event_cap * sizeof *b->events);
-        bare__free(al(ctx), b->map, (size_t)b->map_cap * sizeof *b->map);
+        bare__a11y_buf_free(ctx, b);
         bare__free(al(ctx), b, sizeof *b);
         ctx->a11y[i] = NULL;
     }

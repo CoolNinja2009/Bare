@@ -31,13 +31,21 @@ uint64_t bare__hash_u64(uint64_t h, uint64_t v) {
 /* 0 is reserved for "automatic", so a hash that lands on 0 is nudged. */
 static BareId nonzero(uint64_t h) { return h ? h : 1; }
 
-BareId bare_id(const char *name) {
-    return nonzero(bare__hash_str(BARE__FNV_OFFSET, name ? name : ""));
-}
-
-BareId bare_id_index(const char *name, uint32_t index) {
+BareId bare__id_of(const char *name, bool has_index, uint32_t index) {
     uint64_t h = bare__hash_str(BARE__FNV_OFFSET, name ? name : "");
+    if (!has_index) return nonzero(h);
     h ^= 0xff;                       /* separates ("a", 1) from bare_id("a\x01") */
     h *= FNV_PRIME;
     return nonzero(bare__hash_u64(h, index));
 }
+
+/* While a test watches, the name is kept too: a hash can't be printed. */
+static BareId named(BareId id, const char *name, bool has_index, uint32_t index) {
+    BareContext *ctx = bare_ctx_current();   /* none before the first window */
+    if (ctx && ctx->shared->id_names) bare__id_remember(ctx, id, name ? name : "", has_index, index);
+    return id;
+}
+
+BareId bare_id(const char *name) { return named(bare__id_of(name, false, 0), name, false, 0); }
+
+BareId bare_id_index(const char *name, uint32_t index) { return named(bare__id_of(name, true, index), name, true, index); }

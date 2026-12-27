@@ -53,6 +53,7 @@ void bare__tree_begin(BareContext *ctx) {
     ctx->para_elem = -1;
     ctx->para_depth = 0;
     ctx->overflow = 0;
+    ctx->names_kept = ctx->a11y_listening || ctx->shared->id_names;
     int expect = BARE__MAX(ctx->elem_cap, 64);
     bare__map_init(&ctx->sites, &ctx->frame, expect);
     bare__map_init(&ctx->ids, &ctx->frame, expect);
@@ -85,7 +86,7 @@ int bare__tree_push(BareContext *ctx, const BareBox *in, const char *file, int l
     BareElem *e = &ctx->elems[index];
     memset(e, 0, sizeof *e);
     bare__style_box(ctx, in, &e->box, file, line);   /* its style chain under it */
-    if (ctx->a11y_listening && e->box.a11y.role) bare__a11y_keep(ctx, &e->box.a11y);
+    if (e->box.a11y.role && (ctx->a11y_listening || ctx->shared->id_names)) bare__a11y_keep(ctx, &e->box.a11y);
     const BareBox *box = &e->box;
     const BareLook hover = box->hover, press = box->press, focus = box->focus;
     const BareCursor cursor = box->cursor;
