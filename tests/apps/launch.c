@@ -23,12 +23,22 @@ static int fail(const char *what) {
     return 100;
 }
 
-static int finish(HANDLE process) {
+/* Windows gives a program 5 s after its console was closed, then kills it: a tool that needs that long was stuck. It normally needs a
+ * small part of a second, so 4 s is out of reach for a tool that is only slow, and the kill can never come before it. */
+#define CLOSE_MS 4000
+
+static int finish(HANDLE process, ULONGLONG closed) {   /* closed: when the console was, 0 = never */
     DWORD code = 100;
     WaitForSingleObject(process, INFINITE);
     GetExitCodeProcess(process, &code);
-    return code == (DWORD)STATUS_CONTROL_C_EXIT ? 2 : (int)code;   /* closed: Windows can be faster than the end of main */
+    if (!closed) return (int)code;
+    ULONGLONG took = GetTickCount64() - closed;
+    fprintf(stderr, "launch: the tool ended %llu ms after its console was closed, with 0x%08lX\n", (unsigned long long)took, code);
+    if (took >= CLOSE_MS) return 102;
+    return code == (DWORD)STATUS_CONTROL_C_EXIT ? 2 : (int)code;   /* Windows can end it once it has cleaned up, before main returns */
 }
+
+static DWORD WINAPI close_console(LPVOID console) { ClosePseudoConsole(console); return 0; }
 
 int main(int argc, char **argv) {
     static char line[8192];
@@ -62,12 +72,18 @@ int main(int argc, char **argv) {
     }
     for (int i = 2; i < argc; i++) append(line, sizeof line, argv[i]);
     if (!CreateProcessA(NULL, line, NULL, NULL, TRUE, flags, NULL, NULL, &si.StartupInfo, &p)) return fail(line);
+    ULONGLONG closed = 0;
     if (strcmp(how, "interrupt")) {
         while (GetFileAttributesA(file) == INVALID_FILE_ATTRIBUTES && WaitForSingleObject(p.hProcess, 20) == WAIT_TIMEOUT) {}
         if (!console && !GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, p.dwProcessId)) return fail("Ctrl+Break");
-        if (console) CloseHandle(out[0]), ClosePseudoConsole(console);
+        if (console) {
+            closed = GetTickCount64();
+            CloseHandle(out[0]);
+            HANDLE closing = CreateThread(NULL, 0, close_console, console, 0, NULL);   /* older Windows waits in there for the tool */
+            if (!closing) return fail("a thread");
+        }
     }
-    return finish(p.hProcess);
+    return finish(p.hProcess, closed);
 }
 #else
 #define _POSIX_C_SOURCE 200809L
@@ -89,9 +105,12 @@ int main(int argc, char **argv) {
         execv(argv[2], argv + 2);
         _exit(100);
     }
+    if (pid < 0) return 100;
     int status = 0;
-    while (access(argv[argc - 1], F_OK) && waitpid(pid, &status, WNOHANG) == 0) nanosleep(&(struct timespec){ 0, 20000000 }, NULL);
-    if (pid > 0 && !access(argv[argc - 1], F_OK)) kill(pid, SIGQUIT), waitpid(pid, &status, 0);
+    pid_t collected = 0;   /* then its number is free, and a signal could hit a stranger */
+    while (access(argv[argc - 1], F_OK) && !(collected = waitpid(pid, &status, WNOHANG)))
+        nanosleep(&(struct timespec){ 0, 20000000 }, NULL);
+    if (!collected) kill(pid, SIGQUIT), waitpid(pid, &status, 0);
     return WIFEXITED(status) ? WEXITSTATUS(status) : 101;
 }
 #endif

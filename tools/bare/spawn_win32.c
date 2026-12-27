@@ -156,8 +156,10 @@ void bare_hold_stop(void) {
 }
 
 void bare_release_stop(void) {
-    SetConsoleCtrlHandler(on_ctrl, FALSE);
+    /* In this order: the second call waits for a running on_ctrl (Windows holds a lock around it), and on_ctrl waits for this event. An
+     * on_ctrl that starts in between returns at once, and after the second call none is left, so a later hold may reset the event. */
     if (cleaned) SetEvent(cleaned);
+    SetConsoleCtrlHandler(on_ctrl, FALSE);
 }
 
 static HANDLE open_inherited(const wchar_t *path, DWORD access, DWORD how) {
