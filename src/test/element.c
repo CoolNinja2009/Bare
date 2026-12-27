@@ -41,8 +41,8 @@ const char *bare__unquoted_end(const BareRead *r, BareCommandKind kind, bool num
 }
 
 /* A name without quotes, from the token of r on, gets them. Not when it starts with a word that has a meaning. */
-static void quote_name(BareRead *r, const char *before, const char *from, const char *to) {
-    if (bare__ordinary(r->tok.from, r->tok.to)) bare__read_quote(r, before, from, to);
+static void quote_name(BareRead *r, BareCommandKind kind, const char *before, const char *from, const char *to) {
+    if (bare__ordinary(r->tok.from, r->tok.to) && !(kind == BARE_CMD_EXPECT && bare__must_be_gone(r))) bare__read_quote(r, before, from, to);
 }
 
 /* "Save" button, or Save button: the role is behind the name [from, to), and nothing is behind the role that belongs to it. */
@@ -71,7 +71,7 @@ static bool role_behind(BareRead *r, BareCommandKind kind, const char *from, con
             bare__read_repair(r, from, to, text);
         }
     } else if (r->tok.kind == BARE_TOK_WORD) {
-        quote_name(r, before, from, to);
+        quote_name(r, kind, before, from, to);
     } else {
         char text[sizeof r->repair[0].text];
         int n = snprintf(text, sizeof text, "%s%.*s", before, to - from < 150 ? (int)(to - from) : 150, from);
@@ -93,6 +93,7 @@ static bool no_role(BareRead *r, BareCommandKind kind) {
     guess_roles(roles, kind);
     bare__read_wrong(r, "%s needs its role before it", bare__shown(what, r->tok.from, r->tok.to));
     if (role_behind(r, kind, r->tok.from, r->tok.to)) return false;
+    if (kind == BARE_CMD_EXPECT && bare__must_be_gone(r)) return false;
     for (int i = 0; i < 2 && roles[i]; i++) bare__read_repair(r, r->tok.from, r->tok.from, roles[i]);
     return false;
 }
@@ -122,7 +123,7 @@ static bool unknown_role(BareRead *r, BareCommandKind kind) {
         bare__read_wrong(r, "%s isn't a role. An element is a role and its name in quotes, or its #id",
                          bare__shown(what, t.from, to));
         if (role_behind(r, kind, t.from, to)) return false;
-        for (int i = 0; i < 2 && roles[i]; i++) quote_name(r, roles[i], t.from, to);
+        for (int i = 0; i < 2 && roles[i]; i++) quote_name(r, kind, roles[i], t.from, to);
     }
     return false;
 }
@@ -215,7 +216,7 @@ static bool read_element(BareRead *r, BareTarget *t, BareCommandKind kind) {
     bool numbers = kind == BARE_CMD_SCROLL_BY || t->role == BARE_ROLE_SLIDER || t->role == BARE_ROLE_PROGRESS;
     const char *from = r->tok.from, *to = bare__unquoted_end(r, kind, numbers);
     bare__read_wrong(r, "a name goes in quotes: \"%s\"", bare__shown(what, from, to));
-    quote_name(r, "", from, to);
+    quote_name(r, kind, "", from, to);
     return false;
 }
 

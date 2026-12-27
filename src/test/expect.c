@@ -112,6 +112,7 @@ static bool state_first(BareRead *r) {
         state.to = ahead.tok.to;                                       /* value "Ada" in edit "Name" */
         on = bare__read_next(&ahead);
         if (on && (bare__is_word(&ahead.tok, "in") || bare__is_word(&ahead.tok, "of") || bare__is_word(&ahead.tok, "for"))) {
+            if (want == BARE_WANT_COUNT) return bare__read_wrong(r, "count goes after the element that is counted"), true;
             means = (Where){ ahead.tok.from, ahead.tok.to };
             on = bare__read_next(&ahead);
         }
@@ -172,8 +173,11 @@ static bool unknown_state(BareRead *r, Where target) {
     }
     bare__read_wrong(r, "unknown state \"%s\". States: gone, absent, checked, unchecked, selected, focused, enabled, disabled, "
                         "value \"text\", contains \"text\", count 3", what);
+    BareRead ahead = *r;
+    bool on = bare__read_next(&ahead);
     if (h) bare__repair_hint(r, h, len);
-    else if (near) bare__read_replace(r, t.from, t.to, near);
+    else if (near && !(to[-1] == ',' && on && (element(&ahead.tok) || ahead.tok.kind == BARE_TOK_STRING)))   /* disabled, #b: another one */
+        bare__read_replace(r, t.from, t.to, near);
     return false;
 }
 
@@ -251,9 +255,8 @@ bool bare__read_expect(BareRead *r, BareCommand *c) {
     if (t->kind == BARE_TOK_STRING && text) return second(r, target, before, c->want);
     if (t->kind == BARE_TOK_STRING && !c->target.has_name && !c->target.in) return move(r, target, before, t->to);
     if (t->kind == BARE_TOK_ID && !has_id) {
-        int had = r->repairs;
-        bare__leftover(r, c->kind);          /* a comment, if it can be one */
-        return r->repairs > had ? false : move(r, target, before, t->to);
+        if (c->want == BARE_WANT_GONE || c->want == BARE_WANT_ABSENT) return bare__leftover(r, c->kind);   /* or is it another one? */
+        return move(r, target, before, t->to);
     }
     if (bare__is_word(t, "in")) {
         BareRead ahead = *r;

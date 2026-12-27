@@ -98,7 +98,43 @@ TEST(exact_suggestions) {
         { "expect #room [1] gone", "expect #room[1] gone" },
         { "tree; clik #a; tap #b # both", "tree; click #a; click #b" },     /* all of the line */
         { "expect slider \"V\" 40 (0..100)", "expect slider \"V\" value \"40\"" },
-        { "click button \"a\" #save #why we do it", "click button \"a\" #save # why we do it" },
+        { "check checkbox \"x\"", "click checkbox \"x\", or expect checkbox \"x\" checked" },
+        { "check radio \"x\"", "click radio \"x\", or expect radio \"x\" checked" },
+        { "Check the checkbox x", "click checkbox \"x\", or expect checkbox \"x\" checked" },
+        { "check \"x\" checkbox", "click checkbox \"x\", or expect checkbox \"x\" checked" },
+        { "check #dark", "click #dark, or expect #dark checked" },            /* it may be one */
+        { "check checkbox \"x\" is enabled", "expect checkbox \"x\" is enabled" },
+        { "check button \"x\"", "expect button \"x\"" },
+        { "verify checkbox \"x\"", "expect checkbox \"x\"" },
+        { "assert radio \"x\"", "expect radio \"x\"" },
+        /* an ID is never made a comment: it may be a second check */
+        { "click button \"a\" #save #why we do it", NULL },
+        { "expect button \"Save\" is disabled, #open too", NULL },
+        { "expect button \"Save\" disabled, #open", NULL },
+        { "expect button \"Save\" absent #open", NULL },
+        { "expect #a is gone, #b too", NULL },
+        { "expect checkbox \"x\" checked, #y also", NULL },
+        { "expect #save disabled, #open clickable", NULL },
+        { "expect #save visible #open invisible", NULL },
+        { "expect #a #b missing", NULL },
+        /* a name or a role that is guessed wrong is never there, so gone and absent would say nothing */
+        { "expect any button absent", NULL },
+        { "expect text containing error absent", NULL },
+        { "expect any error absent", NULL },
+        { "expect button Save, Open absent", NULL },
+        { "expect button Save, Open enabled", NULL },
+        { "click button Save, Open", NULL },
+        { "expect button Save gone", NULL },
+        { "expect hidden button Save", NULL },
+        { "expect button Save not visible", NULL },
+        { "expect no button Save", NULL },
+        { "expect button Save \"absent\"", NULL },
+        { "expect \"Error\" absent", NULL },
+        { "expect #save, absent", NULL },
+        { "expect button absent \"Save", NULL },
+        { "expect 'Error' text absent", "expect text \"Error\" absent" },
+        { "expect button Save disabled", SAVE "disabled" },
+        { "expect count 1 in list \"x\"", NULL },
         /* a word that the parser doesn't know is never lost */
         { "verify dialog # settings gone", NULL },
         { "Expect button # save gone", NULL },
@@ -298,7 +334,6 @@ static bool close_to(const char *w, const char *right) {    /* at most 2 letters
 static const char *lost(const char *line, const char *meant) {
     static Toks was, now;
     static char clean[4096];
-    static char why[320];
     size_t n = 0;
     bool quoted = false;
     for (const char *c = line; *c && n < sizeof clean - 1;) {     /* with plain spaces */
@@ -343,6 +378,15 @@ static const char *lost(const char *line, const char *meant) {
             while (k && was.at[k - 1].kind == WORD && !among(was.at[k - 1].at, ROLES) && strcmp(was.at[k - 1].at, ";")) k--;
             if (!k || !strcmp(was.at[k - 1].at, ";")) was.at[i + 2].used = true;
         }
+    for (int i = 0; i + 2 < was.n; i++)                           /* how many are in it, not how many of it */
+        if (was.at[i].kind == WORD && among(was.at[i].at, " count ") && was.at[i + 2].kind == WORD && among(was.at[i + 2].at, " in of for ") &&
+            (!i || among(was.at[i - 1].at, " expect verify assert check "))) return "count";
+    if (was.n && among(was.at[0].at, " check ") && now.n > 1 && among(now.at[0].at, " expect ") && among(now.at[1].at, " checkbox radio ")) {
+        bool state = false;
+        for (int i = 2; i < now.n; i++) state = state || (now.at[i].kind == WORD && among(now.at[i].at, STATES));
+        for (int i = 1; i < was.n; i++) state = state || among(was.at[i].at, " visible exists shown present ");
+        if (!state) return "check: it passes whether it's ticked or not";
+    }
     for (int i = 0; i < was.n; i++) if (!was.at[i].used && take(&now, was.at[i].kind, was.at[i].at)) was.at[i].used = true;
     for (int i = 0; i < was.n; i++) {
         const Tok *t = &was.at[i], *next = i + 1 < was.n ? t + 1 : NULL, *before = i ? t - 1 : NULL;
@@ -350,25 +394,16 @@ static const char *lost(const char *line, const char *meant) {
         if (t->used) continue;
         if (t->kind == TEXT && !among(w, ROLES) && take(&now, WORD, w)) continue;            /* "3", "checked" */
         if (t->kind != ID && among(w, " cancel ") && take(&now, WORD, "cancel")) continue;
-        if (t->kind == ID) {
-            if (now.n && now.at[now.n - 1].kind == COMMENT && !now.at[now.n - 1].used) {     /* #why we do it */
-                snprintf(why, sizeof why, "%s", w);
-                int k = i + 1;
-                for (; k < was.n && was.at[k].kind == WORD && !among(was.at[k].at, STATES) && !among(was.at[k].at, ROLES) &&
-                       !among(was.at[k].at, COMMANDS) && !among(was.at[k].at, TURNS) && !(*was.at[k].at >= '0' && *was.at[k].at <= '9'); k++) {
-                    size_t len = strlen(why);
-                    snprintf(why + len, sizeof why - len, " %.60s", was.at[k].at);
-                }
-                if (k > i + 1 && k == was.n && !strcmp(why, now.at[now.n - 1].at)) return NULL;
-            }
-            return w;
-        }
-        if (t->kind != WORD) return w;
+        if (t->kind != WORD) return w;                             /* an #id that is in a comment now, too */
         bool done = false;
         /* a name that had no quotes */
         for (int k = 0; k < now.n && !done; k++) {
             Tok *q = &now.at[k];
             if (q->used || q->kind != TEXT) continue;
+            bool absent = false;                                   /* a guessed name that must not be there says nothing */
+            for (int m = k + 1; m < now.n && strcmp(now.at[m].at, ";"); m++)
+                absent = absent || (now.at[m].kind == WORD && among(now.at[m].at, " gone absent "));
+            if (absent) continue;
             const char *in = q->at;
             int j = i;
             for (; j < was.n && was.at[j].kind == WORD; j++) {
@@ -377,7 +412,7 @@ static const char *lost(const char *line, const char *meant) {
                 size_t len = 0;
                 for (const char *c = v; *c; c++) if (*c != '\\') plain[len++] = *c;
                 plain[len] = 0;
-                if (strncmp(in, plain, len) || among(v, STATES) || among(v, ROLES) || (*v >= '0' && *v <= '9')) break;
+                if (strncmp(in, plain, len) || among(v, STATES) || among(v, ROLES) || (*v >= '0' && *v <= '9') || strchr(v, ',')) break;
                 bool low = *v >= 'a' && *v <= 'z';
                 if (low && among(v, TURNS)) break;
                 in += len;
@@ -389,7 +424,8 @@ static const char *lost(const char *line, const char *meant) {
         if (among(w, " to be is are should the a an from ")) continue;
         int start = i;
         while (start && strcmp(was.at[start - 1].at, ";")) start--;
-        if (among(w, " on ") && !among(was.at[start].at, " expect verify check assert ")) continue;
+        if (among(w, " on ") && !among(was.at[start].at, " expect verify assert ") &&
+            !(among(was.at[start].at, " check ") && strstr(meant, "expect"))) continue;
         if (among(w, " visible exists shown present ") && !turned) continue;
         if (among(w, " has have with ") && next && next->kind == WORD && among(next->at, STATES)) continue;
         for (size_t k = 0; k < sizeof means_table / sizeof means_table[0] && !done; k++) {
@@ -451,6 +487,12 @@ TEST(the_check_itself) {
     CHECK(lost("expect #a[1]", "expect #a"));
     CHECK(lost("expect button Save gone", "expect button \"Save gone\""));
     CHECK(lost("click #a #b in dialog", "click #a # b in dialog"));
+    CHECK(lost("click #a #why we do it", "click #a # why we do it"));
+    CHECK(lost("expect button \"Save\" is disabled, #open too", "expect button \"Save\" is disabled # open too"));
+    CHECK(lost("expect any button absent", "expect button \"any\" absent"));
+    CHECK(lost("expect button Save, Open enabled", "expect button \"Save, Open\" enabled"));
+    CHECK(lost("check checkbox \"x\"", "expect checkbox \"x\""));
+    CHECK(lost("expect count 1 in list \"x\"", "expect list \"x\" count 1"));
 }
 
 /* The number of suggestions for this line that are right; -1: one isn't. */
@@ -514,10 +556,12 @@ TEST(changed_lines) {
         "check \"Save\" button is enabled in #a", "expect checkbox \"x\" \"checked\" # done", "click `Save as` button; expect #b visible",
         "type 'Ada' into the edit 'Name' #name # a comment", "fill \"Ada\" #name; press enter", "press ctrl+s; expect text \"Saved\" exists",
         "scroll list \"x\" up 3 # back", "drag from #a to #b", "resize 600 400", "sleep 0.5; clik #a", "- double click #\"my row\" # open",
-        "expect 3 list-item in list \"x\"", "expect button \"Save", "answer-dialog Cancel", "key cmd+s # save", "expect #a visible and enabled" };
+        "expect 3 list-item in list \"x\"", "expect button \"Save", "answer-dialog Cancel", "key cmd+s # save", "expect #a visible and enabled",
+        "expect button \"Save\" is disabled, #open too", "expect #save visible #open invisible", "expect any button absent",
+        "expect text containing error absent", "expect button Save, Open absent", "check checkbox \"x\"", "expect count 1 in list \"x\"" };
     static const char *const words[] = { "gone", "enabled", "checked", "not", "no", "and", "or", "in", "of", "with", "has", "but", "visible", "is", "to",
         "be", "the", "on", "from", "#a", "#b", "#", "# x", ";", "[3]", "[gone]", "(gone)", "[1,2 3x4]", "! no role", "clickable?", "disabled?", "\"T\"", "'T'",
-        "button", "text", "list-item", "dialog", "value", "count", "3", "40", "-3", "click", "expect", "Save", "more", "never", "without", "up", "by", "\"" };
+        "button", "text", "list-item", "dialog", "value", "count", "3", "40", "-3", "click", "expect", "Save", "more", "never", "without", "too", "also", "missing", "invisible", "any", "all", "containing", "absent", "up", "by", "\"" };
     static const char bits[] = "\"\"\"##;;\\  []()+-.,'`!?0123xn";
     int suggested = 0, bad = 0;
     for (uint32_t first = 1; first <= 10 && bad < 5; first++) {

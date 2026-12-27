@@ -31,14 +31,8 @@ bool bare__leftover(BareRead *r, BareCommandKind kind) {
     const BareHint *h;
     const char *printed = t->kind == BARE_TOK_WORD ? bare__printed(t->from, r->end) : NULL;
     if (t->kind == BARE_TOK_ID) {
-        bare__read_wrong(r, "%s is one too many here. If it's a comment, it needs a space after the #", what);
-        BareRead ahead = *r;   /* only words after it can be one: anything else may be a check */
-        bool words = false, ok;
-        while ((ok = bare__read_next(&ahead)) && bare__ordinary(ahead.tok.from, ahead.tok.to)) words = true;
-        if (words && ok && t->from[1] != '"' && ahead.tok.kind == BARE_TOK_END) {
-            bare__read_replace(r, t->from, t->from + 1, "# ");
-            r->repair[0].means_to = r->end;
-        }
+        /* no guess: as a comment it might hide a second check */
+        bare__read_wrong(r, "%s is one too many here. A comment needs a space after the #, and a second element needs a line of its own", what);
     } else if (t->kind == BARE_TOK_STRING) {
         bare__read_wrong(r, "%s is one text too many here", what);
     } else if (index_apart(r)) {
@@ -254,6 +248,39 @@ static bool read_size(BareRead *r, BareCommand *c) {
     return in_range(r, &side, t.from, x, &c->x) && in_range(r, &side, x + 1, t.to, &c->y) && bare__read_next(r);
 }
 
+/* check checkbox "x": does it tick it, or see that it's ticked? An expect without a state would pass either way. true: s has a checkbox or
+ * radio, or an ID that may be one, and no state. By its words only: the line may have other mistakes. */
+static bool only_ticks(const char *s, const char *end) {
+    const char *box = NULL, *id = NULL;
+    bool quoted = false, other = false;
+    for (const char *c = s, *to; c < end && !box; c = to) {
+        for (to = c; to < end && *to != ' ' && *to != '\t' && *to != '"'; to++) {}
+        const BareToken t = { BARE_TOK_WORD, c, to, NULL, NULL, false };
+        if (to == c) {
+            quoted = quoted != (*to++ == '"');
+        } else if (!quoted && *c == '#') {
+            id = c;
+        } else if (!quoted) {
+            if (bare__is_word(&t, "in")) break;
+            size_t len;
+            const BareHint *h = bare__hint(bare__role_hints, c, end, &len);
+            int role = bare__role_of(&t);
+            const char *name = role >= 0 ? bare__roles[role] : h ? h->right : bare__role_near(c, (size_t)(to - c));
+            if (name && (!strcmp(name, "checkbox") || !strcmp(name, "radio"))) box = c;
+            other = other || (name && name[0]);
+        }
+    }
+    if (!box && !(id && !other)) return false;
+    const char *state = bare__find_state(s, end);
+    size_t len;
+    if (box && state && state < box && !bare__hint(bare__state_hints, state, end, &len)) {
+        BareToken t = { BARE_TOK_WORD, state, state, NULL, NULL, false };
+        while (t.to < box && *t.to != ' ' && *t.to != '\t') t.to++;
+        if (!bare__want_of(&t) && !bare__negates(t.from, t.to)) state = bare__find_state(box, end);   /* a name like one */
+    }
+    return !state;
+}
+
 static bool unknown_command(BareRead *r) {
     const BareToken t = r->tok;
     size_t n = (size_t)(t.to - t.from), len = 0;
@@ -274,9 +301,17 @@ static bool unknown_command(BareRead *r) {
         bare__read_wrong(r, bare__is_word(&t, "press") ? "unknown command \"%s\". A key is written like key ctrl+s" :
                             h->right[0] ? "unknown command \"%s\"" : "leave out the \"%s\": a line starts with a command", what);
         BareRead ahead = *r;
-        bool on = bare__read_next(&ahead), box = on && (bare__is_word(&ahead.tok, "checkbox") || bare__is_word(&ahead.tok, "radio"));
+        bool on = bare__read_next(&ahead);
+        if (!strcmp(h->wrong, "check") && only_ticks(t.to, r->end)) {
+            char text[sizeof r->repair[0].text];
+            bare__read_replace(r, t.from, t.to, "click");
+            if (r->end - t.to > 150) return false;
+            snprintf(text, sizeof text, "expect%.*s checked", (int)(r->end - t.to), t.to);
+            bare__read_replace(r, t.from, r->end, text);
+            if (r->repairs == 2) r->repair[1].means_to = t.to;
+            return false;
+        }
         BareHint only = *h;
-        if (bare__is_word(&t, "check") && !box) only.other = NULL;
         BareCommand key = { 0 };
         if (bare__is_word(&t, "press") && on && ahead.tok.kind == BARE_TOK_WORD && read_chord(&ahead, &key)) only.other = NULL;
         bare__repair_hint(r, &only, len);

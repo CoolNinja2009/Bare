@@ -299,7 +299,7 @@ TEST(semicolons_and_comments) {
     CHECK(parse("") && s.count == 0 && parse("\n\n# x") && s.count == 0);
     CHECK(bare__script_parse(NULL, 0, false, &s) && s.count == 0);
     WRONG("click button \"a\" #save #why", "space after the #", "For example");
-    CHECK(means("click button \"a\" #save #why we do it", "click button \"a\" #save # why we do it"));
+    WRONG("click button \"a\" #save #why we do it", "a second element needs a line of its own", "For example");
     CHECK(means("expect text \"x\" absent #still not there", NULL));
     /* a check mustn't hide in a comment */
     WRONG("expect dialog # settings gone", "leave out the space: #settings", "on a line of its own");
@@ -370,7 +370,7 @@ TEST(unknown_words) {
     WRONG("assert text \"x\"", "Did you mean: expect text \"x\"?");
     WRONG("verify button \"x\" is enabled", "Did you mean: expect button \"x\" is enabled?");
     WRONG("check button \"x\"", "Did you mean: expect button \"x\"?");
-    WRONG("check checkbox \"x\"", "Did you mean: expect checkbox \"x\", or click checkbox \"x\"?");
+    WRONG("check checkbox \"x\"", "Did you mean: click checkbox \"x\", or expect checkbox \"x\" checked?");
     WRONG("fill \"Ada\" in edit \"Name\"", "Did you mean: type \"Ada\" in edit \"Name\"?");
     WRONG("fill edit \"Name\" with \"Ada\"", "For example: type \"Ada\" in edit \"Name\"");
     WRONG("enter \"Ada\"", "Did you mean: type \"Ada\"?");

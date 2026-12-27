@@ -41,5 +41,5 @@ bool bare__says_visible(const char *s, const char *end);
 bool        bare__means_nothing(const char *s, const char *end, bool expects, bool turned);
 const char *bare__printed(const char *s, const char *end);
 
-/* A word that can be a part of a name or a comment, since the language and the lists above don't know it. */
+/* A word that can be a part of a name, since the language and the lists above don't know it. */
 bool bare__ordinary(const char *s, const char *end);

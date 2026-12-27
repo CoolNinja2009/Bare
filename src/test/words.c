@@ -65,7 +65,7 @@ const BareHint bare__command_hints[] = {
     { "double click", "double-click", NULL }, { "right click", "right-click", NULL },
     { "press", "key", "click" },
     { "tap", "click", NULL }, { "select", "click", NULL },
-    { "check", "expect", "click" }, { "assert", "expect", NULL }, { "verify", "expect", NULL },
+    { "check", "expect", NULL }, { "assert", "expect", NULL }, { "verify", "expect", NULL },
     { "fill", "type", NULL }, { "enter", "type", "key enter" },
     { "sleep", "wait", NULL },
     { "-", "", NULL }, { "*", "", NULL },     /* a list */
@@ -299,7 +299,7 @@ bool bare__ordinary(const char *s, const char *end) {
                                          "should", "for", "into", "inside", "within", "from", "on" };
     size_t n = (size_t)(end - s), len;
     if (!n || !(letter(*s) || (unsigned char)*s >= 0x80) || bare__negates(s, end) || end[-1] == '?') return false;
-    for (const char *c = s; c < end; c++) if (strchr("#\"[](){}", *c)) return false;
+    for (const char *c = s; c < end; c++) if (strchr("#\"[](){},", *c)) return false;
     for (size_t i = 0; i < sizeof joins / sizeof joins[0]; i++) if (n == strlen(joins[i]) && !memcmp(s, joins[i], n)) return false;
     if (*s >= 'a' && *s <= 'z') {   /* Close is a name, close a command, and buton neither */
         const BareHint *command = bare__hint(bare__command_hints, s, end, &len);

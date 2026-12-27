@@ -82,7 +82,8 @@ const char *bare__trim(const char *s, const char *end) {
 
 const char *bare__find_state(const char *s, const char *end) {
     while (s < end) {
-        if (space(*s)) { s++; continue; }
+        const char *printed = bare__printed(s, end);
+        if (printed || space(*s)) { s = printed ? printed : s + 1; continue; }
         if (*s == '"') {
             const char *close = string_end(s + 1, end);
             if (!close) return NULL;
@@ -96,10 +97,29 @@ const char *bare__find_state(const char *s, const char *end) {
         const char *to = t.to;
         while (t.to > s + 1 && strchr(".,:;?!)", t.to[-1])) t.to--;
         if (bare__want_of(&t) || (h && h->right[0]) || bare__says_visible(t.from, t.to) || bare__negates(t.from, t.to) ||
-            bare__state_near(t.from, (size_t)(t.to - t.from))) return s;
+            (!bare__role_near(t.from, (size_t)(t.to - t.from)) && bare__state_near(t.from, (size_t)(t.to - t.from)))) return s;
         s = to;
     }
     return NULL;
+}
+
+bool bare__must_be_gone(const BareRead *r) {
+    bool quoted = false;
+    for (const char *s = r->begin; s < r->end;) {
+        if (*s == '"') quoted = !quoted;
+        if (space(*s) || *s == '"') { s++; continue; }
+        BareToken t = { BARE_TOK_WORD, s, s, NULL, NULL, false };
+        while (t.to < r->end && !space(*t.to) && *t.to != '"') t.to++;
+        s = t.to;
+        size_t len = 0;
+        const BareHint *h = quoted ? NULL : bare__hint(bare__state_hints, t.from, r->end, &len);
+        if (h) s = t.from + len;                                   /* not enabled says disabled */
+        const char *is = h ? h->right : quoted ? NULL : bare__state_near(t.from, (size_t)(t.to - t.from));
+        if (is && (!strcmp(is, "gone") || !strcmp(is, "absent"))) return true;
+        BareWant want = bare__want_of(&t);                         /* also in quotes: a repair may take them off */
+        if (want == BARE_WANT_GONE || want == BARE_WANT_ABSENT || (!h && !quoted && bare__negates(t.from, t.to))) return true;
+    }
+    return false;
 }
 
 /* ---- errors ----------------------------------------------------------------- */
@@ -218,7 +238,7 @@ static bool read_id(BareRead *r, BareToken *t) {
     if (bad) {
         bare__read_wrong(r, "an ID with other characters than letters, digits and _ - . : / [ ] goes in quotes: %s",
                          bare__shown(what, t->from, s));
-        bare__read_quote(r, "", t->in, s);
+        if (!bare__must_be_gone(r)) bare__read_quote(r, "", t->in, s);
         return false;
     }
     if (s == t->in) return bare__read_wrong(r, "there is no ID after the #");
@@ -233,7 +253,9 @@ static bool read_string(BareRead *r, BareToken *t, const char *open) {
     if (!t->in_to) {
         bare__read_wrong(r, "the closing \" is missing: %s", bare__shown(what, open, r->end));
         const char *semicolon = memchr(open, ';', (size_t)(r->end - open)), *to = semicolon ? semicolon : r->end;
-        bare__read_repair(r, to, to, "\"");   /* a command after a ; is likelier than a text with one */
+        BareRead command = *r;
+        command.end = to;
+        if (!bare__must_be_gone(&command)) bare__read_repair(r, to, to, "\"");   /* a command after a ; is likelier than a text with one */
         return false;
     }
     t->to = r->at = t->in_to + 1;
