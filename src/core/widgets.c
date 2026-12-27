@@ -24,6 +24,15 @@ static void open_widget(const BareBox *b, const char *file, int line) {
     bare__dim_disabled(bare_ctx_current());
 }
 
+/* A checkbox or slider changed after it was opened: what a test reads is what is drawn. */
+static void late_state(bool checked, float now, uint8_t which) {
+    BareElem *e = bare__open_elem(bare_ctx_current());
+    if (!e) return;
+    e->late |= which;
+    e->late_checked = checked;
+    e->late_now = now;
+}
+
 static bool activated(BareState s, bool enter) {
     return s.focused && (bare_key_pressed(BARE_KEY_SPACE) || (enter && bare_key_pressed(BARE_KEY_ENTER)));
 }
@@ -64,6 +73,7 @@ bool bare_checkbox_(const char *label, bool *value, const BareBox *box, const ch
             on = !on;
             changed = true;
             if (value) *value = on;
+            late_state(on, 0, BARE__LATE_CHECKED);
         }
         BareColor ring = s.hovered ? t->muted : t->border;
         if (ring.a < 90) ring.a = 90;
@@ -124,6 +134,7 @@ bool bare_slider_(float *value, float lo, float hi, const BareBox *box, const ch
         float a = lo < hi ? lo : hi, z = lo < hi ? hi : lo;
         if (v < a) v = a;
         if (v > z) v = z;
+        if (v != old) late_state(false, v, BARE__LATE_NOW);
         float f = span != 0 ? (v - lo) / span : 0;
 
         /* The track, its filled part, then the knob between two growing spacers. */

@@ -258,6 +258,7 @@ static int push_overlay(BareContext *ctx, int parent, const BareBox *box, int ov
     p->last_child = prev;
     p->child_count--;
     ctx->elems[i].overlay = (uint8_t)overlay;
+    ctx->elems[i].own = true;
     return i;
 }
 
@@ -298,7 +299,8 @@ void bare__scroll_close(BareContext *ctx, int index) {
             .passthrough = true,
             .animate = BARE_EASE(0.2f, BARE_EASE_OUT),
         };
-        bare__tree_push(ctx, &bar, "bare.scrollbar", 0);
+        int b = bare__tree_push(ctx, &bar, "bare.scrollbar", 0);
+        if (b >= 0) ctx->elems[b].own = true;
         ctx->depth--;
         e = &ctx->elems[index];   /* pushing may have moved the array */
     }

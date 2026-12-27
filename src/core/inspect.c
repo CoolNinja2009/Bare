@@ -125,11 +125,11 @@ static struct BareInspect *inspect_for(BareContext *ctx) {
     return ctx->inspect;
 }
 
-/* Bare's own elements have IDs too, but not from the app: the root, scrollbars, the text a field shows. */
-static bool bares_own(const BareContext *ctx, int i) {
-    const BareElem *e = &ctx->elems[i];
-    if (e->parent < 0 || e->overlay || ctx->elems[e->parent].overlay) return true;
-    return e->text && ctx->elems[e->parent].box.a11y.role == BARE_ROLE_EDIT;
+void bare__late_value(BareContext *ctx, BareElem *e, const char *value) {
+    const char *had = e->box.a11y.value;
+    if (!ctx->names_kept || (had && !strcmp(had, value))) return;
+    e->late_value = bare__arena_strdup(&ctx->frame, value);
+    e->late |= BARE__LATE_VALUE;
 }
 
 /* The dots of a password field say how long it is. */
@@ -167,9 +167,10 @@ BareSeenList bare__inspect(BareContext *ctx, bool all) {
     int32_t *elem_of = bare__arena_alloc(arena, (size_t)n * sizeof *elem_of, sizeof *elem_of);
     int32_t *node_at = bare__arena_alloc(arena, (size_t)n * sizeof *node_at, sizeof *node_at);   /* element -> node + 1 */
     int32_t *seen_at = bare__arena_alloc(arena, (size_t)n * sizeof *seen_at, sizeof *seen_at);   /* element -> listed + 1 */
+    int32_t *place = bare__arena_alloc(arena, (size_t)n * sizeof *place, sizeof *place);         /* listed -> element */
     int32_t *name_at = bare__arena_alloc(arena, (size_t)n * sizeof *name_at, sizeof *name_at);
     int32_t *end = bare__subtree_ends(ctx, arena);
-    if (!elem_of || !node_at || !seen_at || !name_at || !end) return none;
+    if (!elem_of || !node_at || !seen_at || !place || !name_at || !end) return none;
     if (!bare__a11y_build(ctx, &in->tree, arena, elem_of)) return none;
     const BareA11yTree *t = &in->tree.tree;
     for (int k = 0; k < t->count; k++) node_at[elem_of[k]] = k + 1;
@@ -177,18 +178,24 @@ BareSeenList bare__inspect(BareContext *ctx, bool all) {
     int count = 0;
     for (int i = 0; i < n; i++) {
         const BareElem *e = &ctx->elems[i];
-        if (all || node_at[i] || ((e->box.id || bare__reacts(e)) && !bares_own(ctx, i))) seen_at[i] = ++count;
+        if (seen_at[i]) continue;   /* an editor's text area: its frame stands for it */
+        if (!all && !node_at[i] && !e->area && (e->own || !(e->box.id || bare__reacts(e)))) continue;
+        place[count] = i;
+        seen_at[i] = ++count;
+        if (e->area) seen_at[e->area] = count;
     }
     BareSeen *list = bare__arena_alloc(arena, (size_t)count * sizeof *list, sizeof(BareId));
     if (!list) return none;
 
-    for (int i = 0; i < n; i++) {
-        if (!seen_at[i]) continue;
+    for (int k = 0; k < count; k++) {
+        const BareElem *at = &ctx->elems[place[k]];
+        int i = at->area ? at->area : place[k];
         const BareElem *e = &ctx->elems[i];
-        BareSeen *s = &list[seen_at[i] - 1];
+        BareSeen *s = &list[k];
         s->id = e->id;
+        s->app_id = at->own ? 0 : at->box.id;
         s->parent = -1;
-        for (int p = e->parent; p >= 0; p = ctx->elems[p].parent) if (seen_at[p]) { s->parent = seen_at[p] - 1; break; }
+        for (int p = at->parent; p >= 0; p = ctx->elems[p].parent) if (seen_at[p]) { s->parent = seen_at[p] - 1; break; }
         s->rect = ctx->hits[i].rect;
         s->visible = visible_part(ctx, i);
         s->disabled = e->disabled;
@@ -198,26 +205,26 @@ BareSeenList bare__inspect(BareContext *ctx, bool all) {
         s->file = e->file;
         s->line = e->line;
         s->hit = i;
-        if (e->box.id && ctx->shared->id_names) {
-            const IdName *known = slot_for(ctx->shared->id_names->slots, e->id);
+        if (s->app_id && ctx->shared->id_names) {
+            const IdName *known = slot_for(ctx->shared->id_names->slots, s->app_id);
             if (known->id) s->id_name = bare__arena_strdup(arena, known->text);
         }
-        name_at[i] = -1;
+        name_at[k] = -1;
         if (node_at[i]) {
             const BareA11yNode *nd = &t->nodes[node_at[i] - 1];
             s->role = nd->role;
-            s->checked = nd->checked;
+            s->checked = e->late & BARE__LATE_CHECKED ? e->late_checked : nd->checked;
             s->mixed = nd->mixed;
             s->selected = nd->selected;
             s->password = nd->password;
-            s->now = nd->now;
+            s->now = e->late & BARE__LATE_NOW ? e->late_now : nd->now;
             s->min = nd->min;
             s->max = nd->max;
-            name_at[i] = nd->name;
+            name_at[k] = nd->name;
         } else if (e->text) {
-            if (!in_password(ctx, i)) name_at[i] = bare__a11y_gather(ctx, &in->tree, arena, end, i, i + 1);
+            if (!in_password(ctx, i)) name_at[k] = bare__a11y_gather(ctx, &in->tree, arena, end, i, i + 1);
         } else if (s->clickable) {
-            name_at[i] = bare__a11y_gather(ctx, &in->tree, arena, end, i + 1, end[i]);
+            name_at[k] = bare__a11y_gather(ctx, &in->tree, arena, end, i + 1, end[i]);
         }
     }
     int f = focused_elem(ctx, t, elem_of);
@@ -226,12 +233,14 @@ BareSeenList bare__inspect(BareContext *ctx, bool all) {
 
     /* Only now: gathering names moves the strings. */
     const char *strings = in->tree.str;
-    for (int i = 0; i < n; i++) {
-        if (!seen_at[i]) continue;
-        BareSeen *s = &list[seen_at[i] - 1];
-        if (name_at[i] >= 0 && (strings[name_at[i]] || node_at[i])) s->name = strings + name_at[i];
-        int value = node_at[i] ? t->nodes[node_at[i] - 1].value : -1;
-        if (value >= 0 && !s->password) s->value = strings + value;
+    for (int k = 0; k < count; k++) {
+        BareSeen *s = &list[k];
+        const BareElem *e = &ctx->elems[s->hit];
+        int node = node_at[s->hit] - 1;
+        if (name_at[k] >= 0 && (strings[name_at[k]] || node >= 0)) s->name = strings + name_at[k];
+        if (node < 0 || s->password) continue;
+        if (e->late & BARE__LATE_VALUE) s->value = e->late_value ? bare__arena_strdup(arena, e->late_value) : NULL;
+        else if (t->nodes[node].value >= 0) s->value = strings + t->nodes[node].value;
     }
     return (BareSeenList){ list, count };
 }

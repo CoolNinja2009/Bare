@@ -55,6 +55,7 @@ static void button(BareContext *ctx, int b, bool down, BareVec2 p, double t) {
         ctx->held[s] = true;
         int i = bare__hit_find(ctx, p);
         click_chain(ctx, i, &ctx->press[s]);
+        if (ctx->press[s].count) ctx->acted = true;   /* else nobody sees it: something disabled took it */
         if (s == BARE__PRESS_LEFT) {
             count_click(ctx, p, t);
             ctx->press_began = ctx->press[s];
@@ -73,6 +74,7 @@ static void button(BareContext *ctx, int b, bool down, BareVec2 p, double t) {
         if (bare__chain_has(&now, id) && !bare__chain_has(out, id) && out->count < BARE__MAX_DEPTH + 1)
             out->ids[out->count++] = id;
     }
+    if (ctx->press[s].count) ctx->acted = true;
     ctx->held[s] = false;
     ctx->press[s].count = 0;
 }
@@ -84,6 +86,7 @@ void bare_ctx_event(BareContext *ctx, const BareEvent *e) {
         ctx->mouse = (BareVec2){ e->as.mouse.x, e->as.mouse.y };
         ctx->mouse_in = true;
         ctx->mouse_moved = true;
+        for (int s = 0; s < BARE__PRESS_COUNT; s++) if (ctx->press[s].count) ctx->acted = true;
         if (ctx->drag_id && ctx->held[BARE__PRESS_LEFT]) bare__scroll_drag(ctx, ctx->mouse);
         break;
     case BARE_EVENT_MOUSE_LEAVE:
@@ -99,6 +102,7 @@ void bare_ctx_event(BareContext *ctx, const BareEvent *e) {
             ctx->wheel.x += e->as.wheel.dx * k;
             ctx->wheel.y -= e->as.wheel.dy * k;   /* the DOM's deltaY is + downward */
         }
+        ctx->acted = true;
         bare__scroll_wheel(ctx, e->as.wheel.dx, e->as.wheel.dy, e->as.wheel.precise);   /* scroll.c */
         break;
     case BARE_EVENT_KEY: {

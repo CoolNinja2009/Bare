@@ -186,6 +186,7 @@ static int show(BareContext *ctx, BareEditCtx *e, const BareInput *in, const Bar
         }
     }
     int ti = bare__text_push(ctx, s, n, &st, file, line);
+    if (ti >= 0) ctx->elems[ti].own = true;
     if (ti < 0 || !ctx->elems[ti].text) return ti;
     BareElem *te = &ctx->elems[ti];
     if (!e->multiline) {
@@ -372,6 +373,7 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
         ed->blink = ctx->time;
         ctx->a11y_sel_id = 0;
     }
+    if (!in->password) bare__late_value(ctx, &ctx->elems[fi], buf);
     bool now_focused = ctx->focus_id == id;   /* Escape may have blurred it */
     if (now_focused)
         ctx->ti_kind = in->password ? BARE_TEXT_INPUT_PASSWORD

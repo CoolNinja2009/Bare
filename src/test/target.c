@@ -37,24 +37,34 @@ BareRole bare__role_from(const char *name) {
 
 /* ---- finding -------------------------------------------------------------- */
 
-static BareId id_of(const BareTarget *t) { return t->id[0] ? bare__id_of(t->id, t->has_index, t->index) : 0; }
+/* The IDs a target can mean: #row[3] is BARE_IDI("row", 3), and BARE_ID("row[3]") too, which reads and prints the same. */
+typedef struct Ids { BareId a, b; } Ids;
 
-static bool is(const BareSeen *s, const BareTarget *t, BareId id) {
-    if (id && s->id != id) return false;
+static Ids ids_of(const BareTarget *t) {
+    if (!t->id[0]) return (Ids){ 0, 0 };
+    BareId a = bare__id_of(t->id, t->has_index, t->index);
+    if (!t->has_index) return (Ids){ a, a };
+    char text[sizeof t->id + 16];
+    snprintf(text, sizeof text, "%s[%u]", t->id, (unsigned)t->index);
+    return (Ids){ a, bare__id_of(text, false, 0) };
+}
+
+static bool is(const BareSeen *s, const BareTarget *t, Ids id) {
+    if (id.a && s->app_id != id.a && s->app_id != id.b) return false;
     if (t->role ? s->role != t->role : t->any_box && s->role) return false;
     return !t->has_name || !strcmp(s->name ? s->name : "", t->name);
 }
 
 static bool inside(const BareSeenList *l, int i, const BareTarget *t) {
     if (!t) return true;
-    BareId id = id_of(t);
+    Ids id = ids_of(t);
     for (; i >= 0; i = l->at[i].parent)
         if (is(&l->at[i], t, id) && inside(l, i, t->in)) return true;
     return false;
 }
 
 int bare__find(const BareSeenList *l, const BareTarget *t, int *out, int max) {
-    BareId id = id_of(t);
+    Ids id = ids_of(t);
     int n = 0;
     for (int i = 0; i < l->count; i++) {
         if (!is(&l->at[i], t, id) || !inside(l, i, t->in)) continue;

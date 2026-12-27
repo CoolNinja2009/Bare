@@ -793,6 +793,8 @@ static void find_bar(View *w, BareId id) {
     bool shift = ctx->key_down[BARE_KEY_SHIFT];
     bare_column(.id = bare__hash_str(id, "bar"), .width = BARE_GROW, .gap = 6, .pad = { 6, 8, 6, 8 },
                 .border_color = t->border, .color = alpha(t->surface, 160)) {
+        BareElem *bar = bare__open_elem(ctx);
+        if (bar) bar->own = true;
         if (v->goto_open) {
             bare_row(.gap = 8, .align = BARE_CENTER) {
                 const char *hint = fmt(ctx, "Go to line (1 - %d)", w->d->count);
@@ -985,6 +987,8 @@ static void mini_draw(View *w, const BareNode *node, BareId mm, float mw, BareCo
     box.color = bg;
     box.clip = true;
     bare_open_(&box, file, line);
+    BareElem *own = bare__open_elem(ctx);
+    if (own) own->own = true;
     int pw = (int)ceilf(mw * ctx->scale), ph = (int)ceilf(g.h * ctx->scale);
     if (pw > 0 && ph > 0 && ph <= 16384) {
         BareColor text = w->st.color;
@@ -1073,6 +1077,8 @@ static void over_draw(View *w, const BareNode *node, BareId ov, BareColor bg, co
     box.color = bg;
     box.clip = true;
     bare_open_(&box, file, line);
+    BareElem *own = bare__open_elem(ctx);
+    if (own) own->own = true;
     float h = over_height(w, node, box_h), doc = (float)total_rows(w) * w->lh;
     int n = (int)ceilf(h);
     if (n > 0 && n <= 16384 && doc > 0) {
@@ -1325,6 +1331,7 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
     int ai = bare__tree_push(ctx, &area, file, line);
     if (ai >= 0) {
         ctx->elems[ai].focus = off ? 0 : kind;
+        ctx->elems[oi].area = ai;
         if (ctx->focus_id == v->area) ctx->focus_kind = kind;   /* the push made it a plain focusable box */
         if (ctx->depth < BARE__MAX_DEPTH) ctx->stack[ctx->depth++] = ai;
         float vis_h = node && node->view.y > 0 ? node->view.y : 1200;

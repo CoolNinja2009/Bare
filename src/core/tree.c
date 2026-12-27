@@ -60,6 +60,7 @@ void bare__tree_begin(BareContext *ctx) {
     /* The root: the whole window, a column with no padding. */
     BareBox root = { .width = ctx->width, .height = ctx->height, .id = bare_id("bare.root") };
     int i = bare__tree_push(ctx, &root, "bare", 0);
+    if (i >= 0) ctx->elems[i].own = true;
     ctx->stack[ctx->depth++] = i;
 }
 
@@ -86,7 +87,10 @@ int bare__tree_push(BareContext *ctx, const BareBox *in, const char *file, int l
     BareElem *e = &ctx->elems[index];
     memset(e, 0, sizeof *e);
     bare__style_box(ctx, in, &e->box, file, line);   /* its style chain under it */
-    if (e->box.a11y.role && (ctx->a11y_listening || ctx->shared->id_names)) bare__a11y_keep(ctx, &e->box.a11y);
+    if (e->box.a11y.role) {
+        if (ctx->a11y_listening || ctx->shared->id_names) bare__a11y_keep(ctx, &e->box.a11y);
+        else ctx->names_kept = false;   /* also when it's switched off in the middle of a frame */
+    }
     const BareBox *box = &e->box;
     const BareLook hover = box->hover, press = box->press, focus = box->focus;
     const BareCursor cursor = box->cursor;
@@ -282,12 +286,17 @@ bool bare__disabled_here(const BareContext *ctx) {
     return ctx && ctx->depth > 0 && ctx->elems[ctx->stack[ctx->depth - 1]].disabled;
 }
 
+BareElem *bare__open_elem(BareContext *ctx) {
+    if (!ctx || !ctx->in_frame || ctx->overflow || ctx->depth < 1) return NULL;
+    return &ctx->elems[ctx->stack[ctx->depth - 1]];
+}
+
 /* On the pushed element, not through the widget's options: there .disabled and
  * .opacity may still sit in a style. Only the widget itself is dimmed, never the
  * box that disabled it, so a widget in a disabled panel isn't dimmed twice. */
 void bare__dim_disabled(BareContext *ctx) {
-    if (!ctx || !ctx->in_frame || ctx->overflow || !bare__disabled_here(ctx)) return;
-    BareElem *e = &ctx->elems[ctx->stack[ctx->depth - 1]];
+    BareElem *e = bare__open_elem(ctx);
+    if (!e || !e->disabled) return;
     e->box.opacity *= 0.5f;
     e->opacity *= 0.5f;
 }

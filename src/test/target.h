@@ -16,7 +16,7 @@ typedef struct BareTarget {
     bool     any_box;
     char     name[256], id[BARE__ID_BYTES];    /* id: without the '#', "" = none */
     bool     has_name, has_index;   /* has_name with "": one without a name */
-    uint32_t index;                 /* #id[index] */
+    uint32_t index;                 /* #id[index]: BARE_IDI(id, index), or BARE_ID of that very text */
     struct BareTarget *in;          /* it is this one or inside it; NULL = anywhere */
 } BareTarget;
 

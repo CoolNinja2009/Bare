@@ -31,7 +31,8 @@ static void start(bool names) {
     if (names) bare__name_ids(ctx, true);
 }
 static void stop(void) { bare_ctx_destroy(ctx); ctx = NULL; }
-static void begin(void) { bare_ctx_begin(ctx, 800, 600, 1.0f, 0.0); }
+static double clock_now;                             /* moves only where a test needs animations to end */
+static void begin(void) { bare_ctx_begin(ctx, 800, 600, 1.0f, clock_now); }
 static void end(void) { bare_ctx_end(ctx, NULL); }
 
 static char secret[32] = "hunter2", name_text[32] = "Ada";
@@ -508,6 +509,305 @@ TEST(screen_readers_notice_nothing) {
     stop();
 }
 
+/* ---- in step with the app: when no frame is due, the list says what the app's variables say ---- */
+
+static bool again;
+
+static void event(BareEvent e) { bare_ctx_event(ctx, &e); }
+static void type(const char *s) {
+    BareEvent e = { .kind = BARE_EVENT_TEXT };
+    e.as.text.utf8 = s;
+    e.as.text.len = (int)strlen(s);
+    event(e);
+}
+static void key(BareKey k) {
+    BareEvent e = { .kind = BARE_EVENT_KEY };
+    e.as.key.key = k;
+    e.as.key.down = true;
+    event(e);
+    e.as.key.down = false;
+    event(e);
+}
+static void move(float x, float y) {
+    BareEvent e = { .kind = BARE_EVENT_MOUSE_MOVE };
+    e.as.mouse.x = x;
+    e.as.mouse.y = y;
+    event(e);
+}
+static void button(bool down, float x, float y) {
+    BareEvent e = { .kind = BARE_EVENT_MOUSE_BUTTON };
+    e.as.button.button = BARE_MOUSE_LEFT;
+    e.as.button.down = down;
+    e.as.button.x = x;
+    e.as.button.y = y;
+    event(e);
+}
+
+/* What comes first is made from what the later elements change. */
+static struct { char text[32], pass[32]; bool on; float level; int picked, submits; bool clear; BareId next; } form;
+
+static void form_frame(void) {
+    clock_now += 0.1;
+    begin();
+    bare_button("Save", .id = BARE_ID("save"), .disabled = !form.text[0], .width = 100, .height = 20);
+    bare_textf("level %.0f, picked %d, %s", (double)form.level, form.picked, form.on ? "on" : "off");
+    BareState s = bare_input(form.text, sizeof form.text, .id = BARE_ID("text"), .label = "Text", .width = 200);
+    if (s.submitted) {
+        form.submits++;
+        if (form.clear) form.text[0] = 0;
+        if (form.next) bare_focus(form.next);
+    }
+    bare_input(form.pass, sizeof form.pass, .id = BARE_ID("pass"), .label = "Pass", .password = true,
+               .width = 200);
+    bare_checkbox("On", &form.on, .id = BARE_ID("on"), .position = BARE_ABSOLUTE, .y = 200, .width = 100, .height = 20);
+    bare_slider(&form.level, 0, 100, .id = BARE_ID("level"), .position = BARE_ABSOLUTE, .y = 250, .width = 118, .height = 24);
+    bare_column(.position = BARE_ABSOLUTE, .y = 300, .width = 100) {
+        for (int i = 0; i < 2; i++)
+            if (bare_list_item(i ? "One" : "Zero", form.picked == i, .id = BARE_IDI("item", i), .height = 30).clicked)
+                form.picked = i;
+    }
+    bare_ctx_end(ctx, &again);
+}
+/* Until no frame is due. */
+static int settle(void) {
+    int n = 0;
+    do { form_frame(); n++; } while (again && n < 200);
+    return n;
+}
+static void form_start(void) {
+    memset(&form, 0, sizeof form);
+    start(true);
+    settle();
+}
+static const BareSeen *seen(const char *id) {
+    static BareSeenList l;
+    l = bare__inspect(ctx, false);
+    int i = only(&l, target(0, NULL, id));
+    return i >= 0 ? &l.at[i] : NULL;
+}
+static bool label_is(const char *want) {
+    BareSeenList l = bare__inspect(ctx, false);
+    return count(&l, target(BARE_ROLE_TEXT, want, NULL)) == 1;
+}
+
+TEST(typed_text_is_seen_at_once) {
+    form_start();
+    bare_ctx_a11y_act(ctx, bare_id("text"), BARE_A11Y_SET_FOCUS, NULL);
+    settle();
+    CHECK(!strcmp(seen("text")->value, ""));
+    type("abc");
+    form_frame();
+    CHECK(!strcmp(form.text, "abc") && !strcmp(seen("text")->value, "abc"));
+    CHECK(ctx->elems[seen("text")->hit].box.a11y.value[0] == 0);   /* a screen reader gets it with the next frame, as before */
+    key(BARE_KEY_BACKSPACE);
+    form_frame();
+    CHECK(!strcmp(seen("text")->value, "ab"));
+    bare_ctx_a11y_act(ctx, bare_id("text"), BARE_A11Y_SET_TEXT, "said");
+    form_frame();
+    CHECK(!strcmp(form.text, "said") && !strcmp(seen("text")->value, "said"));
+    bare_ctx_a11y_act(ctx, bare_id("pass"), BARE_A11Y_SET_FOCUS, NULL);
+    settle();
+    type("hunter2");
+    form_frame();
+    CHECK(!strcmp(form.pass, "hunter2") && !seen("pass")->value);
+    stop();
+}
+
+/* Typing brings one more frame, as a click does: elements before the field were declared with the old text. */
+TEST(typing_reaches_what_came_before) {
+    form_start();
+    bare_ctx_a11y_act(ctx, bare_id("text"), BARE_A11Y_SET_FOCUS, NULL);
+    settle();
+    CHECK(seen("save")->disabled);
+    type("abc");
+    form_frame();
+    CHECK(again);
+    settle();
+    CHECK(!seen("save")->disabled);
+    form.clear = true;                       /* the app empties the field after bare_input returned */
+    key(BARE_KEY_ENTER);
+    settle();
+    CHECK(form.submits == 1 && !strcmp(seen("text")->value, "") && seen("save")->disabled);
+    stop();
+}
+
+TEST(slider_is_seen_at_once) {
+    form_start();
+    move(59, 262);
+    settle();
+    button(true, 59, 262);
+    form_frame();
+    CHECK_NEAR(form.level, 50, 0.01);
+    CHECK_NEAR(seen("level")->now, form.level, 0);
+    settle();
+    CHECK(label_is("level 50, picked 0, off"));
+    move(84, 262);                           /* held */
+    form_frame();
+    CHECK_NEAR(form.level, 75, 0.01);
+    CHECK_NEAR(seen("level")->now, form.level, 0);
+    settle();
+    CHECK(label_is("level 75, picked 0, off"));
+    CHECK(settle() == 1);                    /* held still: no more frames */
+    button(false, 84, 262);
+    settle();
+    key(BARE_KEY_HOME);
+    form_frame();
+    CHECK(form.level == 0 && seen("level")->now == 0);
+    settle();
+    form.level = 400;                        /* the app's mistake: the slider puts it in range */
+    form_frame();
+    CHECK(form.level == 100 && seen("level")->now == 100);
+    stop();
+}
+
+TEST(checkbox_and_item_are_in_step) {
+    form_start();
+    move(10, 210);
+    settle();
+    button(true, 10, 210);
+    settle();
+    CHECK(!seen("on")->checked);
+    button(false, 10, 210);
+    form_frame();
+    CHECK(form.on && seen("on")->checked);
+    settle();
+    CHECK(label_is("level 0, picked 0, on"));
+    key(BARE_KEY_SPACE);
+    form_frame();
+    CHECK(!form.on && !seen("on")->checked);
+    settle();
+    bare_ctx_a11y_act(ctx, bare_id("on"), BARE_A11Y_CLICK, NULL);
+    form_frame();
+    CHECK(form.on && seen("on")->checked);
+    move(10, 345);
+    settle();
+    button(true, 10, 345);
+    button(false, 10, 345);
+    settle();
+    BareSeenList l = bare__inspect(ctx, false);
+    CHECK(form.picked == 1 && l.at[only(&l, target(BARE_ROLE_LIST_ITEM, "One", NULL))].selected);
+    CHECK(!l.at[only(&l, target(BARE_ROLE_LIST_ITEM, "Zero", NULL))].selected);
+    stop();
+}
+
+/* A focus that moves while the frame is being declared is drawn in the next one, so there must be one. */
+TEST(focus_is_in_step) {
+    form_start();
+    bare_ctx_a11y_act(ctx, bare_id("text"), BARE_A11Y_SET_FOCUS, NULL);
+    settle();
+    CHECK(seen("text")->focused);
+    key(BARE_KEY_ESCAPE);
+    form_frame();
+    CHECK(!seen("text")->focused && again);
+    settle();
+    CHECK(!seen("text")->focused);
+    bare_ctx_a11y_act(ctx, bare_id("text"), BARE_A11Y_SET_FOCUS, NULL);
+    settle();
+    form.next = bare_id("on");
+    key(BARE_KEY_ENTER);
+    settle();
+    CHECK(seen("on")->focused && !seen("text")->focused);
+    stop();
+}
+
+static BareDoc *doc;
+static bool parts;
+
+static void editor_frame(void) {
+    begin();
+    bare_editor(doc, .id = BARE_ID("code"), .label = "Code", .minimap = parts, .overview = parts);
+    bare_ctx_end(ctx, &again);
+}
+
+TEST(an_editor_is_one_element) {
+    start(true);
+    doc = bare_doc_create();
+    bare_doc_set_text(doc, "one\ntwo", -1);
+    parts = true;
+    for (int i = 0; i < 3; i++) editor_frame();
+    BareSeenList l = bare__inspect(ctx, false);
+    CHECK(l.count == 1);
+    int i = only(&l, target(BARE_ROLE_EDIT, "Code", "code"));
+    CHECK(i == 0 && only(&l, target(0, NULL, "code")) == 0);
+    CHECK(strstr(line_of(&l, 0), "edit \"Code\" #code value \"one\" ["));
+    CHECK(!strstr(line_of(&l, 0), "clickable?") && ctx->hits[l.at[0].hit].id == l.at[0].id);
+
+    bare_ctx_a11y_act(ctx, l.at[0].id, BARE_A11Y_SET_FOCUS, NULL);
+    editor_frame();
+    editor_frame();
+    type("X");
+    editor_frame();                          /* the value is the line as it is now */
+    l = bare__inspect(ctx, false);
+    CHECK(l.at[0].focused && !strcmp(l.at[0].value, "Xone"));
+
+    bare_editor_open(doc, BARE_EDITOR_BAR_FIND);
+    for (int k = 0; k < 3; k++) editor_frame();
+    l = bare__inspect(ctx, false);
+    BareTarget next = target(BARE_ROLE_BUTTON, "Next", NULL), code = target(0, NULL, "code");
+    next.in = &code;
+    CHECK(count(&l, next) == 1);             /* the bar's controls are the user's, its boxes aren't */
+    for (int k = 0; k < l.count; k++) CHECK(l.at[k].role && l.at[k].parent < k);
+    stop();
+    bare_doc_free(doc);
+}
+
+TEST(brackets_in_a_name) {
+    static const struct { bool literal, indexed; } both[] = { { true, false }, { false, true }, { true, true } };
+    for (int k = 0; k < 3; k++) {
+        start(true);
+        begin();
+        if (both[k].literal) { bare_row(.id = bare_id("row[3]")) { bare_button("Go", .id = bare_id("go")); } }
+        if (both[k].indexed) { bare_row(.id = bare_id_index("row", 3)) { bare_button("Go", .id = bare_id("go2")); } }
+        end();
+        BareSeenList l = bare__inspect(ctx, false);
+        BareTarget row = target(0, NULL, "row"), go = target(BARE_ROLE_BUTTON, "Go", NULL);
+        row.has_index = true;
+        row.index = 3;
+        go.in = &row;
+        CHECK(count(&l, row) == both[k].literal + both[k].indexed);
+        CHECK(count(&l, go) == both[k].literal + both[k].indexed);
+        CHECK(!strncmp(line_of(&l, 0), "box #row[3] [", 13));
+        row.index = 4;
+        CHECK(count(&l, row) == 0);
+        CHECK(count(&l, target(0, NULL, "row")) == 0);
+        stop();
+    }
+}
+
+/* Two elements with one ID are a mistake the test should be able to show. */
+TEST(a_duplicate_id_is_printed) {
+    start(true);
+    bare_ctx_set_log(ctx, quiet, NULL);
+    begin();
+    bare_button("A", .id = BARE_ID("same"));
+    bare_button("B", .id = BARE_ID("same"));
+    end();
+    BareSeenList l = bare__inspect(ctx, false);
+    CHECK(strstr(line_of(&l, 0), "button \"A\" #same [") && strstr(line_of(&l, 1), "button \"B\" #same ["));
+    CHECK(count(&l, target(0, NULL, "same")) == 2 && only(&l, target(0, "B", "same")) == 1);
+    stop();
+}
+
+/* Switched off in the middle of a frame: some labels are the app's own strings, and may be gone. */
+TEST(switching_off_in_a_frame) {
+    for (int listen = 0; listen < 2; listen++) {
+        start(!listen);
+        if (listen) bare_ctx_a11y_listen(ctx, true);
+        begin();
+        bare_button("A", .a11y = { .label = "a" });
+        if (listen) bare_ctx_a11y_listen(ctx, false);
+        else bare__name_ids(ctx, false);
+        bare_button("B", .a11y = { .label = "b" });
+        if (listen) bare_ctx_a11y_listen(ctx, true);
+        else bare__name_ids(ctx, true);
+        end();
+        CHECK(bare__inspect(ctx, false).count == 0);
+        screen();
+        CHECK(bare__inspect(ctx, false).count > 0);
+        stop();
+    }
+}
+
 TEST(roles_have_names) {
     CHECK(!strcmp(bare__role_name(BARE_ROLE_NONE), "box"));
     CHECK(!strcmp(bare__role_name(BARE_ROLE_LIST_ITEM), "list-item"));
@@ -538,6 +838,15 @@ int main(void) {
     RUN(names_have_a_limit);
     RUN(free_when_off);
     RUN(screen_readers_notice_nothing);
+    RUN(typed_text_is_seen_at_once);
+    RUN(typing_reaches_what_came_before);
+    RUN(slider_is_seen_at_once);
+    RUN(checkbox_and_item_are_in_step);
+    RUN(focus_is_in_step);
+    RUN(an_editor_is_one_element);
+    RUN(brackets_in_a_name);
+    RUN(a_duplicate_id_is_printed);
+    RUN(switching_off_in_a_frame);
     RUN(roles_have_names);
     return test_report();
 }

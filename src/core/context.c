@@ -138,6 +138,7 @@ void bare_ctx_begin(BareContext *ctx, float width, float height, float scale, do
     bare__scroll_begin(ctx);  /* this frame's scroll offsets, before anyone reads them */
     bare__input_begin(ctx);   /* before any element asks whether it's hovered */
     bare__focus_begin(ctx);   /* Tab and Escape; what the focused field gets this frame */
+    ctx->focus_begun = ctx->focus_id;
     bare__tree_begin(ctx);
 }
 
@@ -165,7 +166,12 @@ const BareDrawList *bare_ctx_end(BareContext *ctx, bool *still_animating) {
     }
     ctx->follow_up = bare__input_end(ctx);
     bool more = ctx->follow_up || ctx->anim_active || ctx->text_redraw || ctx->scroll_active;
+    /* Typing, a press, a drag: as after a click, elements may have been declared before the app reacted. Not in follow_up,
+     * which redraws every window. */
+    if (ctx->in_take > 0 || ctx->acted) more = true;
+    ctx->acted = false;
     bare__focus_end(ctx);
+    if (ctx->focus_id != ctx->focus_begun) more = true;   /* it moved while elements were declared: some show the old one */
     bare__a11y_frame_end(ctx);
     if (ctx->in_count > 0) more = true;   /* keys after a Tab go to the next field, next frame */
     ctx->text_redraw = false;

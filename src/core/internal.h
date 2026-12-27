@@ -262,6 +262,14 @@ typedef struct BareElem {
     uint8_t     focus;              /* BARE__FOCUS_* */
     bool        disabled;           /* it or an ancestor is .disabled: no mouse, keys or focus */
     bool        a11y_password;      /* a password field: its text is never read out */
+    bool        own;                /* a part Bare made (scrollbar, minimap, a field's text): its id isn't the app's */
+    int32_t     area;               /* bare_editor's frame: the element of its text, 0 = none */
+    /* What a widget's state became after it was pushed, by this frame's input. Only a test reads it (inspect.c): a screen
+     * reader's tree has what was pushed, and the rest with the next frame. */
+    uint8_t     late;               /* BARE__LATE_*: which of these are set */
+    bool        late_checked;
+    float       late_now;
+    const char *late_value;
     float       scroll_pad;         /* added to the content (a text field's caret past the last glyph) */
     bool        no_bars;            /* a scroll box without scrollbars (single-line fields) */
     bool        virt;               /* holds a bare_visible run: */
@@ -270,6 +278,8 @@ typedef struct BareElem {
     int         virt_count, virt_last;
     float       virt_stride;
 } BareElem;
+
+enum { BARE__LATE_CHECKED = 1, BARE__LATE_NOW = 2, BARE__LATE_VALUE = 4 };
 
 #define BARE__MAX_DEPTH 256
 
@@ -473,6 +483,7 @@ struct BareContext {
     uint8_t       key_down[BARE_KEY_COUNT_], key_pressed[BARE_KEY_COUNT_];
     BareCursor    cursor;
     bool          mouse_moved;       /* since the last frame ended */
+    bool          acted;             /* a press, a release, a drag or the wheel reached an element since the last frame ended */
     BareVec2      wheel;             /* bare_wheel: DOM deltas since the last frame ended */
     uint8_t       side_pressed;      /* bit 0 Back, bit 1 Forward: pressed since the last frame ended */
     BareVec2      press_pos;         /* where the left button last went down */
@@ -529,6 +540,7 @@ struct BareContext {
 
     /* Focus and text fields (focus.c, edit.c, field.c). */
     BareId        focus_id;          /* 0 = nothing focused */
+    BareId        focus_begun;       /* focus_id when this frame's first element was declared */
     uint8_t       focus_kind;        /* BARE__FOCUS_* of the focused element, as last declared */
     uint8_t       focus_how;         /* 1 = mouse, 2 = keyboard (Tab), 3 = bare_focus */
     bool          focus_declared;    /* the focused element was declared this frame */
@@ -559,7 +571,7 @@ struct BareContext {
     struct BareA11yBuf *a11y[2];     /* built alternately; [a11y_cur] is the newest */
     int           a11y_cur;
     bool          a11y_listening;    /* a bridge reads the trees: copy names as they're declared */
-    bool          names_kept;        /* they were copied through this whole frame (inspect.c) */
+    bool          names_kept;        /* every name of this frame was copied (inspect.c) */
     struct BareInspect *inspect;     /* the list a test reads (inspect.c); NULL until asked for */
 
     BareLogFn     log;
@@ -591,6 +603,7 @@ int bare__a11y_gather(BareContext *ctx, BareA11yBuf *b, BareArena *scratch, cons
 void bare__id_remember(BareContext *ctx, BareId id, const char *name, bool has_index, uint32_t index);
 void bare__id_names_free(BareShared *s);
 void bare__inspect_free(BareContext *ctx);
+void bare__late_value(BareContext *ctx, BareElem *e, const char *value);   /* copied, while a test watches */
 
 void bare__log(BareContext *ctx, const char *fmt, ...)
 #if defined(__GNUC__)
@@ -610,6 +623,7 @@ int  bare__tree_push(BareContext *ctx, const BareBox *box, const char *file, int
 int  bare__text_push(BareContext *ctx, const char *str, int len, const BareTextStyle *style, const char *file, int line);
 BareState bare__state_of(BareContext *ctx, int index);
 bool bare__disabled_here(const BareContext *ctx);   /* the open container is disabled, by itself or an ancestor */
+BareElem *bare__open_elem(BareContext *ctx);        /* the open container; NULL: none, or nested too deep */
 void bare__dim_disabled(BareContext *ctx);          /* Bare's widgets, just opened: half opacity when disabled */
 void bare__tree_begin(BareContext *ctx);
 void bare__tree_end(BareContext *ctx);
