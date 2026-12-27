@@ -9,6 +9,9 @@ endif()
 add_executable(test_pictures test_pictures.c)
 target_include_directories(test_pictures SYSTEM PRIVATE ${stb_SOURCE_DIR})
 target_compile_options(test_pictures PRIVATE ${BARE_WARNINGS})
+if(UNIX)
+    target_link_libraries(test_pictures PRIVATE m)
+endif()
 if(MSVC)
     target_compile_definitions(test_pictures PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
@@ -36,7 +39,14 @@ cli_test(gpu_none 2 ${shaders} ARGS=--gpu "ENVIRONMENT=SDL_GPU_DRIVER=none" "MAT
 
 # Without it the CPU only marks canvases, and says so once.
 cli_test(gpu_note 0 ${shaders} "SAW=pass: nothing\;compute: nothing" "MATCH=^passed[^\n]*\n  note this app needs --gpu: it reads a canvas back [^\n]*\n$")
-cli_test(gpu_note_with_a_picture 0 APP=$<TARGET_FILE:app_shaders> "DO=shot \"a.png\"" "MATCH=only marked in the picture without --gpu")
+cli_test(gpu_note_with_a_picture 0 ${shaders} "DO=shot \"a.png\"" "MATCH=^passed[^\n]*\n  note this app needs --gpu: it reads a canvas back [^\n]*\n$")
+cli_test(gpu_note_of_two_pictures 0 ${shaders} "ARGS=--\;late" "DO=shot \"a.png\"\; shot \"b.png\""
+         "MATCH=^passed[^\n]*\n  note canvases are only marked in the picture without --gpu: shot \"a.png\"\n$")
+# The better reason comes later, and is still told.
+cli_test(gpu_note_of_a_late_read 0 ${shaders} "ARGS=--\;late" "DO=shot \"a.png\"\; key space\; shot \"b.png\""
+         "MATCH=^passed[^\n]*\n  note canvases are only marked [^\n]*\n  note this app needs --gpu: it reads a canvas back [^\n]*\n$")
+cli_test(gpu_note_of_a_late_read_without_pictures 0 ${shaders} "ARGS=--\;late" "DO=key space\; key space"
+         "MATCH=^passed[^\n]*\n  note this app's own shaders run only with --gpu\n  note this app needs --gpu: it reads a canvas back [^\n]*\n$")
 
 if(BARE_BUILD_EXAMPLES)
     set(widgets APP=${examples}/widgets${CMAKE_EXECUTABLE_SUFFIX} LOOK=$<TARGET_FILE:test_pictures>)

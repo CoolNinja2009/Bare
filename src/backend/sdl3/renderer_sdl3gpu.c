@@ -346,6 +346,11 @@ static void early_end(void) {
  * texture, where last_frame finds it. */
 static bool offscreen(void) { return bare__headless(); }
 
+/* Its last frame couldn't be drawn. Kept at once, as later calls can change SDL's own text. */
+static char failure[256];
+static void failed(void) { if (offscreen() && !*failure) SDL_snprintf(failure, sizeof failure, "%s", *SDL_GetError() ? SDL_GetError() : "SDL gives no reason"); }
+const char *bare__sdl3gpu_failure(void) { return *failure ? failure : NULL; }
+
 static void release_target(GpuTarget *t) {
     if (!t->claimed) return;    /* only the CPU drew into it */
     SDL_WaitForGPUIdle(gpu.device);
@@ -1780,6 +1785,8 @@ static void finish(SDL_GPUCommandBuffer *cmd, bool capture, Uint32 sw, Uint32 sh
         SDL_ReleaseGPUFence(gpu.device, fence);
         if (layered) show_layered(sw, sh);
         if (capture) save_capture(sw, sh);
+    } else {
+        failed();
     }
     deliver_reads(fence != NULL);
 }
@@ -1859,10 +1866,12 @@ static bool render(void *self, const BareDrawList *list, unsigned flags) {
     }
     if (!draws || (early.soft && (SDL_GetAtomicInt(&early.done) || !bare__soft_can(early.soft, list)))) early_end();
     if (early.soft) { early_render(list, draws); return true; }
+    *failure = 0;
     if (draws) build(list);
     else gpu.instance_count = gpu.batch_count = gpu.glass_count = 0;
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu.device);
     if (!cmd) {   /* reads still get their answer */
+        failed();
         for (int i = 0; i < list->op_count; i++)
             if (list->ops[i].kind == BARE_GPU_READ) list->ops[i].as.read.done(list->ops[i].as.read.user, &(BarePixels){ 0 });
         return true;
@@ -1889,7 +1898,8 @@ static bool render(void *self, const BareDrawList *list, unsigned flags) {
     } else {
         ready = SDL_WaitAndAcquireGPUSwapchainTexture(cmd, t->window, &swap, &sw, &sh) && swap;
     }
-    if (!ready || !ensure_targets(sw, sh)) {
+    if (ready && !ensure_targets(sw, sh)) ready = false, failed();
+    if (!ready) {
         finish(cmd, false, 0, 0);   /* minimised: nothing to draw into; or busy */
         return !(flags & BARE_RENDER_NO_WAIT) || (SDL_GetWindowFlags(t->window) & SDL_WINDOW_MINIMIZED);
     }

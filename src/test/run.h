@@ -45,3 +45,6 @@ void bare__test_fail(const char *fmt, ...)
     ;
 /* After bare__test_fail: the target t found nothing, or element `but` of the plain bare__inspect list, and the like of it may help. */
 void bare__test_near(const struct BareTarget *t, int but);
+/* A picture with canvases that are only marked was made by the command `source`. It is said once, and not after a better reason for
+ * --gpu. */
+void bare__test_marked(const char *source);

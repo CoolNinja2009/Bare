@@ -353,12 +353,13 @@ static BareActResult shot(BareActEvents *e) {
         bare__event_frame(e);
         return BARE_ACT_FRAME;
     }
-    const char *why = !bare__headless_drawn(d.window) ? "the app doesn't draw this window any more" :
+    const char *broken = bare__headless_gpu_failure(d.window);
+    const char *why = !bare__headless_drawn(d.window) ? broken ? broken : "the app doesn't draw this window any more" :
                       !bare__path_full(d.c->text, full, sizeof full) ? "can't write" : bare__picture_save(d.window, full);
     if (why && !strcmp(why, "can't write")) bare__test_fail("can't write %s: is the path right?", d.c->text);
     else if (why) return fail(why);
     if (why) return BARE_ACT_FAILED;
-    if (*bare__picture_mark()) bare__test_line("note canvases are only marked in the picture without --gpu: %s", d.c->source);
+    if (*bare__picture_mark()) bare__test_marked(d.c->source);
     return BARE_ACT_DONE;
 }
 

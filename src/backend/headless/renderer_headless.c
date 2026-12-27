@@ -11,6 +11,7 @@
 
 BareRenderer bare__sdl3gpu_renderer(void);
 bool         bare__sdl3gpu_has_device(void);
+const char  *bare__sdl3gpu_failure(void);   /* why the last offscreen frame isn't what the app drew, or NULL */
 
 typedef struct Picture {   /* a window's part of the renderer */
     struct Picture *next;
@@ -18,6 +19,7 @@ typedef struct Picture {   /* a window's part of the renderer */
     uint32_t *px;          /* its last drawn frame; soft.c has one picture for all windows */
     int       w, h;
     void     *target;      /* the option gpu: its part of that renderer */
+    char      failure[300]; /* the option gpu: why it has no picture */
     unsigned  drawn;       /* `asked` when it was last drawn: a new window has its first frame drawn */
 } Picture;
 
@@ -41,6 +43,12 @@ bool bare__headless_drawn(void *window) {
     const Picture *p = r.pictures;
     while (p && p->window != window) p = p->next;
     return p && p->px && p->drawn == r.asked;
+}
+
+const char *bare__headless_gpu_failure(void *window) {
+    const Picture *p = r.pictures;
+    while (p && p->window != window) p = p->next;
+    return p && *p->failure ? p->failure : NULL;
 }
 
 const uint32_t *bare__headless_pixels(void *window, int *w, int *h) {
@@ -176,6 +184,7 @@ static void take_frame(void *user, const void *pixels, int w, int h, int pitch, 
     Picture *p = user;
     keep(p, pixels, w, h);
     p->drawn = r.asked;
+    *p->failure = 0;
 }
 
 /* The app's shaders run in every frame, but its boxes are drawn only for a picture, as on the CPU. */
@@ -183,7 +192,14 @@ static bool gpu_render(void *self, const BareDrawList *list, unsigned flags) {
     Picture *p = self;
     bool draw = is_drawn(p, list, flags);
     r.gpu.render(p->target, list, draw ? 0 : BARE_RENDER_RESOURCES);
-    if (draw) r.gpu.last_frame(p->target, take_frame, p);
+    if (!draw) return true;
+    const char *why = bare__sdl3gpu_failure();
+    snprintf(p->failure, sizeof p->failure, "the GPU failed: %s", why ? why : "");
+    if (!why) r.gpu.last_frame(p->target, take_frame, p);   /* it empties `failure`, unless it fails too */
+    if (!*p->failure) return true;
+    if (!why) snprintf(p->failure, sizeof p->failure, "the GPU failed: %s", bare__offscreen_error());
+    free(p->px);   /* an older frame's must not pass for this one's */
+    p->px = NULL, p->w = p->h = 0;
     return true;
 }
 

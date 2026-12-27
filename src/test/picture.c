@@ -33,7 +33,10 @@ const char *bare__picture_mark(void) { return bare__headless_used_canvas() ? "  
 const char *bare__picture_save(void *window, const char *path) {
     int w = 0, h = 0;
     const uint32_t *px = bare__headless_pixels(window, &w, &h);
-    if (!px) return "the window wasn't drawn";
+    if (!px) {
+        const char *broken = bare__headless_gpu_failure(window);
+        return broken ? broken : "the window wasn't drawn";
+    }
     size_t n = (size_t)w * (size_t)h;
     unsigned char *rgb = malloc(n * 3);
     if (!rgb) return "out of memory";

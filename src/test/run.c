@@ -48,7 +48,8 @@ static struct {
     bool   last_frame;       /* it had its last one */
     double load_end;         /* bare__clock; 0: nothing was loading yet */
     bool   gave_up;          /* something was still loading then */
-    bool   said_animating, said_loading, said_gpu;
+    bool   said_animating, said_loading;
+    bool   said_gpu, said_needs_gpu;   /* that --gpu would help; why this app can't do without it */
     bool   over;             /* `over` was written */
     bool   tree, numbered;   /* of BARE_TEST_OPTIONS */
     char   picture[BARE_PATH_BYTES];   /* how the paths of pictures start */
@@ -369,13 +370,22 @@ static bool go_on(double wait, BareActEvents *e) {
     return true;
 }
 
-/* Once: what of the app doesn't work on the CPU. A shot says itself that canvases are only marked. */
+void bare__test_marked(const char *source) {
+    if (t.said_gpu) return;
+    t.said_gpu = true;
+    bare__test_line("note canvases are only marked in the picture without --gpu: %s", source);
+}
+
+/* Once: what of the app doesn't work on the CPU. The reason that it can't do without --gpu can come later, and is told all the same. */
 static void note_gpu(void) {
     const char *why = bare__headless_needs_gpu();
-    if (t.said_gpu || (!why && !bare__headless_used_canvas())) return;
+    if (why && !t.said_needs_gpu) {
+        t.said_gpu = t.said_needs_gpu = true;
+        bare__test_line("note this app needs --gpu: %s", why);
+    }
+    if (t.said_gpu || !bare__headless_used_canvas()) return;
+    for (int i = 0; i < t.script.count; i++) if (t.script.at[i].kind == BARE_CMD_SHOT) return;   /* it says so itself */
     t.said_gpu = true;
-    if (why) { bare__test_line("note this app needs --gpu: %s", why); return; }
-    for (int i = 0; i < t.script.count; i++) if (t.script.at[i].kind == BARE_CMD_SHOT) return;
     bare__test_line("note this app's own shaders run only with --gpu");
 }
 
@@ -486,7 +496,7 @@ static void start(void) {
         bare__test_quit();
         bare__script_free(&t.script);
         t.on = true, t.over = t.begun = t.done = t.running = t.acted = t.gave_up = false, t.at = 0;
-        t.said_animating = t.said_loading = t.said_gpu = false;
+        t.said_animating = t.said_loading = t.said_gpu = t.said_needs_gpu = false;
         settle_again();
         t.tree = t.numbered = false, t.said_count = 0, t.near_to = NULL;
         memset(t.wrong, 0, sizeof t.wrong);

@@ -51,6 +51,7 @@ void        *bare__headless_focused(void);               /* who has the keyboard
 int          bare__headless_focus(void *window, BareEvent *out, void **windows, int max);
 void         bare__headless_resize(void *window, int width, int height);   /* logical pixels, not below its smallest size; the corner stays */
 void         bare__headless_size(const void *window, float *w, float *h, float *min_w, float *min_h);   /* logical pixels */
+const char  *bare__headless_gpu_failure(void *window);   /* "the GPU failed: ..." if it couldn't draw this window's last picture. Then there is none */
 bool         bare__headless_drawn(void *window);         /* its picture is of a frame after the last bare__headless_draw_next */
 
 /* File dialogs. Each is open until it has an answer, and has the keyboard meanwhile. The oldest is answered first. */
