@@ -7,8 +7,8 @@
  * Whatever isn't understood completely is an error that says what to write: a wrong test must not pass. Anything that
  * bare__seen_print writes as a role, name and ID can be read back (target.h).
  *
- * script.c, command.c, read.c and words.c need nothing of the library, only its headers: the tool reads a script before it starts
- * the app, and the app reads it again to run it. They keep no state. */
+ * script.c, command.c, expect.c, read.c, suggest.c and words.c need nothing of the library, only its headers: the tool reads a
+ * script before it starts the app, and the app reads it again to run it. They keep no state. */
 #pragma once
 #include "target.h"
 #include <stdbool.h>
@@ -66,6 +66,7 @@ typedef struct BareScript {
 #define BARE_SCRIPT_IN       4          /* button "x" in #a in #b in ... */
 
 /* UTF-8, with or without a BOM. false: error and error_line are set, and there are no commands. A script without commands is
- * fine. out needn't be initialised, and what it held isn't freed. */
-bool bare__script_parse(const char *text, size_t size, BareScript *out);
+ * fine. out needn't be initialised, and what it held isn't freed.
+ * one_line: the text is that of -c, where a comment with a ; in it is an error: it would hide the commands after it. */
+bool bare__script_parse(const char *text, size_t size, bool one_line, BareScript *out);
 void bare__script_free(BareScript *s);     /* also after a failed parse, and twice; error stays */

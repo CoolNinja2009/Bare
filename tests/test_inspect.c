@@ -881,7 +881,7 @@ TEST(what_is_printed_can_be_read) {
             if (hint) hint[0] = 0;
             if (e->role == BARE_ROLE_SLIDER) { tail = strstr(line, " 0 (0..0) "); CHECK(tail); tail[0] = 0; }
             BareScript s;
-            if (!bare__script_parse(line, strlen(line), &s)) { printf("       %s\n       %s\n", line, s.error); CHECK(!"can be read"); }
+            if (!bare__script_parse(line, strlen(line), false, &s)) { printf("       %s\n       %s\n", line, s.error); CHECK(!"can be read"); }
             CHECK(s.count == 1);
             const BareTarget *t = &s.at[0].target;
             CHECK(t->role == e->role && t->any_box == !e->role);

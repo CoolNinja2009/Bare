@@ -63,7 +63,7 @@ BareRole bare__role_from(const char *name) {
 /* Two words come before the one they start with. */
 const BareHint bare__command_hints[] = {
     { "double click", "double-click", NULL }, { "right click", "right-click", NULL },
-    { "press", "key", "click" },              /* script.c says a bit more about this one */
+    { "press", "key", "click" },
     { "tap", "click", NULL }, { "select", "click", NULL },
     { "check", "expect", "click" }, { "assert", "expect", NULL }, { "verify", "expect", NULL },
     { "fill", "type", NULL }, { "enter", "type", "key enter" },
@@ -73,7 +73,7 @@ const BareHint bare__command_hints[] = {
 };
 
 const BareHint bare__role_hints[] = {
-    { "the", "", NULL }, { "a", "", NULL }, { "on", "", NULL },
+    { "the", "", NULL }, { "a", "", NULL }, { "on", "", NULL }, { "from", "", NULL },
     { "input", "edit", NULL }, { "field", "edit", NULL }, { "textbox", "edit", NULL }, { "label", "text", NULL },
     { "dropdown", "combo-box", NULL }, { "switch", "checkbox", NULL }, { "toggle", "checkbox", NULL }, { "item", "list-item", NULL },
     { NULL, NULL, NULL },
@@ -84,7 +84,7 @@ const BareHint bare__state_hints[] = {
     { "visible", "", NULL }, { "exists", "", NULL }, { "shown", "", NULL }, { "present", "", NULL },
     { "hidden", "gone", "absent" }, { "not visible", "gone", "absent" }, { "not present", "gone", "absent" }, { "equals", "value", NULL },
     { "not checked", "unchecked", NULL }, { "not enabled", "disabled", NULL }, { "not disabled", "enabled", NULL },
-    { "to have", "", NULL }, { "has", "", NULL }, { "with", "", NULL },
+    { "to have", "", NULL }, { "has", "", NULL }, { "have", "", NULL }, { "with", "", NULL },
     { NULL, NULL, NULL },
 };
 
@@ -156,6 +156,7 @@ static const char *closer(const char *s, size_t n, const char *word, const char 
 const char *bare__role_near(const char *s, size_t n) {
     const char *found = NULL;
     int best = 99;
+    if (n <= 4) best = 2;   /* most short words are 2 edits from "tab" or "row" */
     for (int r = 0; r < BARE_ROLE_COUNT; r++) if (bare__roles[r]) found = closer(s, n, bare__roles[r], found, &best);
     return found;
 }
@@ -222,4 +223,11 @@ void bare__keys_near(const char *s, size_t n, char *out, size_t size) {
             if (m < 2 || edits(s, n, keys[i].name) != d || !near_enough(d, n) || len + m + 3 > size) continue;
             len += (size_t)snprintf(out + len, size - len, "%s%s", found++ ? ", " : "", keys[i].name);
         }
+}
+
+bool bare__negates(const char *s, const char *end) {
+    static const char *const words[] = { "not", "no", "never", "without", "neither", "cannot", "isn't", "isnt", "doesn't", "doesnt", "don't",
+        "dont", "aren't", "arent", "can't", "cant", "wasn't", "won't", "shouldn't", "shouldnt" };
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) if (same(s, (size_t)(end - s), words[i])) return true;
+    return false;
 }

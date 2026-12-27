@@ -1,86 +1,12 @@
-/* script.c: see script.h. It cuts a script into commands, which command.c reads, and says what to write instead of a wrong one. */
+/* script.c: see script.h. It cuts a script into commands, which command.c reads. */
 #include "script.h"
 #include "read.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* ---- what to write instead ------------------------------------------------------ */
-
-static void free_target(BareTarget *t) {
-    for (BareTarget *in = t->in, *next; in; in = next) { next = in->in; free(in); }
-    t->in = NULL;
-}
-static void free_command(BareCommand *c) {
-    free((void *)c->source);
-    free((void *)c->text);
-    free_target(&c->target);
-    free_target(&c->to);
-}
-
-static bool read_one(BareRead *r, BareCommand *c, const char *s, const char *end) {
-    memset(r, 0, sizeof *r);
-    memset(c, 0, sizeof *c);
-    r->begin = r->at = s;
-    r->end = end;
-    if (bare__read_command(r, c)) return true;
-    free_command(c);
-    return false;
-}
-
-#define SUGGESTED 160       /* a longer line isn't shown */
-
-/* The command with this repair, and with those that it needs after it: only what is a correct command is suggested. */
-static bool mend(const BareRead *r, int which, int depth, char *out) {
-    const BareRepair *f = &r->repair[which];
-    size_t before = (size_t)(f->from - r->begin), n = strlen(f->text), after = (size_t)(r->end - f->to);
-    if (before + n + after >= SUGGESTED) return false;
-    char text[SUGGESTED];
-    memcpy(text, r->begin, before);
-    memcpy(text + before, f->text, n);
-    memcpy(text + before + n, f->to, after);
-    n += before + after;
-    const char *next, *end = bare__command_end(text, text + n, &next);
-    if (next != text + n) return false;
-    while (n && (text[n - 1] == ' ' || text[n - 1] == '\t')) n--;
-    if (end > text + n) end = text + n;
-    BareRead again;
-    BareCommand c;
-    if (read_one(&again, &c, text, end)) {
-        free_command(&c);
-        memcpy(out, text, n);
-        out[n] = 0;
-        return true;
-    }
-    for (int i = 0; depth < 5 && i < again.repairs; i++) if (mend(&again, i, depth + 1, out)) return true;
-    return false;
-}
-
-static void explain(const BareRead *r, char *out, size_t size) {
-    char mended[2][SUGGESTED];
-    const char *write[2];
-    int n = 0;
-    for (int i = 0; i < r->repairs; i++) {
-        if (r->also && i == 1) {   /* press: the key if it is one, else an example of one */
-            if (n) break;
-            write[n++] = r->also;
-        }
-        if (n < 2 && mend(r, i, 0, mended[i])) write[n++] = mended[i];
-    }
-    if (n == 2 && !strcmp(write[0], write[1])) n = 1;
-    size_t room = size - strlen(r->message) - 24;
-    if (n == 2 && strlen(write[0]) + strlen(write[1]) > room) n = 1;
-    if (n && strlen(write[0]) > room) n = 0;
-    if (n && r->lead) snprintf(out, size, "%s. %s: %s", r->message, r->lead, write[0]);
-    else if (n == 2) snprintf(out, size, "%s. Did you mean: %s, or %s?", r->message, write[0], write[1]);
-    else if (n) snprintf(out, size, "%s. Did you mean: %s?", r->message, write[0]);
-    else snprintf(out, size, "%s%s%s", r->message, r->example ? ". For example: " : "", r->example ? r->example : "");
-}
-
-/* ---- the script ------------------------------------------------------------------- */
-
 void bare__script_free(BareScript *s) {
-    for (int i = 0; i < s->count; i++) free_command(&s->at[i]);
+    for (int i = 0; i < s->count; i++) bare__free_command(&s->at[i]);
     free(s->at);
     s->at = NULL;
     s->count = 0;
@@ -113,7 +39,7 @@ static const char *bad_line(const char *s, const char *end, char *buf, size_t si
     return NULL;
 }
 
-static bool add_command(BareScript *out, int *room, const char *s, const char *end, int line) {
+static bool add_command(BareScript *out, int *room, const char *s, const char *end, const char *comment, int line) {
     char message[96];
     if (out->count && out->at[out->count - 1].kind == BARE_CMD_EXPECT_EXIT)
         return fail(out, out->at[out->count - 1].line, "expect exit must be the last command: after it the app isn't there any "
@@ -131,15 +57,15 @@ static bool add_command(BareScript *out, int *room, const char *s, const char *e
     }
     BareRead r;
     BareCommand *c = &out->at[out->count];
-    if (!read_one(&r, c, s, end)) {
+    if (!bare__read_command(&r, c, s, end, comment)) {
         char error[sizeof out->error];
-        explain(&r, error, sizeof error);
+        bare__suggest(&r, error, sizeof error);
         return fail(out, line, error);
     }
     size_t n = (size_t)(end - s);
     char *source = malloc(n + 1);
     if (!source) {
-        free_command(c);
+        bare__free_command(c);
         return fail(out, line, "out of memory");
     }
     memcpy(source, s, n);
@@ -150,7 +76,7 @@ static bool add_command(BareScript *out, int *room, const char *s, const char *e
     return true;
 }
 
-bool bare__script_parse(const char *text, size_t size, BareScript *out) {
+bool bare__script_parse(const char *text, size_t size, bool one_line, BareScript *out) {
     memset(out, 0, sizeof *out);
     char buf[128];
     if (!text) size = 0;
@@ -169,10 +95,12 @@ bool bare__script_parse(const char *text, size_t size, BareScript *out) {
         const char *bad = bad_line(s, end, buf, sizeof buf);
         if (bad) return fail(out, line, bad);
         while (s < end) {
-            const char *next, *stop = bare__command_end(s, end, &next);
+            const char *next, *stop = bare__command_end(s, end, &next), *comment = stop < end && *stop == '#' ? end : NULL;
+            if (comment && one_line && memchr(stop, ';', (size_t)(end - stop)))
+                return fail(out, line, "a comment runs to the end of the line, also over a ; and the commands after it: leave it out");
             while (s < stop && (*s == ' ' || *s == '\t')) s++;
             while (stop > s && (stop[-1] == ' ' || stop[-1] == '\t')) stop--;
-            if (s < stop && !add_command(out, &room, s, stop, line)) return false;
+            if (s < stop && !add_command(out, &room, s, stop, comment, line)) return false;
             s = next;
         }
         s = next_line;

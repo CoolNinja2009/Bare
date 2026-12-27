@@ -15,7 +15,8 @@ add_test(NAME dxbc COMMAND test_dxbc)
 
 # What a test sees: the core's list of elements, and the test tool's targets and lines.
 set(script ${PROJECT_SOURCE_DIR}/src/test/script.c ${PROJECT_SOURCE_DIR}/src/test/command.c
-    ${PROJECT_SOURCE_DIR}/src/test/read.c ${PROJECT_SOURCE_DIR}/src/test/words.c)
+    ${PROJECT_SOURCE_DIR}/src/test/expect.c ${PROJECT_SOURCE_DIR}/src/test/read.c ${PROJECT_SOURCE_DIR}/src/test/suggest.c
+    ${PROJECT_SOURCE_DIR}/src/test/words.c)
 add_executable(test_inspect test_inspect.c ${PROJECT_SOURCE_DIR}/src/test/target.c ${script})
 target_link_libraries(test_inspect PRIVATE bare_core)
 target_include_directories(test_inspect PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/src/core)

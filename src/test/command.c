@@ -1,4 +1,4 @@
-/* command.c: reads one command: the grammar of the language, and which mistake is which. */
+/* command.c: reads one command: the grammar of the language, and which mistake is which. expect.c has that of expect. */
 #include "read.h"
 #include "words.h"
 #include <stdio.h>
@@ -8,10 +8,6 @@
 #define PIXELS 1000000      /* the most that something is scrolled or dragged by */
 #define ITEMS  16777216     /* a float holds every whole number up to here */
 
-static bool word_is(const BareToken *t, const char *word) {
-    size_t n = strlen(word);
-    return t->kind == BARE_TOK_WORD && (size_t)(t->to - t->from) == n && !memcmp(t->from, word, n);
-}
 static bool digit(char c) { return c >= '0' && c <= '9'; }
 
 static bool no_memory(BareRead *r) { return bare__read_wrong(r, "out of memory"); }
@@ -26,27 +22,16 @@ static void repair_hint(BareRead *r, const BareHint *h, size_t len) {
     if (h->other) bare__read_repair(r, r->tok.from, r->tok.from + len, h->other);
 }
 
-/* The state this word is, 0: none. */
-static BareWant state_from(const BareToken *t) {
-    for (int w = 1; w < BARE_WANTS; w++) if (word_is(t, bare__states[w])) return (BareWant)w;
-    return BARE_WANT_VISIBLE;
-}
-
-/* 0: a box, -1: none */
-static int role_from(const BareToken *t) {
-    char name[24];
-    size_t n = (size_t)(t->to - t->from);
-    if (t->kind != BARE_TOK_WORD || n >= sizeof name) return -1;
-    memcpy(name, t->from, n);
-    name[n] = 0;
-    BareRole role = bare__role_from(name);
-    return role ? (int)role : strcmp(name, bare__role_name(BARE_ROLE_NONE)) ? -1 : 0;
+const char *bare__number_end(const BareToken *t, const char *end) {
+    const char *open = t->to;
+    while (open < end && *open == ' ') open++;
+    const char *close = *t->from == '(' || (open < end && *open == '(') ? memchr(t->from, ')', (size_t)(end - t->from)) : NULL;
+    return close ? close + 1 : t->to;
 }
 
 /* ---- parts of a command ------------------------------------------------------ */
 
-/* Something is left where the command should end. */
-static bool leftover(BareRead *r, BareCommandKind kind) {
+bool bare__leftover(BareRead *r, BareCommandKind kind) {
     const BareToken *t = &r->tok;
     char what[BARE_SHOWN];
     bare__shown(what, t->from, t->to);
@@ -54,11 +39,13 @@ static bool leftover(BareRead *r, BareCommandKind kind) {
     const BareHint *h;
     if (t->kind == BARE_TOK_ID) {
         bare__read_wrong(r, "%s is one too many here. If it's a comment, it needs a space after the #", what);
-        bare__read_repair(r, t->from, t->from + 1, "# ");
-        bare__read_repair(r, t->from, t->from, "in ");
+        BareRead ahead = *r;   /* only words after it can be one: anything else may be a check */
+        bool words = false, ok;
+        while ((ok = bare__read_next(&ahead)) && ahead.tok.kind == BARE_TOK_WORD && !digit(*ahead.tok.from)) words = true;
+        if (words && ok && t->from[1] != '"' && ahead.tok.kind == BARE_TOK_END && !bare__find_state(t->to, r->end))
+            bare__read_repair(r, t->from, t->from + 1, "# ");
     } else if (t->kind == BARE_TOK_STRING) {
         bare__read_wrong(r, "%s is one text too many here", what);
-        if (kind == BARE_CMD_EXPECT) bare__read_repair(r, t->from, t->from, "value ");
     } else if (*t->from == '[') {   /* the end of a line that bare tree printed */
         const char *close = memchr(t->from, ']', (size_t)(r->end - t->from)), *to = close ? close + 1 : t->to;
         bare__read_wrong(r, "leave out %s: a place isn't checked", bare__shown(what, t->from, to));
@@ -70,45 +57,78 @@ static bool leftover(BareRead *r, BareCommandKind kind) {
         bare__read_wrong(r, "leave out %s: it's a remark of bare tree and isn't checked", what);
         bare__read_cut(r, t->from, t->to);
     } else if (digit(*t->from) || *t->from == '-' || *t->from == '(') {
-        const char *open = t->to;   /* a slider's 40 (0..100) */
-        while (open < r->end && *open == ' ') open++;
-        bool range = *t->from == '(' || (open < r->end && *open == '(');
-        const char *close = range ? memchr(t->from, ')', (size_t)(r->end - t->from)) : NULL;
-        if (!close) return bare__read_wrong(r, "%s is one number too many here", what);
-        bare__read_wrong(r, "leave out %s: it isn't checked", bare__shown(what, t->from, close + 1));
-        bare__read_cut(r, t->from, close + 1);
-    } else if (word_is(t, "and") || word_is(t, "then")) {
+        const char *to = bare__number_end(t, r->end);
+        if (to == t->to && *t->from != '(') return bare__read_wrong(r, "%s is one number too many here", what);
+        return bare__read_wrong(r, "leave out %s: it isn't checked here", bare__shown(what, t->from, to));
+    } else if (bare__is_word(t, "and") || bare__is_word(t, "then")) {
         bare__read_wrong(r, "one command per line: start a new one at \"%s\"", what);
-    } else if (role_from(t) >= 0) {
+    } else if (bare__role_of(t) >= 0) {   /* no guess: which one is in the other? */
+        r->example = "click button \"Delete\" in list-item \"Milk\"";
         bare__read_wrong(r, "%s is a second element. What it is in goes after in", what);
-        bare__read_repair(r, t->from, t->from, "in ");
-    } else if (state_from(t) && kind != BARE_CMD_EXPECT) {
-        bare__read_wrong(r, "only expect takes a state such as %s", what);
-        const char *to = t->to, *from = t->from;
-        bool text = word_is(t, "value") || word_is(t, "contains");
-        BareRead ahead = *r;
-        if (text && bare__read_next(&ahead) && ahead.tok.kind == BARE_TOK_STRING) to = ahead.tok.to;
-        bare__read_cut(r, from, to);
+    } else if (bare__want_of(t) && kind != BARE_CMD_EXPECT) {
+        bare__read_wrong(r, "only expect takes a state, so leave out %s", what);
     } else {
         bare__read_wrong(r, "%s is one word too many here", what);
-        if ((h = hint_here(r, bare__after_hints, &len)) != NULL) repair_hint(r, h, len);
+        if (!bare__is_word(t, "to") && (h = hint_here(r, bare__after_hints, &len)) != NULL) repair_hint(r, h, len);
     }
     return false;
 }
 
-static bool done(BareRead *r, BareCommandKind kind) { return r->tok.kind == BARE_TOK_END || leftover(r, kind); }
+static bool done(BareRead *r, BareCommandKind kind) { return r->tok.kind == BARE_TOK_END || bare__leftover(r, kind); }
 
-/* A name without quotes: from this word to the next one that means something. */
-static const char *unquoted_end(const BareRead *r) {
+/* A name without quotes: from this word to the next one that means something. numbers: those do too. */
+static const char *unquoted_end(const BareRead *r, BareCommandKind kind, bool numbers) {
+    static const char *const next[] = { "in", "to", "by", "is", "should", "inside" };
     BareRead ahead = *r;
     const char *to = r->tok.to;
     while (bare__read_next(&ahead) && ahead.tok.kind == BARE_TOK_WORD) {
         const BareToken *t = &ahead.tok;
-        if (word_is(t, "in") || word_is(t, "to") || word_is(t, "by") || word_is(t, "is") || word_is(t, "should")) break;
-        if (state_from(t)) break;
+        size_t len;
+        bool stop = bare__want_of(t) || (numbers && digit(*t->from));
+        for (size_t i = 0; i < sizeof next / sizeof next[0]; i++) stop = stop || bare__is_word(t, next[i]);
+        if (kind == BARE_CMD_EXPECT)   /* Save not visible: no part of what is checked may end up in the name */
+            stop = stop || bare__negates(t->from, t->to) || hint_here(&ahead, bare__state_hints, &len) ||
+                   bare__state_near(t->from, (size_t)(t->to - t->from));
+        if (stop) break;
         to = t->to;
     }
     return to;
+}
+
+/* "Save" button, or Save button: the role is behind the name [from, to), and nothing is behind the role that belongs to it. */
+static bool role_behind(BareRead *r, BareCommandKind kind, const char *from, const char *to) {
+    BareRead ahead = *r;
+    char before[24];
+    if (r->tok.kind == BARE_TOK_WORD) {   /* up to the first role */
+        bool ok;
+        while ((ok = bare__read_next(&ahead)) && ahead.tok.kind == BARE_TOK_WORD && bare__role_of(&ahead.tok) < 0) {}
+        if (!ok) return false;
+        to = bare__trim(from, ahead.tok.from);
+    } else if (!bare__read_next(&ahead)) {
+        return false;
+    }
+    const BareToken role = ahead.tok;
+    if (bare__role_of(&role) < 0) return false;
+    if (bare__read_next(&ahead) && (ahead.tok.kind == BARE_TOK_STRING || ahead.tok.kind == BARE_TOK_ID)) return false;
+    snprintf(before, sizeof before, "%.*s ", (int)(role.to - role.from), role.from);
+    int had = r->repairs;
+    const char *number = from;
+    while (number < to && digit(*number)) number++;
+    if (r->tok.kind == BARE_TOK_WORD && number == to && kind == BARE_CMD_EXPECT) {   /* 3 list-item */
+        char text[sizeof r->repair[0].text];
+        if (to - from < 10) {
+            snprintf(text, sizeof text, "%scount %.*s", before, (int)(to - from), from);
+            bare__read_repair(r, from, to, text);
+        }
+    } else if (r->tok.kind == BARE_TOK_WORD) {
+        bare__read_quote(r, before, from, to);
+    } else {
+        char text[sizeof r->repair[0].text];
+        int n = snprintf(text, sizeof text, "%s%.*s", before, to - from < 150 ? (int)(to - from) : 150, from);
+        if (n > 0 && to - from < 150) bare__read_repair(r, from, to, text);
+    }
+    if (r->repairs > had) r->repair[had].to = role.to;
+    return true;
 }
 
 /* What an element without a role may be, the likeliest first. */
@@ -122,6 +142,7 @@ static bool no_role(BareRead *r, BareCommandKind kind) {
     char what[BARE_SHOWN];
     guess_roles(roles, kind);
     bare__read_wrong(r, "%s needs its role before it", bare__shown(what, r->tok.from, r->tok.to));
+    if (role_behind(r, kind, r->tok.from, r->tok.to)) return false;
     for (int i = 0; i < 2 && roles[i]; i++) bare__read_repair(r, r->tok.from, r->tok.from, roles[i]);
     return false;
 }
@@ -136,10 +157,6 @@ static bool unknown_role(BareRead *r, BareCommandKind kind) {
     const BareHint *h = hint_here(r, bare__role_hints, &len);
     const char *near = more ? bare__role_near(t.from, n) : NULL, *roles[2];
     guess_roles(roles, kind);
-    if (word_is(&t, "no") && kind == BARE_CMD_EXPECT) {
-        r->example = "expect text \"Error\" absent";
-        return bare__read_wrong(r, "for something that isn't there, name it and add absent");
-    }
     if (h) {
         bare__read_wrong(r, "unknown role \"%s\"", what);
         repair_hint(r, h, len);
@@ -155,9 +172,10 @@ static bool unknown_role(BareRead *r, BareCommandKind kind) {
             bare__read_repair(r, t.from, t.to, role);
         }
     } else {
-        const char *to = unquoted_end(r);
+        const char *to = unquoted_end(r, kind, kind == BARE_CMD_SCROLL_BY);
         bare__read_wrong(r, "%s isn't a role. An element is a role and its name in quotes, or its #id",
                          bare__shown(what, t.from, to));
+        if (role_behind(r, kind, t.from, to)) return false;
         for (int i = 0; i < 2 && roles[i]; i++) bare__read_quote(r, roles[i], t.from, to);
     }
     return false;
@@ -198,15 +216,27 @@ static bool read_id(BareRead *r, BareTarget *t) {
     return bare__read_next(r);
 }
 
+/* dialog # settings gone: that would check any dialog, and not that it's gone. The comment is still there after the command. */
+static bool hidden_id(BareRead *r) {
+    const char *from = r->end;
+    while (*from != '#') from++;
+    for (from++; from < r->line_end && (*from == ' ' || *from == '\t');) from++;
+    const char *to = from;
+    while (to < r->line_end && *to != ' ' && *to != '\t') to++;
+    char what[BARE_SHOWN];
+    return bare__read_wrong(r, "a comment starts where an element isn't complete. In a target, an ID is written without a space: #%s",
+                            to > from ? bare__shown(what, from, to) : "save");
+}
+
 /* A role, name and ID, in the order that bare tree has them. */
 static bool read_element(BareRead *r, BareTarget *t, BareCommandKind kind) {
     char what[BARE_SHOWN];
     bool has_id = false, has_role = false;
     memset(t, 0, sizeof *t);
-    if (r->tok.kind == BARE_TOK_END) return bare__read_wrong(r, "an element is missing at the end");
+    if (r->tok.kind == BARE_TOK_END) return r->comment ? hidden_id(r) : bare__read_wrong(r, "an element is missing at the end");
     if (r->tok.kind == BARE_TOK_STRING) return no_role(r, kind);
     if (r->tok.kind == BARE_TOK_WORD) {
-        int role = role_from(&r->tok);
+        int role = bare__role_of(&r->tok);
         if (role < 0) return unknown_role(r, kind);
         t->role = (BareRole)role;
         t->any_box = !role;
@@ -223,25 +253,27 @@ static bool read_element(BareRead *r, BareTarget *t, BareCommandKind kind) {
             break;
         }
     }
+    if (has_role && !t->has_name && !has_id && r->tok.kind == BARE_TOK_END && r->comment) return hidden_id(r);
     /* button Save */
     char c = r->tok.kind == BARE_TOK_WORD ? *r->tok.from : 0;
     if (!c || !has_role || t->has_name || has_id || !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (unsigned char)c >= 0x80))
         return true;
     size_t n = (size_t)(r->tok.to - r->tok.from), len;
     static const char *const next[] = { "in", "to", "by", "is", "and", "then" };
-    for (size_t i = 0; i < sizeof next / sizeof next[0]; i++) if (word_is(&r->tok, next[i])) return true;
-    if (state_from(&r->tok) || role_from(&r->tok) >= 0 || r->tok.to[-1] == '?' || hint_here(r, bare__after_hints, &len)) return true;
+    for (size_t i = 0; i < sizeof next / sizeof next[0]; i++) if (bare__is_word(&r->tok, next[i])) return true;
+    if (bare__want_of(&r->tok) || bare__role_of(&r->tok) >= 0 || r->tok.to[-1] == '?' || hint_here(r, bare__after_hints, &len)) return true;
     if (kind == BARE_CMD_EXPECT && (bare__state_near(r->tok.from, n) || hint_here(r, bare__state_hints, &len))) return true;
-    if (kind == BARE_CMD_SCROLL_BY && (word_is(&r->tok, "down") || word_is(&r->tok, "up"))) return true;
-    const char *from = r->tok.from, *to = unquoted_end(r);
+    if (kind == BARE_CMD_SCROLL_BY && (bare__is_word(&r->tok, "down") || bare__is_word(&r->tok, "up"))) return true;
+    bool numbers = kind == BARE_CMD_SCROLL_BY || t->role == BARE_ROLE_SLIDER || t->role == BARE_ROLE_PROGRESS;
+    const char *from = r->tok.from, *to = unquoted_end(r, kind, numbers);
     bare__read_wrong(r, "a name goes in quotes: \"%s\"", bare__shown(what, from, to));
     bare__read_quote(r, "", from, to);
     return false;
 }
 
-static bool read_target(BareRead *r, BareTarget *t, BareCommandKind kind) {
+bool bare__read_target(BareRead *r, BareTarget *t, BareCommandKind kind) {
     if (!read_element(r, t, kind)) return false;
-    for (int n = 0; word_is(&r->tok, "in"); n++) {
+    for (int n = 0; bare__is_word(&r->tok, "in"); n++) {
         if (n == BARE_SCRIPT_IN) return bare__read_wrong(r, "at most %d times in: leave out the outer ones", BARE_SCRIPT_IN);
         BareTarget *in = malloc(sizeof *in);
         if (!in) return no_memory(r);
@@ -269,9 +301,7 @@ static bool number_from(const char *s, const char *end, bool whole, double *out)
     return s == end;
 }
 
-typedef struct Range { const char *what, *takes; int min, max; bool whole; } Range;
-
-static bool in_range(BareRead *r, const Range *g, const char *from, const char *to, float *out) {
+static bool in_range(BareRead *r, const BareRange *g, const char *from, const char *to, float *out) {
     char what[BARE_SHOWN];
     double v = 0;
     bare__shown(what, from, to);
@@ -282,7 +312,7 @@ static bool in_range(BareRead *r, const Range *g, const char *from, const char *
     return true;
 }
 
-static bool read_number(BareRead *r, const Range *g, float *out) {
+bool bare__read_number(BareRead *r, const BareRange *g, float *out) {
     const BareToken *t = &r->tok;
     if (t->kind == BARE_TOK_END) return bare__read_wrong(r, "%s needs a number", g->what);
     if (t->kind == BARE_TOK_STRING) {
@@ -299,15 +329,13 @@ static bool read_number(BareRead *r, const Range *g, float *out) {
 
 /* ---- commands ----------------------------------------------------------------- */
 
-typedef enum TextUse { TEXT_ANY, TEXT_TYPED, TEXT_TITLE, TEXT_PATH } TextUse;
-
-static bool read_string(BareRead *r, BareCommand *c, const char *word, TextUse use) {
+bool bare__read_string(BareRead *r, BareCommand *c, const char *word, BareTextUse use) {
     char what[BARE_SHOWN];
     if (r->tok.kind != BARE_TOK_STRING) {
         if (r->tok.kind == BARE_TOK_END) return bare__read_wrong(r, "%s needs a text in quotes", word);
-        const char *from = r->tok.from, *to = r->tok.kind == BARE_TOK_WORD ? unquoted_end(r) : r->tok.to;
+        const char *from = r->tok.from, *to = r->tok.kind == BARE_TOK_WORD ? unquoted_end(r, c->kind, false) : r->tok.to;
         bare__read_wrong(r, "%s needs a text in quotes, not %s", word, bare__shown(what, from, to));
-        if (r->tok.kind == BARE_TOK_WORD && role_from(&r->tok) < 0) bare__read_quote(r, "", from, to);
+        if (r->tok.kind == BARE_TOK_WORD && bare__role_of(&r->tok) < 0) bare__read_quote(r, "", from, to);
         return false;
     }
     size_t size = (size_t)(r->tok.in_to - r->tok.in) + 1;
@@ -318,9 +346,10 @@ static bool read_string(BareRead *r, BareCommand *c, const char *word, TextUse u
     if (n < 0) return false;
     uint32_t u;
     int k;
-    for (const char *s = text, *end = text + n; use != TEXT_ANY && s < end; s += k)   /* only a name on the screen can be broken */
+    for (const char *s = text, *end = text + n; use != BARE_TEXT_ANY && s < end; s += k)   /* only a name on the screen can be broken */
         if (!(k = bare__utf8_read(s, end, &u))) return bare__read_wrong(r, "the \\x bytes in this text aren't UTF-8");
-    if (use == TEXT_PATH) {
+    if (use == BARE_TEXT_TITLE && !n) return bare__read_wrong(r, "%s needs a title, and this one is empty", word);
+    if (use == BARE_TEXT_PATH) {
         if (!n) return bare__read_wrong(r, "%s needs a path, and this one is empty", word);
         for (const char *s = text; *s; s++) {
             if ((unsigned char)*s >= 0x20 && *s != 0x7F) continue;
@@ -374,41 +403,50 @@ static bool read_chord(BareRead *r, BareCommand *c) {
 }
 
 static bool read_scroll(BareRead *r, BareCommand *c) {
-    static const Range by = { "scroll", "a number of pixels", -PIXELS, PIXELS, false };
-    static const Range to = { "scroll to", "a whole number", 0, ITEMS, true };
+    static const BareRange by = { "scroll", "a number of pixels", -PIXELS, PIXELS, false };
+    static const BareRange to = { "scroll to", "a whole number", 0, ITEMS, true };
     const BareToken *t = &r->tok;
-    if (t->kind == BARE_TOK_WORD && (digit(*t->from) || *t->from == '-' || word_is(t, "down") || word_is(t, "up")))
+    if (t->kind == BARE_TOK_WORD && (digit(*t->from) || *t->from == '-' || bare__is_word(t, "down") || bare__is_word(t, "up")))
         return bare__read_wrong(r, "scroll needs the element to scroll first");
-    if (!read_target(r, &c->target, c->kind)) return false;
-    if (word_is(t, "to")) {
+    if (!bare__read_target(r, &c->target, c->kind)) return false;
+    if (bare__is_word(t, "to")) {
         c->kind = BARE_CMD_SCROLL_TO;
-        return bare__read_next(r) && read_number(r, &to, &c->x);
+        return bare__read_next(r) && bare__read_number(r, &to, &c->x);
     }
-    if (word_is(t, "by") || word_is(t, "down") || word_is(t, "up")) {
+    if (bare__is_word(t, "by") || bare__is_word(t, "down") || bare__is_word(t, "up")) {
         bare__read_wrong(r, "scroll takes only the pixels: more than 0 is down, less is up");
-        if (!word_is(t, "up")) bare__read_cut(r, t->from, t->to);
+        if (!bare__is_word(t, "up")) bare__read_cut(r, t->from, t->to);
         else if (t->to + 1 < r->end) bare__read_repair(r, t->from, t->to + 1, "-");
         return false;
     }
-    if (t->kind != BARE_TOK_END && t->kind != BARE_TOK_WORD) return leftover(r, c->kind);
-    if (t->kind == BARE_TOK_WORD && !digit(*t->from) && *t->from != '-') return leftover(r, c->kind);
-    return read_number(r, &by, &c->y);
+    if (t->kind != BARE_TOK_END && t->kind != BARE_TOK_WORD) return bare__leftover(r, c->kind);
+    if (t->kind == BARE_TOK_WORD && !digit(*t->from) && *t->from != '-') return bare__leftover(r, c->kind);
+    if (!bare__read_number(r, &by, &c->y)) return false;
+    return c->y != 0 || bare__read_wrong(r, "scroll by 0 does nothing");
 }
 
 static bool read_drag(BareRead *r, BareCommand *c) {
-    static const Range by = { "drag by", "numbers of pixels", -PIXELS, PIXELS, false };
-    if (!read_target(r, &c->target, c->kind)) return false;
-    if (word_is(&r->tok, "to")) return bare__read_next(r) && read_target(r, &c->to, c->kind);
-    if (word_is(&r->tok, "by")) {
-        c->kind = BARE_CMD_DRAG_BY;
-        return bare__read_next(r) && read_number(r, &by, &c->x) && read_number(r, &by, &c->y);
+    static const BareRange by = { "drag by", "numbers of pixels", -PIXELS, PIXELS, false };
+    if (!bare__read_target(r, &c->target, c->kind)) return false;
+    if (bare__is_word(&r->tok, "to")) {
+        if (!bare__read_next(r)) return false;
+        if (bare__is_word(&r->tok, "by") || (r->tok.kind == BARE_TOK_WORD && (digit(*r->tok.from) || *r->tok.from == '-'))) {
+            r->example = "drag #card by 40 0";
+            return bare__read_wrong(r, "drag takes an element after to, and two numbers after by");
+        }
+        return bare__read_target(r, &c->to, c->kind);
     }
-    if (r->tok.kind != BARE_TOK_END) return leftover(r, c->kind);
+    if (bare__is_word(&r->tok, "by")) {
+        c->kind = BARE_CMD_DRAG_BY;
+        if (!bare__read_next(r) || !bare__read_number(r, &by, &c->x) || !bare__read_number(r, &by, &c->y)) return false;
+        return c->x != 0 || c->y != 0 || bare__read_wrong(r, "drag by 0 0 does nothing");
+    }
+    if (r->tok.kind != BARE_TOK_END) return bare__leftover(r, c->kind);
     return bare__read_wrong(r, "drag needs to and an element, or by and two numbers");
 }
 
 static bool read_size(BareRead *r, BareCommand *c) {
-    static const Range side = { "resize", "whole numbers", 1, 16384, true };
+    static const BareRange side = { "resize", "whole numbers", 1, 16384, true };
     const BareToken t = r->tok;
     const char *x = t.from;
     while (x < t.to && *x != 'x' && *x != 'X') x++;
@@ -421,82 +459,13 @@ static bool read_size(BareRead *r, BareCommand *c) {
     return in_range(r, &side, t.from, x, &c->x) && in_range(r, &side, x + 1, t.to, &c->y) && bare__read_next(r);
 }
 
-static bool unknown_state(BareRead *r) {
-    const BareToken t = r->tok;
-    char what[BARE_SHOWN];
-    size_t len = (size_t)(t.to - t.from);
-    const char *near = bare__state_near(t.from, len);
-    const BareHint *h = hint_here(r, bare__state_hints, &len);
-    if (h && !h->right[0]) {
-        bare__read_wrong(r, "leave out \"%s\"", bare__shown(what, t.from, t.from + len));
-        repair_hint(r, h, len);
-        return false;
-    }
-    bare__read_wrong(r, "unknown state \"%s\". States: gone, absent, checked, unchecked, selected, focused, enabled, disabled, "
-                        "value \"text\", contains \"text\", count 3", bare__shown(what, t.from, t.from + len));
-    if (h) repair_hint(r, h, len);
-    else if (near) bare__read_repair(r, t.from, t.to, near);
-    return false;
-}
-
-static bool second_state(BareRead *r, const char *target, const char *target_end) {
-    char what[BARE_SHOWN], more[160];
-    const char *from = r->tok.from, *before = target_end;
-    if (word_is(&r->tok, "and")) {
-        if (!bare__read_next(r)) return false;
-        if (r->tok.kind == BARE_TOK_END) return bare__read_wrong(r, "one state per expect, without an \"and\" after it");
-        from = r->tok.from;
-    }
-    bare__read_wrong(r, "one state per expect, and \"%s\" is a second one", bare__shown(what, from, r->end));
-    r->lead = "Write a second line";
-    int n = snprintf(more, sizeof more, "%.*s ", (int)(before - target < 150 ? before - target : 150), target);
-    if (n > 0 && before - target < 150) bare__read_repair(r, target, from, more);   /* the second one: this target, that state */
-    return false;
-}
-
-static bool read_expect(BareRead *r, BareCommand *c) {
-    static const Range count = { "count", "a whole number", 0, ITEMS, true };
-    if (word_is(&r->tok, "exit")) {
-        c->kind = BARE_CMD_EXPECT_EXIT;
-        return bare__read_next(r);
-    }
-    const BareToken *t = &r->tok;
-    const char *target = t->from, *target_end;
-    c->has_target = true;
-    if (!read_target(r, &c->target, c->kind)) return false;
-    for (target_end = t->from; target_end > target && (target_end[-1] == ' ' || target_end[-1] == '\t');) target_end--;
-    if (word_is(t, "is")) {
-        const char *is = t->from;
-        if (!bare__read_next(r)) return false;
-        if (t->kind == BARE_TOK_END) {
-            bare__read_wrong(r, "a state is missing after \"is\"");
-            bare__read_cut(r, is, r->end);
-            return false;
-        }
-    }
-    if (t->kind == BARE_TOK_END) return true;
-    char first = *t->from;
-    if (t->kind != BARE_TOK_WORD || strchr("[!(-0123456789", first) || t->to[-1] == '?')
-        return leftover(r, c->kind);
-    c->want = state_from(t);
-    if (!c->want) return role_from(t) >= 0 ? leftover(r, c->kind) : unknown_state(r);
-    if (!bare__read_next(r)) return false;
-    if (c->want == BARE_WANT_COUNT && !read_number(r, &count, &c->x)) return false;
-    if (c->want == BARE_WANT_VALUE || c->want == BARE_WANT_CONTAINS) {
-        if (!read_string(r, c, bare__states[c->want], TEXT_ANY)) return false;
-        if (c->want == BARE_WANT_CONTAINS && !c->text[0]) return bare__read_wrong(r, "contains \"\" is always true");
-    }
-    if (state_from(t) || word_is(t, "and")) return second_state(r, target, target_end);
-    return true;
-}
-
 static bool unknown_command(BareRead *r) {
     const BareToken t = r->tok;
     size_t n = (size_t)(t.to - t.from), len = 0;
     char what[BARE_SHOWN];
     bare__shown(what, t.from, t.to);
     r->example = bare__commands[0].example;
-    if (t.kind != BARE_TOK_WORD || role_from(&t) >= 0) {
+    if (t.kind != BARE_TOK_WORD || bare__role_of(&t) >= 0) {
         bare__read_wrong(r, t.kind == BARE_TOK_ID ? "a line starts with a command, not %s. A comment has a space after the #"
                                                   : "a line starts with a command, not %s", what);
         bare__read_repair(r, t.from, t.from, "click ");
@@ -507,13 +476,15 @@ static bool unknown_command(BareRead *r) {
         return bare__read_wrong(r, "a comment starts with # and a space, not with //");
     const BareHint *h = hint_here(r, bare__command_hints, &len);
     if (h) {
-        bare__read_wrong(r, h->right[0] ? "unknown command \"%s\"" : "leave out the \"%s\": a line starts with a command", what);
+        bare__read_wrong(r, bare__is_word(&t, "press") ? "unknown command \"%s\". A key is written like key ctrl+s" :
+                            h->right[0] ? "unknown command \"%s\"" : "leave out the \"%s\": a line starts with a command", what);
         BareRead ahead = *r;
-        bool on = bare__read_next(&ahead), box = on && (word_is(&ahead.tok, "checkbox") || word_is(&ahead.tok, "radio"));
+        bool on = bare__read_next(&ahead), box = on && (bare__is_word(&ahead.tok, "checkbox") || bare__is_word(&ahead.tok, "radio"));
         BareHint only = *h;
-        if (word_is(&t, "check") && !box) only.other = NULL;
+        if (bare__is_word(&t, "check") && !box) only.other = NULL;
+        BareCommand key = { 0 };
+        if (bare__is_word(&t, "press") && on && ahead.tok.kind == BARE_TOK_WORD && read_chord(&ahead, &key)) only.other = NULL;
         repair_hint(r, &only, len);
-        if (word_is(&t, "press")) r->also = "key ctrl+s";
         for (const BareWord *w = bare__commands; w->name; w++) if (!strcmp(w->name, h->right)) r->example = w->example;
         return false;
     }
@@ -527,8 +498,15 @@ static bool unknown_command(BareRead *r) {
                                "wait, resize, drop, answer-dialog, close, window, expect, shot, tree", what);
 }
 
-bool bare__read_command(BareRead *r, BareCommand *c) {
-    static const Range wait = { "wait", "a number of seconds", 0, 3600, false };
+static bool says_cancel(const BareToken *t) {
+    const char *s = t->kind == BARE_TOK_STRING ? t->in : t->from, *end = t->kind == BARE_TOK_STRING ? t->in_to : t->to;
+    if (end - s != 6) return false;
+    for (int i = 0; i < 6; i++) if ((s[i] | 32) != "cancel"[i]) return false;
+    return true;
+}
+
+static bool read_command(BareRead *r, BareCommand *c) {
+    static const BareRange wait = { "wait", "a number of seconds", 0, 3600, false };
     if (r->end - r->at >= 3 && !memcmp(r->at, "```", 3)) {
         r->example = NULL;
         return bare__read_wrong(r, "leave out the lines with ```: a script has only commands");
@@ -536,7 +514,7 @@ bool bare__read_command(BareRead *r, BareCommand *c) {
     r->example = bare__commands[0].example;
     if (!bare__read_next(r)) return false;
     const BareWord *word = bare__commands;
-    while (word->name && !word_is(&r->tok, word->name)) word++;
+    while (word->name && !bare__is_word(&r->tok, word->name)) word++;
     if (!word->name) return unknown_command(r);
     r->example = word->example;
     c->kind = word->kind;
@@ -546,17 +524,20 @@ bool bare__read_command(BareRead *r, BareCommand *c) {
     switch (word->kind) {
     case BARE_CMD_CLICK: case BARE_CMD_DOUBLE: case BARE_CMD_RIGHT: case BARE_CMD_HOVER:
         c->has_target = true;
-        ok = read_target(r, &c->target, c->kind);
+        ok = bare__read_target(r, &c->target, c->kind);
         break;
     case BARE_CMD_TYPE:
-        ok = read_string(r, c, word->name, TEXT_TYPED);
+        ok = bare__read_string(r, c, word->name, BARE_TEXT_TYPED);
         if (ok && !c->text[0]) {
             r->example = "key shortcut+a, then key backspace";
             return bare__read_wrong(r, "type \"\" types nothing. To empty the field that has the focus, use two commands");
         }
-        if (ok && word_is(t, "in")) {
+        if (ok && bare__is_word(t, "in")) {
             c->has_target = true;
-            ok = bare__read_next(r) && read_target(r, &c->target, c->kind);
+            ok = bare__read_next(r) && bare__read_target(r, &c->target, c->kind);
+        } else if (ok && (t->kind == BARE_TOK_ID || bare__role_of(t) >= 0)) {
+            ok = bare__read_wrong(r, "the element to type in goes after in");
+            bare__read_repair(r, t->from, t->from, "in ");
         }
         break;
     case BARE_CMD_KEY: ok = read_chord(r, c); break;
@@ -567,24 +548,53 @@ bool bare__read_command(BareRead *r, BareCommand *c) {
             r->example = "expect text \"Saved\"";
             return bare__read_wrong(r, "wait takes only seconds, such as wait 0.5. expect waits for something by itself");
         }
-        ok = read_number(r, &wait, &c->x);
+        ok = bare__read_number(r, &wait, &c->x);
         break;
     case BARE_CMD_RESIZE: ok = read_size(r, c); break;
-    case BARE_CMD_DROP: ok = read_string(r, c, word->name, TEXT_PATH); break;
+    case BARE_CMD_DROP: ok = bare__read_string(r, c, word->name, BARE_TEXT_PATH); break;
     case BARE_CMD_ANSWER:
-        ok = word_is(t, "cancel") ? bare__read_next(r) : read_string(r, c, word->name, TEXT_PATH);
+        if (!bare__is_word(t, "cancel") && says_cancel(t)) {
+            bare__read_wrong(r, "cancel is written in lower case and without quotes");
+            bare__read_repair(r, t->from, t->to, "cancel");
+            return false;
+        }
+        ok = bare__is_word(t, "cancel") ? bare__read_next(r) : bare__read_string(r, c, word->name, BARE_TEXT_PATH);
         break;
-    case BARE_CMD_WINDOW: ok = read_string(r, c, word->name, TEXT_TITLE); break;
+    case BARE_CMD_WINDOW: ok = bare__read_string(r, c, word->name, BARE_TEXT_TITLE); break;
     case BARE_CMD_SHOT:
-        ok = read_string(r, c, word->name, TEXT_PATH);
+        ok = bare__read_string(r, c, word->name, BARE_TEXT_PATH);
         if (ok) {
             size_t n = strlen(c->text);
             if (n < 5 || (strcmp(c->text + n - 4, ".png") && strcmp(c->text + n - 4, ".PNG")))
                 return bare__read_wrong(r, "shot saves a PNG file, so its name ends with .png");
         }
         break;
-    case BARE_CMD_EXPECT: ok = read_expect(r, c); break;
+    case BARE_CMD_EXPECT: ok = bare__read_expect(r, c); break;
     default: break;   /* close, tree */
     }
     return ok && done(r, c->kind);
+}
+
+void bare__free_target(BareTarget *t) {
+    for (BareTarget *in = t->in, *next; in; in = next) { next = in->in; free(in); }
+    t->in = NULL;
+}
+
+void bare__free_command(BareCommand *c) {
+    free((void *)c->source);
+    free((void *)c->text);
+    bare__free_target(&c->target);
+    bare__free_target(&c->to);
+}
+
+bool bare__read_command(BareRead *r, BareCommand *c, const char *s, const char *end, const char *line_end) {
+    memset(r, 0, sizeof *r);
+    memset(c, 0, sizeof *c);
+    r->begin = r->at = s;
+    r->end = end;
+    r->line_end = line_end;
+    r->comment = line_end != NULL;
+    if (read_command(r, c)) return true;
+    bare__free_command(c);
+    return false;
 }

@@ -17,7 +17,7 @@ extern const char *const bare__states[BARE_WANTS]; /* by BareWant; the first is 
 extern const char *const bare__roles[BARE_ROLE_COUNT];
 
 /* The word at s (n bytes; its case doesn't count) that is at most 2 edits away and not a wholly different one; NULL: none.
- * same_start: with the same first letter, so that "unselected" doesn't become "selected". */
+ * A state has the same first letter, so "unselected" doesn't become "selected", and a short role is only 1 edit away. */
 const char *bare__role_near(const char *s, size_t n);
 const char *bare__state_near(const char *s, size_t n);
 const char *bare__command_near(const char *s, size_t n);
@@ -29,3 +29,6 @@ void bare__keys_near(const char *s, size_t n, char *out, size_t size);   /* "ent
 
 /* The hint for the text at s, up to end; *len: how much of it the hint is about. NULL: none. */
 const BareHint *bare__hint(const BareHint *list, const char *s, const char *end, size_t *len);
+
+/* not, no, isn't, never...: a word that turns a check around. */
+bool bare__negates(const char *s, const char *end);

@@ -146,7 +146,9 @@ if(BARE_BACKEND STREQUAL "SDL3")
             src/test/target.c
             src/test/script.c
             src/test/command.c
+            src/test/expect.c
             src/test/read.c
+            src/test/suggest.c
             src/test/words.c
             src/backend/dxbc.c
             src/backend/media_win32.c
@@ -279,7 +281,8 @@ bare_add_shaders(bare_core OUTPUT ${PROJECT_SOURCE_DIR}/shaders/generated/denois
 # ---------------------------------------------------------------------------
 if(BARE_BUILD_CLI)
     add_executable(bare_cli tools/bare/main.c tools/bare/report.c tools/bare/spawn_$<IF:$<BOOL:${WIN32}>,win32,posix>.c
-                   src/test/script.c src/test/command.c src/test/read.c src/test/words.c)
+                   src/test/script.c src/test/command.c src/test/expect.c src/test/read.c
+                   src/test/suggest.c src/test/words.c)
     target_include_directories(bare_cli PRIVATE include)
     set_target_properties(bare_cli PROPERTIES OUTPUT_NAME bare)
     target_compile_options(bare_cli PRIVATE ${BARE_WARNINGS})

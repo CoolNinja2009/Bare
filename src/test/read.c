@@ -1,5 +1,6 @@
 /* read.c: see read.h. */
 #include "read.h"
+#include "words.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -44,6 +45,54 @@ const char *bare__command_end(const char *s, const char *end, const char **next)
     }
     *next = end;
     return end;
+}
+
+/* ---- words ------------------------------------------------------------------ */
+
+bool bare__is_word(const BareToken *t, const char *word) {
+    size_t n = strlen(word);
+    return t->kind == BARE_TOK_WORD && (size_t)(t->to - t->from) == n && !memcmp(t->from, word, n);
+}
+
+BareWant bare__want_of(const BareToken *t) {
+    for (int w = 1; w < BARE_WANTS; w++) if (bare__is_word(t, bare__states[w])) return (BareWant)w;
+    return BARE_WANT_VISIBLE;
+}
+
+int bare__role_of(const BareToken *t) {
+    char name[24];
+    size_t n = (size_t)(t->to - t->from);
+    if (t->kind != BARE_TOK_WORD || n >= sizeof name) return -1;
+    memcpy(name, t->from, n);
+    name[n] = 0;
+    BareRole role = bare__role_from(name);
+    return role ? (int)role : strcmp(name, bare__role_name(BARE_ROLE_NONE)) ? -1 : 0;
+}
+
+const char *bare__trim(const char *s, const char *end) {
+    while (end > s && space(end[-1])) end--;
+    return end;
+}
+
+const char *bare__find_state(const char *s, const char *end) {
+    while (s < end) {
+        if (space(*s)) { s++; continue; }
+        if (*s == '"') {
+            const char *close = string_end(s + 1, end);
+            if (!close) return NULL;
+            s = close + 1;
+            continue;
+        }
+        BareToken t = { BARE_TOK_WORD, s, s, NULL, NULL, false };
+        while (t.to < end && !space(*t.to) && *t.to != '"') t.to++;
+        size_t len;
+        const BareHint *h = bare__hint(bare__state_hints, s, end, &len);
+        const char *to = t.to;
+        while (t.to > s + 1 && strchr(".,:;?!)", t.to[-1])) t.to--;
+        if (bare__want_of(&t) || (h && h->right[0]) || bare__negates(t.from, t.to)) return s;
+        s = to;
+    }
+    return NULL;
 }
 
 /* ---- errors ----------------------------------------------------------------- */
@@ -160,7 +209,8 @@ static bool read_string(BareRead *r, BareToken *t, const char *open) {
     t->in_to = string_end(t->in, r->end);
     if (!t->in_to) {
         bare__read_wrong(r, "the closing \" is missing: %s", bare__shown(what, open, r->end));
-        bare__read_repair(r, r->end, r->end, "\"");
+        const char *semicolon = memchr(open, ';', (size_t)(r->end - open)), *to = semicolon ? semicolon : r->end;
+        bare__read_repair(r, to, to, "\"");   /* a command after a ; is likelier than a text with one */
         return false;
     }
     t->to = r->at = t->in_to + 1;
