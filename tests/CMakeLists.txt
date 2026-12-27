@@ -14,11 +14,22 @@ target_compile_options(test_dxbc PRIVATE ${BARE_WARNINGS})
 add_test(NAME dxbc COMMAND test_dxbc)
 
 # What a test sees: the core's list of elements, and the test tool's targets and lines.
-add_executable(test_inspect test_inspect.c ${PROJECT_SOURCE_DIR}/src/test/target.c)
+set(script ${PROJECT_SOURCE_DIR}/src/test/script.c ${PROJECT_SOURCE_DIR}/src/test/command.c
+    ${PROJECT_SOURCE_DIR}/src/test/read.c ${PROJECT_SOURCE_DIR}/src/test/words.c)
+add_executable(test_inspect test_inspect.c ${PROJECT_SOURCE_DIR}/src/test/target.c ${script})
 target_link_libraries(test_inspect PRIVATE bare_core)
 target_include_directories(test_inspect PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/src/core)
 target_compile_options(test_inspect PRIVATE ${BARE_WARNINGS})
 add_test(NAME inspect COMMAND test_inspect)
+
+# The language of the tests. Without the library on purpose: the tool has to read a script without it.
+add_executable(test_script test_script.c ${script})
+target_include_directories(test_script PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/include)
+target_compile_options(test_script PRIVATE ${BARE_WARNINGS})
+if(UNIX)
+    target_link_libraries(test_script PRIVATE m)
+endif()
+add_test(NAME script COMMAND test_script)
 
 # The Beater's snapshot file (instant start), plain C.
 add_executable(test_beater test_beater.c ${PROJECT_SOURCE_DIR}/src/beater.c)

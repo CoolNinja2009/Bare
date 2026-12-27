@@ -1,4 +1,5 @@
-/* target.c: finding the element a test means, and printing one (target.h). */
+/* target.c: finding the element a test means, and printing one (target.h).
+ * The names of roles are in words.c, which the tool has too. */
 #include "target.h"
 #include "../core/internal.h"
 #include <math.h>
@@ -6,42 +7,13 @@
 #include <stdio.h>
 #include <string.h>
 
-/* ---- roles ---------------------------------------------------------------- */
-
-static const char *const roles[BARE_ROLE_COUNT] = {
-    [BARE_ROLE_NONE] = "box",
-    [BARE_ROLE_BUTTON] = "button", [BARE_ROLE_SPLIT_BUTTON] = "split-button", [BARE_ROLE_LINK] = "link",
-    [BARE_ROLE_CHECKBOX] = "checkbox", [BARE_ROLE_RADIO] = "radio", [BARE_ROLE_EDIT] = "edit",
-    [BARE_ROLE_COMBO_BOX] = "combo-box", [BARE_ROLE_SLIDER] = "slider", [BARE_ROLE_PROGRESS] = "progress",
-    [BARE_ROLE_TEXT] = "text", [BARE_ROLE_IMAGE] = "image",
-    [BARE_ROLE_LIST] = "list", [BARE_ROLE_LIST_ITEM] = "list-item",
-    [BARE_ROLE_TABLE] = "table", [BARE_ROLE_ROW] = "row", [BARE_ROLE_HEADER] = "header",
-    [BARE_ROLE_HEADER_ITEM] = "header-item", [BARE_ROLE_TREE] = "tree", [BARE_ROLE_TREE_ITEM] = "tree-item",
-    [BARE_ROLE_TAB_LIST] = "tab-list", [BARE_ROLE_TAB] = "tab",
-    [BARE_ROLE_MENU_BAR] = "menu-bar", [BARE_ROLE_MENU] = "menu", [BARE_ROLE_MENU_ITEM] = "menu-item",
-    [BARE_ROLE_TOOLBAR] = "toolbar", [BARE_ROLE_STATUS_BAR] = "status-bar", [BARE_ROLE_TOOLTIP] = "tooltip",
-    [BARE_ROLE_GROUP] = "group", [BARE_ROLE_PANE] = "pane", [BARE_ROLE_DIALOG] = "dialog",
-    [BARE_ROLE_SEPARATOR] = "separator", [BARE_ROLE_CELL] = "cell",
-};
-
-const char *bare__role_name(BareRole r) {
-    const char *name = (int)r >= 0 && (int)r < BARE_ROLE_COUNT ? roles[r] : NULL;
-    return name ? name : "?";
-}
-
-BareRole bare__role_from(const char *name) {
-    for (int r = 1; name && r < BARE_ROLE_COUNT; r++)
-        if (roles[r] && !strcmp(roles[r], name)) return (BareRole)r;
-    return BARE_ROLE_NONE;
-}
-
 /* ---- finding -------------------------------------------------------------- */
 
 /* The IDs a target can mean: #row[3] is BARE_IDI("row", 3), and BARE_ID("row[3]") too, which reads and prints the same. */
 typedef struct Ids { BareId a, b; } Ids;
 
 static Ids ids_of(const BareTarget *t) {
-    if (!t->id[0]) return (Ids){ 0, 0 };
+    if (!t->id[0] && !t->has_index) return (Ids){ 0, 0 };   /* #[3] is BARE_IDI("", 3) */
     BareId a = bare__id_of(t->id, t->has_index, t->index);
     if (!t->has_index) return (Ids){ a, a };
     char text[sizeof t->id + 16];
@@ -114,7 +86,7 @@ static void quoted(Out *o, const char *s) {
 }
 
 static void print_id(Out *o, const char *id) {   /* "#room[1]" */
-    bool plain = id[1] != 0;
+    bool plain = true;
     for (const char *c = id + 1; *c; c++)
         if (!((unsigned char)*c >= 0x80 || (*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||
               strchr("_-.:/[]", *c))) plain = false;
@@ -154,12 +126,13 @@ static bool needs_name(BareRole r) {
 static double whole(float v) { return floor((double)v + 0.5) + 0.0; }
 
 static void print(Out *o, const BareSeen *s) {
+    const char *id = s->id_name && s->id_name[1] ? s->id_name : NULL;   /* no target can mean an empty one */
     bool named = s->name && s->name[0], nameless = !named && needs_name(s->role);
     const char *role = bare__role_name(s->role);
     put(o, role, strlen(role));
-    if (!s->role && s->id_name) print_id(o, s->id_name);
+    if (!s->role && id) print_id(o, id);
     if (named || nameless) { put(o, " ", 1); quoted(o, named ? s->name : ""); }
-    if (s->role && s->id_name) print_id(o, s->id_name);
+    if (s->role && id) print_id(o, id);
 
     if (s->role == BARE_ROLE_SLIDER || (s->role == BARE_ROLE_PROGRESS && s->min != s->max)) {
         put(o, " ", 1);
@@ -182,7 +155,7 @@ static void print(Out *o, const BareSeen *s) {
     if (hint) putf(o, " clickable?");
     putf(o, " [%.0f,%.0f %.0fx%.0f]", whole(s->rect.x), whole(s->rect.y), whole(s->rect.w), whole(s->rect.h));
 
-    if (nameless) putf(o, "   ! no name: give it .a11y.label");
+    if (nameless) putf(o, "   ! no name: give it %s", s->field ? ".label" : ".a11y.label");
     if (hint) putf(o, "   ! no role");
     if (s->only_a11y_disabled) putf(o, "   ! .a11y.disabled doesn't stop clicks: use .disabled");
 }

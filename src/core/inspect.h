@@ -22,6 +22,7 @@ typedef struct BareSeen {
     bool        clickable;          /* a look, a cursor or focus says so. Bare can't know who reads .clicked */
     bool        password;
     bool        text;               /* a bare_text, not a box */
+    bool        field;              /* a bare_input or bare_editor: .label names it, not .a11y.label */
     float       now, min, max;
     const char *file; int line;     /* where the app declared it */
     int         hit;                /* index in ctx->hits */

@@ -6,8 +6,8 @@
  *
  * In quotes, \" \\ \n \t stand for themselves, and \xNN (always two hex digits) for a byte of any other control character or
  * line break, or one that isn't UTF-8. An ID with anything but letters, digits, _ - . : / [ ] in it is quoted the same way:
- * #"my row[3]". A name or value over BARE_SEEN_TEXT bytes is cut: "the start"... , with the dots outside the quotes, so it
- * can't be taken for a whole one. */
+ * #"my row[3]"; an empty one is left out. A name or value over BARE_SEEN_TEXT bytes is cut:
+ * "the start"... , with the dots outside the quotes, so it can't be taken for a whole one. */
 #pragma once
 #include "../core/inspect.h"
 

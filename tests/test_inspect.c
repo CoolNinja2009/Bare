@@ -4,6 +4,7 @@
 #include "bare.h"
 #include "internal.h"
 #include "inspect.h"
+#include "test/script.h"
 #include "test/target.h"
 #include <stdlib.h>
 #include <string.h>
@@ -340,9 +341,11 @@ TEST(names_are_escaped) {
     bare_button("a\xE2\x80\xA8" "b\xC2\x85");      /* line breaks beyond ASCII */
     bare_box(.id = BARE_ID("my \"row\""), .width = 5, .height = 5);
     bare_box(.id = BARE_IDI("a b", 3), .width = 5, .height = 5);
+    bare_box(.id = bare_id(""), .width = 5, .height = 5);
     end();
     BareSeenList l = bare__inspect(ctx, false);
-    CHECK(l.count == 5);
+    CHECK(l.count == 6);
+    CHECK(!strncmp(line_of(&l, 5), "box [", 5));   /* no target can mean an empty ID */
     CHECK(strstr(line_of(&l, 0), "button \"Gr\xC3\xB6\xC3\x9F" "e \\\"L\\\"\\\\\\n\\tx\\x1b\\x0d\\x7f\" ["));
     CHECK(strstr(line_of(&l, 1), "button \"bad\\xe9.\" ["));
     CHECK(strstr(line_of(&l, 2), "button \"a\\xe2\\x80\\xa8" "b\\xc2\\x85\" ["));
@@ -808,6 +811,95 @@ TEST(switching_off_in_a_frame) {
     }
 }
 
+/* The advice has to compile: bare_input and bare_editor have .label, and no .a11y. An app's own box can have the role too. */
+TEST(the_missing_name_advice_fits) {
+    start(true);
+    static char buf[8];
+    doc = bare_doc_create();
+    begin();
+    bare_input(buf, sizeof buf, .id = BARE_ID("field"), .width = 100);
+    bare_input(buf, sizeof buf, .id = BARE_ID("off"), .width = 100, .disabled = true);
+    bare_editor(doc, .id = BARE_ID("code"), .width = 100, .height = 100);
+    bare_box(.id = BARE_ID("own"), .width = 100, .height = 20, .a11y = { .role = BARE_ROLE_EDIT });
+    end();
+    BareSeenList l = bare__inspect(ctx, false);
+    static const char *const ids[] = { "field", "off", "code", "own" };
+    for (int i = 0; i < 4; i++) {
+        const char *line = line_of(&l, only(&l, target(BARE_ROLE_EDIT, "", ids[i])));
+        CHECK(strstr(line, i < 3 ? "   ! no name: give it .label" : "   ! no name: give it .a11y.label"));
+    }
+    stop();
+    bare_doc_free(doc);
+}
+
+/* ---- what is printed can be written in a test ---- */
+
+static uint32_t dice_seed = 7;
+static uint32_t dice(uint32_t n) { dice_seed = dice_seed * 1664525u + 1013904223u; return (dice_seed >> 8) % n; }
+
+static void random_text(char *out, int most) {
+    static const char *const bits[] = { "a", "Z", "7", " ", "\"", "\\", "\n", "\t", "\r", "\x1b", "#", ";", "'", "[", "]", "[3]", "[0]", "[03]",
+        "[4294967295]", "[4294967296]", "...", "!", "\xC3\xA9", "\xE6\x9D\xB1", "\xF0\x9F\x98\x80", "\xE9", "\xFF", "\xC2\x85", "\xC2\xA0",
+        "\xE2\x80\xA8", "\xE2\x80\x9C", "\xEF\xBF\xBD", "\xEF\xBB\xBF", "/", ":", ".", "-", "_", "in", " is ", "\\x41", "\\n", "\x7f", "," };
+    int n = 0;
+    for (int k = (int)dice(dice(8) ? 6 : 200); k >= 0; k--) {
+        const char *b = bits[dice(sizeof bits / sizeof bits[0])];
+        if (n + (int)strlen(b) > most) break;
+        n += snprintf(out + n, (size_t)(most + 1 - n), "%s", b);
+    }
+    out[n] = 0;
+}
+
+TEST(what_is_printed_can_be_read) {
+    start(true);
+    bare_ctx_set_log(ctx, quiet, NULL);
+    for (int round = 0; round < 3000; round++) {
+        enum { N = 6 };
+        static char names[N][BARE_SEEN_TEXT + 1], ids[N][BARE__ID_BYTES];
+        static const BareRole roles[] = { 0, BARE_ROLE_BUTTON, BARE_ROLE_TEXT, BARE_ROLE_LIST, BARE_ROLE_LIST_ITEM, BARE_ROLE_SLIDER };
+        begin();
+        for (int i = 0; i < N; i++) {
+            random_text(names[i], BARE_SEEN_TEXT);
+            random_text(ids[i], BARE__ID_BYTES - 1);
+            if (round == 0) ids[i][0] = 0;              /* BARE_IDI("", 2), BARE_ID("") */
+            BareId id = dice(2) ? bare_id_index(ids[i], dice(2) ? dice(5) : UINT32_MAX - dice(2)) : bare_id(ids[i]);
+            BareRole role = roles[dice(sizeof roles / sizeof roles[0])];
+            if (role) { bare_box(.id = id, .width = 9, .height = 9, .a11y = { .role = role, .label = names[i] }); }
+            else { bare_row(.id = id, .width = 9, .height = 9, .focusable = dice(2)) { bare_text(names[i], .size = 9); } }
+        }
+        end();
+        BareSeenList l = bare__inspect(ctx, false);
+        CHECK(l.count >= N);
+        for (int i = 0; i < l.count; i++) {
+            char line[BARE_SEEN_LINE + 16];
+            snprintf(line, sizeof line, "click %s", line_of(&l, i));
+            const BareSeen *e = &l.at[i];
+            char *tail = strrchr(line, '[');            /* the rectangle: what follows it has no '[' */
+            CHECK(tail);
+            *tail = 0;
+            char *hint = strstr(line, " clickable? ");  /* and what isn't a role, name or ID */
+            if (hint) hint[0] = 0;
+            if (e->role == BARE_ROLE_SLIDER) { tail = strstr(line, " 0 (0..0) "); CHECK(tail); tail[0] = 0; }
+            BareScript s;
+            if (!bare__script_parse(line, strlen(line), &s)) { printf("       %s\n       %s\n", line, s.error); CHECK(!"can be read"); }
+            CHECK(s.count == 1);
+            const BareTarget *t = &s.at[0].target;
+            CHECK(t->role == e->role && t->any_box == !e->role);
+            CHECK(!t->has_name || !strcmp(t->name, e->name ? e->name : ""));
+            CHECK(t->has_name || !e->name || !e->name[0]);
+            CHECK((t->id[0] || t->has_index) == (e->id_name && e->id_name[1]));
+            int found[64], n = bare__find(&l, t, found, 64);
+            bool it = false;
+            for (int k = 0; k < n && k < 64; k++) it |= found[k] == i;
+            CHECK(it);
+            for (int k = 0; k < n && k < 64; k++)       /* others only if they're printed the same */
+                CHECK(!e->id_name || !e->id_name[1] || (l.at[found[k]].id_name && !strcmp(l.at[found[k]].id_name, e->id_name)));
+            bare__script_free(&s);
+        }
+    }
+    stop();
+}
+
 TEST(roles_have_names) {
     CHECK(!strcmp(bare__role_name(BARE_ROLE_NONE), "box"));
     CHECK(!strcmp(bare__role_name(BARE_ROLE_LIST_ITEM), "list-item"));
@@ -847,6 +939,8 @@ int main(void) {
     RUN(brackets_in_a_name);
     RUN(a_duplicate_id_is_printed);
     RUN(switching_off_in_a_frame);
+    RUN(the_missing_name_advice_fits);
+    RUN(what_is_printed_can_be_read);
     RUN(roles_have_names);
     return test_report();
 }
