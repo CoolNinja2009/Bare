@@ -5,11 +5,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+static bool watch;   /* the word is watch: it says when a button is held down */
+
 static BareState place(float x, float y, const char *label, BareBox b) {
     b.position = BARE_ABSOLUTE;
     b.x = x, b.y = y;
     BareState s = bare_button_(label, &b, __FILE__, __LINE__);
     if (s.clicked) say("%s clicked", label);
+    static const char *held;
+    if (held == label && !s.pressed) held = NULL, say("%s let go", label);
+    if (!held && s.pressed && watch) held = label, say("%s held", label);
     return s;
 }
 
@@ -17,6 +22,7 @@ int main(int argc, char **argv) {
     log_open(argc, argv);
     const char *how = argc > 2 ? argv[1] : "";
     bool endless = !strcmp(how, "endless");
+    watch = !strcmp(how, "watch");
     if (!bare_window(800, 600, "Tricky")) return 1;
     bool gone = false, slid = false, quit = false, cover = false, scared = false;
     static char fixed[32] = "fixed", code[32];

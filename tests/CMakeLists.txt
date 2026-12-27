@@ -124,7 +124,7 @@ add_test(NAME place COMMAND test_place)
 # The bare tool on small apps of its own (tests/apps). They go beside the tests, not into bin, which CI packs. The dummy driver is
 # there in case an app ever got past BARE_TEST.
 if(TARGET bare_cli)
-    foreach(name plain crash hang early noisy launch form tricky)
+    foreach(name plain crash hang early noisy launch form tricky lively)
         add_executable(app_${name} apps/${name}.c)
         set_target_properties(app_${name} PROPERTIES OUTPUT_NAME ${name} RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/apps)
         target_link_libraries(app_${name} PRIVATE bare)
@@ -229,6 +229,45 @@ if(TARGET bare_cli)
     cli_test(type_in_a_button 1 ${form} "DO=type \"x\" in #plus" "MATCH=no text field has the focus.*#plus")
     cli_test(type_loses_the_focus 1 ${tricky} "DO=type \"abcd\" in #code" "SAW=code a\;code ab\;code abc" "MATCH=lost the focus.*\"d\"")
     cli_test(type_read_only 1 ${tricky} "DO=type \"x\" in edit \"Fixed\"" SAW= "MATCH=read-only")
+
+    # Scrolling to an item is refused where the wheel would be, and it ends with the item in view.
+    set(lively APP=$<TARGET_FILE:app_lively>)
+    cli_test(scroll_to_in_covered 1 ${tricky} "DO=scroll button \"Under\" to 0" SAW= "MATCH=covered by box #sheet")
+    cli_test(scroll_to_in_disabled 1 ${tricky} "DO=scroll button \"Off\" to 0" SAW= "MATCH=\n  disabled")
+    cli_test(scroll_to_without_scrolling 1 ${form} "DO=scroll button \"Plus\" to 0" SAW= "MATCH=nothing scrolls in it")
+    cli_test(scroll_to_counted 0 ${lively} "DO=scroll #plain to 700\; click #plain[700]\; scroll #plain to 3\; click #plain[3]" "SAW=plain 700\;plain 3")
+    cli_test(scroll_to_indexed 0 ${lively} "DO=scroll #indexed to 700\; click #indexed[700]\; scroll #indexed to 3\; click #indexed[3]"
+        "SAW=indexed 700\;indexed 3")
+    cli_test(scroll_to_never_arrives 1 ${lively} "DO=scroll #stuck to 700" SAW= "MATCH=item 700 .*out of sight")
+    cli_test(scroll_to_never_arrives_indexed 1 ${lively} "DO=scroll #stuck_indexed to 700" SAW= "MATCH=item 700 .*out of sight")
+    cli_test(scroll_nothing 0 ${form} "DO=hover #bin\; scroll #plus 30" "MATCH=passed.*note nothing scrolled: scroll #plus 30")
+    cli_test(scroll_something 0 ${form} "DO=scroll #rows 30" "SAW=rows at 30" "NOT_MATCH=nothing scrolled")
+
+    # A drag looks where it drops.
+    cli_test(drag_to_one_that_dodges 1 ${tricky} "ARGS=--\;watch" "DO=drag button \"Slide\" to button \"Dodger\"" "SAW=Slide held\;Slide let go"
+        "MATCH=what it is dragged to keeps moving away")
+    cli_test(drag_to_one_that_vanishes 1 ${tricky} "ARGS=--\;watch" "DO=drag button \"Slide\" to button \"Shy\"" "SAW=Slide held\;Slide let go"
+        "MATCH=what it is dragged to went away")
+    cli_test(drag_to_one_that_is_covered 1 ${tricky} "ARGS=--\;watch" "DO=drag button \"Slide\" to button \"Popup\"" "SAW=Slide held\;Slide let go"
+        "MATCH=covered by box #popup")
+    cli_test(drag_in_a_list_that_moves 0 ${lively} "DO=drag #sort[0] to #sort[3]" "SAW=row 0 dropped on row 3")
+    cli_test(drag_to_one_that_is_cut_off 0 ${form} "ARGS=--size\;460x700" "DO=drag #card to #few" "SAW=card dropped outside after 8 moves")
+
+    # An element stays the same one when its name changes.
+    cli_test(double_click_renames 0 ${lively} "DO=double-click button \"Play\"\; click button \"Play\"" "SAW=Play clicked\;Pause clicked double\;Play clicked")
+    cli_test(hover_renames 0 ${lively} "DO=click button \"Buy\"" "SAW=Buy it now clicked")
+
+    cli_test(double_click_on_another_role 1 ${lively} "DO=double-click #morph" "SAW=Morph clicked" "MATCH=the first click of the two made it go away")
+
+    # What happens in between.
+    cli_test(waits_for_a_picture 0 ${lively} "DO=click button \"Load\"\; click button \"Loaded\"" "SAW=Load clicked\;picture loaded\;Loaded clicked")
+    cli_test(closes_during_a_click 1 ${lively} "DO=click button \"Another\"\; click button \"Closer\"\; key a" "SAW=Another clicked"
+        "MATCH=before the script was done.*during -c  click button \"Closer\"")
+    cli_test(closes_during_a_drag 1 ${lively} "DO=drag button \"Closer\" to #plain" SAW= "MATCH=during -c  drag button \"Closer\"")
+    cli_test(closes_while_typing 1 ${lively} "DO=type \"abc\" in edit \"Code\"" "SAW=code a\;code ab" "MATCH=during -c  type \"abc\"")
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/control.test "type\t\"abc\\x07\\nfail 9\\x1b\" in #code\n")
+    cli_test(control_characters_stay_in_a_line 1 ${tricky} SCRIPT=${CMAKE_CURRENT_BINARY_DIR}/control.test "SAW=code a\;code ab\;code abc"
+        "MATCH=control.test:1  type.t.abc.*untyped  \".x07.nfail 9.x1b\"")
 
     # What a user couldn't do either. SAW= : the app was told nothing.
     cli_test(sliding 0 ${tricky} SCRIPT=${scripts}/sliding.test "SAW=Slide clicked\;Slider clicked\;Springy clicked\;Springy clicked\;Springy clicked")

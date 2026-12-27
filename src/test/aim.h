@@ -12,7 +12,9 @@ typedef struct BareSpot {
     BareHold lost;              /* why it is aimed at again */
     /* What bare__aim found: */
     void    *window;            /* BarePlatform.self */
-    BareId   id;                /* Bare's own */
+    BareId   id;                /* Bare's own. Kept when it is aimed at again: the name may have changed by then */
+    BareRole role;
+    bool     sure;              /* no other element can get the ID */
     BareRect rect;
     BareVec2 at;
     bool     aimed, shown;
@@ -26,8 +28,9 @@ bool          bare__aim_open(const void *window);
 BareActResult bare__aim(BareSpot *s);
 /* Is the point still good? same_place: the element mustn't have moved either. */
 BareHold      bare__aim_holds(const BareSpot *s, bool same_place);
-/* A loose spot, when what goes there is aimed at: brings its point up to date. false: failed, it is out of sight or covered. */
-bool          bare__aim_free(BareSpot *s, const BareSpot *dragged);
+/* The other end of a drag: brings its point up to date. false: failed, it is gone, out of sight, or something that isn't being dragged
+ * covers it. moved: it isn't where it was, and what covers it there is not known yet. NULL: that doesn't matter. */
+bool          bare__aim_end(BareSpot *s, const BareSpot *dragged, bool *moved);
 bool          bare__aim_lost(const BareSpot *s);        /* fails: tried often enough. Always false */
 
 /* The one element of the window that t means. false: failed. The list is that of bare__inspect. */

@@ -145,41 +145,82 @@ static bool refuse_covered(BareContext *ctx, const BareSpot *s, int top) {
     return refuse(&l, i, why);
 }
 
+/* Where to point at it: its middle, or that of the part in view when it is larger than what it is in, or half of it can't be reached. */
+static bool point_of(const BareSeen *e, BareVec2 *at) {
+    *at = middle(e->rect);
+    if (inside(e->visible, *at)) return true;
+    *at = middle(e->visible);
+    return e->visible.w > 0 && e->visible.h > 0;
+}
+
+/* Can the ID only be this element's? The app gave it, or it is the only element that its source line declares. Bare counts the others of a
+ * line, and when one goes away its number is the next one's: a click would then land on another button. */
+static bool sure_id(const BareSeenList *l, int i) {
+    const BareSeen *e = &l->at[i];
+    if (e->app_id) return true;
+    for (int k = 0; k < l->count; k++) {
+        const BareSeen *o = &l->at[k];
+        if (k != i && o->line == e->line && (!o->file || !e->file || !strcmp(o->file, e->file))) return false;
+    }
+    return true;
+}
+
+/* The element that was aimed at before, by its ID: a click or the mouse can change its name. It must still fit the target if the ID isn't
+ * sure; and if exactly one other element fits it, that one is meant. -1: gone, or never aimed at. */
+static int known(const BareSpot *s, const BareSeenList *l) {
+    int i = 0, at[8];
+    if (!s->id) return -1;
+    while (i < l->count && l->at[i].id != s->id) i++;
+    if (i == l->count || l->at[i].role != s->role) return -1;
+    int n = bare__find(l, s->target, at, 8);
+    for (int k = 0; k < n && k < 8; k++) if (at[k] == i) return i;
+    return s->sure && n != 1 ? i : -1;
+}
+
+/* It is the one to follow from now on. */
+static void take(BareSpot *s, const BareSeenList *l, int i, BareVec2 at) {
+    s->id = l->at[i].id;
+    s->role = l->at[i].role;
+    s->sure = sure_id(l, i);
+    s->rect = l->at[i].rect;
+    s->at = at;
+}
+
 /* ---- aiming --------------------------------------------------------------------------- */
 
 BareActResult bare__aim(BareSpot *s) {
     BareSeenList l;
     int i, top;
-    if (!bare__aim_find(s->target, s->lost, &s->window, &l, &i)) return BARE_ACT_FAILED;
+    s->window = bare__aim_window();
+    l = bare__inspect(bare__window_ctx(s->window), false);
+    if ((i = known(s, &l)) < 0 && !bare__aim_find(s->target, s->lost, &s->window, &l, &i)) return BARE_ACT_FAILED;
     BareContext *ctx = bare__window_ctx(s->window);
     const BareSeen *e = &l.at[i];
     const char *why = NULL;
-    BareVec2 at = middle(e->rect);
+    BareVec2 at;
     if (e->disabled) why = "disabled";
     else if (ctx->elems[e->hit].opacity < 0.01f) why = "it is fully transparent";
     else if (!(e->rect.w > 0 && e->rect.h > 0)) why = "it has no size";
     if (why) { refuse(&l, i, why); return BARE_ACT_FAILED; }
-    if (!inside(e->visible, at)) {
+    bool seen = point_of(e, &at);
+    if (!inside(e->visible, middle(e->rect))) {
         if (!s->shown) {
             s->shown = true;
             s->aimed = false;
             bare_ctx_a11y_act(ctx, e->id, BARE_A11Y_SHOW, NULL);
             return BARE_ACT_FRAME_SETTLE;
         }
-        if (!(e->visible.w > 0 && e->visible.h > 0)) {
+        if (!seen) {
             BareRect r = e->rect;
             bool out = r.x >= ctx->width || r.y >= ctx->height || r.x + r.w <= 0 || r.y + r.h <= 0;
             refuse(&l, i, out ? "it is outside the window, and nothing scrolls to it"
                               : "it is cut off by what it is in, and nothing scrolls to it");
             return BARE_ACT_FAILED;
         }
-        at = middle(e->visible);   /* larger than what it is in, or half of it can't be reached */
     }
     bool still = s->aimed && e->id == s->id && same_rect(e->rect, s->rect);
     s->aimed = true;
-    s->id = e->id;
-    s->rect = e->rect;
-    s->at = at;
+    take(s, &l, i, at);
     if (!still) {
         if (++s->frames <= STILL_FRAMES) return BARE_ACT_FRAME;
         refuse(&l, i, "it never stops moving");
@@ -191,28 +232,28 @@ BareActResult bare__aim(BareSpot *s) {
 }
 
 BareHold bare__aim_holds(const BareSpot *s, bool same_place) {
-    int i, top;
+    int top;
     if (!bare__aim_open(s->window)) return BARE_GONE;
     BareContext *ctx = bare__window_ctx(s->window);
     BareSeenList l = bare__inspect(ctx, false);
-    if (bare__find(&l, s->target, &i, 1) != 1 || l.at[i].id != s->id) return BARE_GONE;
+    int i = known(s, &l);
+    if (i < 0) return BARE_GONE;
     if (same_place && !same_rect(l.at[i].rect, s->rect)) return BARE_MOVED;
     return !l.at[i].disabled && hits(ctx, s, &top) ? BARE_HOLDS : BARE_COVERED;
 }
 
-bool bare__aim_free(BareSpot *s, const BareSpot *dragged) {
-    int i = 0, top;
+bool bare__aim_end(BareSpot *s, const BareSpot *dragged, bool *moved) {
+    int top;
+    BareVec2 at;
     BareContext *ctx = bare__window_ctx(s->window);
     BareSeenList l = bare__inspect(ctx, false);
-    bool there = s->window == dragged->window && bare__find(&l, s->target, &i, 1) == 1 && l.at[i].id == s->id;
-    if (there) {   /* bringing the other end into view may have moved it */
-        s->rect = l.at[i].rect;
-        s->at = middle(s->rect);
-    }
-    if (!there || !inside(l.at[i].visible, s->at)) {
-        bare__test_fail("the two ends of the drag can't be seen at the same time");
-        return false;
-    }
+    int i = known(s, &l);
+    if (s->window != dragged->window || (i < 0 && bare__find(&l, s->target, &i, 1) != 1)) { bare__test_fail("what it is dragged to went away"); return false; }
+    if (l.at[i].disabled) return refuse(&l, i, "what it is dragged to became disabled");
+    if (!point_of(&l.at[i], &at)) return refuse(&l, i, "the two ends of the drag can't be seen at the same time");
+    bool other = fabsf(at.x - s->at.x) >= 0.01f || fabsf(at.y - s->at.y) >= 0.01f;
+    take(s, &l, i, at);
+    if (moved && (*moved = other)) return true;
     return hits(ctx, s, &top) || (top >= 0 && in_chain(ctx, top, dragged->id)) || refuse_covered(ctx, s, top);
 }
 

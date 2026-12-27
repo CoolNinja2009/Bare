@@ -15,7 +15,7 @@
 #define DOUBLE_S     0.1    /* between the clicks of a double click */
 #define APART_S      0.55   /* more than the 0.5 s of input.c: two commands never make a double click */
 
-enum { AIM, ON, OVER, DOWN, UP, AGAIN };                /* step of the mouse */
+enum { AIM, ON, OVER, DOWN, THERE, FOLLOW, ARRIVED, UP, AGAIN };   /* step of the mouse. THERE to ARRIVED: at the end of a drag */
 enum { CLICK, FOCUS, TEXT };                            /* phase of type */
 
 static struct {
@@ -29,13 +29,14 @@ static struct {
     const char   *text;         /* still to type */
     bool          waited;
     double        until;
+    double        before;       /* scrolled() before the wheel */
     BareActEvents *e;
 } a;
 
 void bare__act_begin(const BareCommand *c) {
     memset(&a, 0, sizeof a);
     a.c = c;
-    bool presses = c->kind != BARE_CMD_HOVER && c->kind != BARE_CMD_SCROLL_BY;
+    bool presses = c->kind != BARE_CMD_HOVER && c->kind != BARE_CMD_SCROLL_BY && c->kind != BARE_CMD_SCROLL_TO;
     a.from = (BareSpot){ .target = &c->target, .presses = presses };
     a.to = (BareSpot){ .target = &c->to, .loose = true };
     a.text = c->text;
@@ -172,7 +173,7 @@ static BareActResult point(void) {
             a.end_known = true;
         }
         if ((r = bare__aim(&a.from)) != BARE_ACT_DONE) return r;
-        if (a.c->kind == BARE_CMD_DRAG_TO && !bare__aim_free(&a.to, &a.from)) return BARE_ACT_FAILED;
+        if (a.c->kind == BARE_CMD_DRAG_TO && !bare__aim_end(&a.to, &a.from, NULL)) return BARE_ACT_FAILED;
         a.window = a.from.window;
         keep_apart(ctx_of());
         move(a.from.at);
@@ -186,7 +187,8 @@ static BareActResult point(void) {
     }
     BareHold hold = bare__aim_holds(&a.from, true);
     if (hold == BARE_HOLDS) return BARE_ACT_DONE;
-    a.from = (BareSpot){ .target = a.from.target, .presses = a.from.presses, .lost = hold };
+    a.from = (BareSpot){ .target = a.from.target, .presses = a.from.presses, .lost = hold,
+                           .id = a.from.id, .role = a.from.role, .sure = a.from.sure };
     if (++a.tries == TRIES) { bare__aim_lost(&a.from); return BARE_ACT_FAILED; }
     a.step = AIM;
     return BARE_ACT_SETTLE;
@@ -221,17 +223,30 @@ static BareActResult click(void) {
     }
 }
 
+static BareActResult let_go(void) {
+    button(BARE_MOUSE_LEFT, false);
+    a.step = UP;
+    return BARE_ACT_FRAME;
+}
+
+/* What it is dragged to can move while it is dragged (rows close up behind it), or when the mouse comes to it. So the app gets the two
+ * frames of a click, and then it is looked up again: the button only goes up over it. */
 static BareActResult drag(void) {
     BareActResult r;
+    bool moved;
+    if (a.step >= DOWN && a.step < UP && !bare__aim_open(a.window)) {
+        bare__test_fail("the window closed during the drag");
+        return BARE_ACT_FAILED;
+    }
     switch (a.step) {
     case AIM: case ON: case OVER:
         return (r = point()) == BARE_ACT_DONE ? press(BARE_MOUSE_LEFT) : r;
     case DOWN: {
-        if (!bare__aim_open(a.window)) { bare__test_fail("the window closed during the drag"); return BARE_ACT_FAILED; }
         if (a.moves == DRAG_MOVES) {
-            button(BARE_MOUSE_LEFT, false);
-            a.step = UP;
-            return BARE_ACT_FRAME;
+            if (a.c->kind == BARE_CMD_DRAG_BY) return let_go();
+            a.tries = 0;
+            a.step = THERE;
+            return one_frame();
         }
         BareVec2 s = a.from.at, by = { a.c->x, a.c->y };
         if (a.c->kind == BARE_CMD_DRAG_TO) by = (BareVec2){ a.to.at.x - s.x, a.to.at.y - s.y };
@@ -239,6 +254,20 @@ static BareActResult drag(void) {
         move((BareVec2){ s.x + by.x * k, s.y + by.y * k });
         return BARE_ACT_FRAME;
     }
+    case THERE:
+        if (!bare__aim_end(&a.to, &a.from, &moved)) return BARE_ACT_FAILED;
+        if (!moved) return bare__aim_end(&a.to, &a.from, NULL) ? let_go() : BARE_ACT_FAILED;
+        if (++a.tries > TRIES) { bare__test_fail("what it is dragged to keeps moving away"); return BARE_ACT_FAILED; }
+        a.step = FOLLOW;
+        return BARE_ACT_SETTLE;   /* it may be gliding */
+    case FOLLOW:   /* after it */
+        if (!bare__aim_end(&a.to, &a.from, &moved)) return BARE_ACT_FAILED;
+        move(a.to.at);
+        a.step = ARRIVED;
+        return BARE_ACT_FRAME;
+    case ARRIVED:
+        a.step = THERE;
+        return one_frame();
     default: return BARE_ACT_DONE;
     }
 }
@@ -336,10 +365,25 @@ static BareActResult press_key(void) {
 
 /* ---- scrolling ------------------------------------------------------------------- */
 
+/* Where the boxes around the mouse are going, added up: the wheel moves one of them, or none. */
+static double scrolled(const BareContext *ctx) {
+    double sum = 0;
+    for (int i = bare__hit_find(ctx, a.from.at); i >= 0; i = ctx->hits[i].parent) {
+        if (!ctx->hits[i].scroll || ctx->hits[i].node < 0) continue;
+        BareVec2 to = ctx->store.nodes[ctx->hits[i].node].scroll_to;
+        sum += (double)to.x + (double)to.y;
+    }
+    return sum;
+}
+
 static BareActResult scroll_by(void) {
-    if (a.step == UP) return BARE_ACT_DONE;
+    if (a.step == UP) {   /* as with a real wheel at the end of a list. But a test that scrolls means to see something else after it */
+        if (bare__aim_open(a.window) && scrolled(ctx_of()) == a.before) bare__test_line("note nothing scrolled: %s", a.c->source);
+        return BARE_ACT_DONE;
+    }
     BareActResult r = point();
     if (r != BARE_ACT_DONE) return r;
+    a.before = scrolled(ctx_of());
     BareEvent *e = event(BARE_EVENT_WHEEL);
     e->as.wheel.dy = -a.c->y;
     e->as.wheel.precise = true;   /* pixels */
@@ -385,42 +429,75 @@ static int long_list(const BareContext *ctx, int list) {
     return -1;
 }
 
+/* Item n of a long list whose items don't say which they are: bare_visible's items are the box's children from lead_at to tail_at,
+ * and the space before them stands for the first ones. -1: it isn't declared now. */
+static int counted_item(const BareContext *ctx, int run, int n) {
+    const BareElem *e = &ctx->elems[run];
+    if (!(e->virt_stride > 0)) return -1;
+    int want = e->lead_at + n - (int)(e->lead / e->virt_stride + 0.5f), child = 0;
+    if (want < e->lead_at || (e->tail_at >= 0 && want >= e->tail_at)) return -1;
+    for (int i = run + 1; i < ctx->elem_count && in_elem(ctx, i, run); i++)
+        if (ctx->elems[i].parent == run && child++ == want) return i;
+    return -1;
+}
+
+/* Something in it scrolls, or it is in something that does. What is around a control isn't meant: its content isn't a list. */
+static bool can_scroll(const BareContext *ctx, int list) {
+    for (int i = list; i < ctx->elem_count && in_elem(ctx, i, list); i++) if (ctx->elems[i].box.scroll) return true;
+    if (bare__reacts(&ctx->elems[list])) return false;
+    for (int i = ctx->elems[list].parent; i >= 0; i = ctx->elems[i].parent) if (ctx->elems[i].box.scroll) return true;
+    return false;
+}
+
+/* Its middle is in view, or it fills what it is in. */
+static bool in_view(BareContext *ctx, int item) {
+    BareSeenList l = bare__inspect(ctx, true);
+    for (int k = 0; k < l.count; k++) {
+        BareRect r = l.at[k].rect, v = l.at[k].visible;
+        if (l.at[k].hit == item) return v.w > 0 && v.h > 0 && (v.h * 2 >= r.h || v.h >= ctx->hits[item].clip.h) &&
+                                        (v.w * 2 >= r.w || v.w >= ctx->hits[item].clip.w);
+    }
+    return false;
+}
+
 static BareActResult scroll_to(void) {
-    BareSeenList l;
-    int i, count = 0, want = (int)a.c->x;
-    if (!bare__aim_find(&a.c->target, BARE_HOLDS, &a.window, &l, &i)) return BARE_ACT_FAILED;
-    BareContext *ctx = ctx_of();
-    int list = l.at[i].hit, run = long_list(ctx, list), item = item_of(ctx, list, want, &count);
+    BareActResult r;
+    int count = 0, want = (int)a.c->x, list = 0;
+    if (!a.phase) {   /* the user's mouse would be on it, too */
+        if ((r = bare__aim(&a.from)) != BARE_ACT_DONE) return r;
+        a.window = a.from.window;
+        a.phase = 1;
+    }
+    BareContext *ctx = bare__aim_open(a.window) ? ctx_of() : NULL;
+    while (ctx && list < ctx->elem_count && ctx->elems[list].id != a.from.id) list++;
+    if (!ctx || list == ctx->elem_count) { bare__test_fail("it went away when it was scrolled"); return BARE_ACT_FAILED; }
+    if (!can_scroll(ctx, list)) { bare__test_fail("nothing scrolls in it"); return BARE_ACT_FAILED; }
+    int run = long_list(ctx, list), item = item_of(ctx, list, want, &count);
     bool places = false;   /* a long list's items can say their own, for several in a row */
     for (int k = list + 1; run >= 0 && k < ctx->elem_count && in_elem(ctx, k, list); k++)
         places = places || (is_item(ctx->elems[k].box.a11y.role) && ctx->elems[k].box.a11y.index > 0);
     if (run >= 0 && places && count < ctx->elems[run].virt_count) count = ctx->elems[run].virt_count;
     if (run >= 0 && !places) {
         count = ctx->elems[run].virt_count;
-        item = want < count ? run : -1;   /* it is at the top of the box: only that has to be in view */
+        item = counted_item(ctx, run, want);
     }
-    if (run >= 0 && !a.phase && want < count) {
-        a.phase = 1;
-        bare_ctx_a11y_show_item(ctx, ctx->elems[run].id, want + 1);
-        return BARE_ACT_FRAME_SETTLE;
-    }
-    if (item < 0) {
+    if (want >= count) {
         if (count) bare__test_fail("there is no item %d: it has %d, from 0 to %d", want, count, count - 1);
         else bare__test_fail("there is nothing in it to scroll to");
         return BARE_ACT_FAILED;
     }
-    if (a.phase < 2) {
+    if (run >= 0 && a.phase == 1) {
         a.phase = 2;
+        bare_ctx_a11y_show_item(ctx, ctx->elems[run].id, want + 1);
+        return BARE_ACT_FRAME_SETTLE;
+    }
+    if (item >= 0 && a.phase < 3) {
+        a.phase = 3;
         bare_ctx_a11y_act(ctx, ctx->elems[item].id, BARE_A11Y_SHOW, NULL);
         return BARE_ACT_FRAME_SETTLE;
     }
-    l = bare__inspect(ctx, true);
-    for (int k = 0; k < l.count; k++) {
-        if (l.at[k].hit != item) continue;
-        if (l.at[k].visible.w > 0 && l.at[k].visible.h > 0) return BARE_ACT_DONE;
-        break;
-    }
-    bare__test_fail("item %d is still out of sight: nothing scrolls to it", want);
+    if (item >= 0 && in_view(ctx, item)) return BARE_ACT_DONE;
+    bare__test_fail("item %d is still out of sight after scrolling to it", want);
     return BARE_ACT_FAILED;
 }
 
