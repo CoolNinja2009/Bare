@@ -362,7 +362,8 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
         ctx->a11y_text_id = 0;
     }
     /* A screen reader moved the caret (UI Automation's Text pattern): whole UTF-8 characters only. */
-    if (ctx->a11y_sel_id == id && ed && !disabled) {
+    if (ctx->a11y_sel_id == id && disabled) ctx->a11y_sel_id = 0;   /* dropped: not kept until it's enabled */
+    if (ctx->a11y_sel_id == id && ed) {
         int a = ctx->a11y_sel_anchor < 0 ? 0 : ctx->a11y_sel_anchor > e.len ? e.len : ctx->a11y_sel_anchor;
         int c = ctx->a11y_sel_caret < 0 ? 0 : ctx->a11y_sel_caret > e.len ? e.len : ctx->a11y_sel_caret;
         while (a > 0 && (buf[a] & 0xC0) == 0x80) a--;

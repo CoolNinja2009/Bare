@@ -533,6 +533,33 @@ TEST(disabled_a11y) {
     }
 }
 
+static const BareA11yTree *field_frame(bool off) {
+    begin();
+    bare_input(field, sizeof field, .id = BARE_ID("address"), .width = 300, .disabled = off);
+    return end();
+}
+
+/* Ignored, not kept until the field is enabled: also by a field that never had focus (no editing state yet). */
+TEST(a_disabled_field_ignores_a_selection) {
+    for (int had_focus = 0; had_focus < 2; had_focus++) {
+        reset();
+        field_frame(false);
+        if (had_focus) {
+            bare_ctx_a11y_act(ctx, bare_id("address"), BARE_A11Y_SET_FOCUS, NULL);
+            field_frame(false);
+        }
+        field_frame(true);
+        bare_ctx_a11y_select_text(ctx, bare_id("address"), 3, 1);
+        field_frame(true);
+        field_frame(false);
+        bare_ctx_a11y_act(ctx, bare_id("address"), BARE_A11Y_SET_FOCUS, NULL);
+        field_frame(false);
+        const BareA11yTree *t = field_frame(false);
+        int i = find(t, "address"), len = (int)strlen(field);
+        CHECK(t->nodes[i].caret == len && t->nodes[i].anchor == len);
+    }
+}
+
 int main(void) {
     RUN(names_roles_and_structure);
     RUN(offscreen_rows_in_a_scrolled_list);
@@ -551,6 +578,7 @@ int main(void) {
     RUN(a_dialog_keeps_tab_inside);
     RUN(a_field_reports_its_caret);
     RUN(disabled_a11y);
+    RUN(a_disabled_field_ignores_a_selection);
     reset();
     return test_report();
 }

@@ -847,7 +847,7 @@ static void find_bar(View *w, BareId id) {
             }
         }
     }
-    if (bare_key_pressed(BARE_KEY_F3)) find_step(w, shift ? -1 : 1);
+    if (bare_key_pressed(BARE_KEY_F3) && !bare__disabled_here(ctx)) find_step(w, shift ? -1 : 1);
 }
 
 /* ---- the minimap ------------------------------------------------------------------------------- */

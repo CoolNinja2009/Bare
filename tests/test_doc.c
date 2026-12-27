@@ -587,6 +587,23 @@ TEST(a_disabled_editor_takes_no_mouse_keys_or_focus) {
     type("-");
     frame_off(d, true);
     CHECK(bare_focused() == 0 && text_is(d, "hello"));
+
+    /* F3 with the find bar open: it needs no focus, only an editor that isn't disabled. */
+    bare_editor_open(d, BARE_EDITOR_BAR_FIND);
+    frame_off(d, false);
+    type("l");
+    frame_off(d, false);
+    CHECK(d->view.find_open && d->view.match_count == 2);
+    int at = bare_doc_caret(d).col;
+    key(BARE_KEY_F3, 0);
+    frame_off(d, false);
+    CHECK(bare_doc_caret(d).col != at);
+    at = bare_doc_caret(d).col;
+    key(BARE_KEY_F3, 0);
+    frame_off(d, true);
+    CHECK(d->view.find_open && bare_doc_caret(d).col == at);
+    frame_off(d, false);
+    CHECK(bare_doc_caret(d).col == at);   /* nor later */
     bare_doc_free(d);
 }
 
