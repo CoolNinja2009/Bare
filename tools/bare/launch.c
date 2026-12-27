@@ -75,6 +75,26 @@ static void set_home(const char *home, char **env) {   /* env gets PROFILE_VARIA
     }
 }
 
+/* What takes pictures and videos of an app in a window, or plays input to it (bare.c). In a test it would end the app too early, or change
+ * what the commands find. */
+static const char *const left_out[] = {
+    "BARE_CAPTURE=", "BARE_CAPTURE_FRAMES=", "BARE_RECORD=", "BARE_RECORD_SECONDS=", "BARE_RECORD_FPS=", "BARE_EVENTS=", "BARE_FIXED_DT=", "BARE_WINDOW=",
+};
+enum { LEFT_OUT = sizeof left_out / sizeof left_out[0] };
+
+void bare_say_left_out(void) {
+    char names[200] = "", name[40];
+    int n = 0;
+    for (int i = 0; i < LEFT_OUT; i++) {
+        snprintf(name, sizeof name, "%.*s", (int)strlen(left_out[i]) - 1, left_out[i]);
+        const char *value = getenv(name);
+        if (!value || !*value) continue;
+        size_t used = strlen(names);
+        snprintf(names + used, sizeof names - used, "%s%s", n++ ? ", " : "", name);
+    }
+    if (n) printf("  note %s of the environment %s left out here. For a picture, use the command shot \"a.png\" of bare test\n", names, n > 1 ? "are" : "is");
+}
+
 char *bare_find_app(const char *app) {
     char *exe = join(app, bare_is_file(app) ? "" : ".exe");   /* build/bin/widgets, on every system */
     if (bare_is_file(exe)) return exe;
@@ -102,12 +122,13 @@ bool bare_launch(const Options *o, const char *exe, const char *commands, size_t
         snprintf(options + n, sizeof options - n, "scale=%d.%04d", part / 10000, part % 10000);
     }
     char folder_here[4096], *here = join("BARE_TEST_FOLDER=", bare_current_folder(folder_here, (int)sizeof folder_here) ? folder_here : "");
-    enum { FIXED = 7 };
+    enum { GIVEN = 7, FIXED = GIVEN + LEFT_OUT };
     char *env[FIXED + PROFILE_VARIABLES] = { join("BARE_TEST=", script), join("BARE_TEST_REPORT=", report), picture_start(o), options,
                     here,
                     /* Linux: a window that the app opens itself finds no screen. Without WAYLAND_DISPLAY libwayland would try
                      * wayland-0, which is often the user's, so it gets a name that isn't there. */
                     "DISPLAY=", "WAYLAND_DISPLAY=bare-test-no-display" };
+    for (int i = 0; i < LEFT_OUT; i++) env[GIVEN + i] = (char *)left_out[i];   /* without a value: removed */
     bool ran = false;
     FILE *f = bare_open(script, "wb");
     char *home = o->home ? join(o->home, "") : join(l->folder, "/home");

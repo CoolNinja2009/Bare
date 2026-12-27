@@ -535,6 +535,38 @@ TEST(disabled_loses_focus) {
     reset();
 }
 
+TEST(focus_on_a_disabled_one_is_ignored) {
+    card(false, true);
+    for (int i = 0; i < 5; i++) {            /* an app that asks for it in every frame can still sleep */
+        bare_focus(bare_id("button"));
+        card(false, true);
+    }
+    CHECK(!again && bare_focused() == 0);
+    bare_focus(bare_id("card"));
+    card(false, true);
+    card(false, true);
+    for (int i = 0; i < 3; i++) {            /* who has the focus keeps it */
+        bare_focus(bare_id("button"));
+        CHECK(card(false, true).card.focused);
+    }
+    CHECK(!again && bare_focused() == bare_id("card"));
+    begin();                                 /* asked for after it was declared */
+    bare_box(.id = BARE_ID("off"), .width = 50, .height = 50, .focusable = true, .disabled = true);
+    bare_focus(bare_id("off"));
+    CHECK(bare_focused() == bare_id("card"));
+    bare_focus(bare_id("on"));
+    bare_box(.id = BARE_ID("on"), .width = 50, .height = 50, .focusable = true);
+    end();
+    CHECK(bare_focused() == bare_id("on"));
+    bare_focus(bare_id("button"));           /* it isn't there in the next frame: nothing is left of it */
+    begin();
+    bare_box(.id = BARE_ID("on"), .width = 50, .height = 50, .focusable = true);
+    end();
+    card(false, false);
+    CHECK(!card(false, false).button.focused);
+    reset();
+}
+
 TEST(disabled_in_the_middle_of_a_press_does_not_click) {
     card(false, false);
     move(50, 20);
@@ -627,6 +659,7 @@ int main(void) {
     RUN(disabled_child_does_not_click_parent);
     RUN(disabled_parent_disables_children);
     RUN(disabled_loses_focus);
+    RUN(focus_on_a_disabled_one_is_ignored);
     RUN(disabled_in_the_middle_of_a_press_does_not_click);
     RUN(disabled_still_scrolls);
     RUN(disabled_comes_from_a_style);

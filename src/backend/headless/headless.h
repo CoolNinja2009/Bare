@@ -22,11 +22,20 @@ typedef struct BareHeadlessOptions {
  * A turn that doesn't move the clock gets 1/60 s from the platform, so bare_dt() is never 0. One that moves it gets nothing more. */
 typedef int (*BareHeadlessTurn)(void *user, double wait, BareEvent *out, void **windows, int max);
 
-bool         bare__headless(void);                       /* BARE_TEST is set and not empty; read once */
-void         bare__headless_options(const BareHeadlessOptions *o);   /* before the first window; width and height are for that one */
-const BareHeadlessOptions *bare__headless_asked(void);
+/* With the CMake option BARE_TESTABLE off, the library has no test driver and no headless backend. bare.c calls these all the same. */
+#ifdef BARE_NOT_TESTABLE
+static inline bool         bare__headless(void) { return false; }
+static inline BarePlatform bare__headless_platform(void) { return (BarePlatform){ 0 }; }
+static inline BareRenderer bare__headless_renderer(void) { return (BareRenderer){ 0 }; }
+static inline const char  *bare__headless_refusal(void) { return NULL; }
+#else
+bool         bare__headless(void);                       /* BARE_TEST is set and not empty; read once (asked.c) */
 BarePlatform bare__headless_platform(void);
 BareRenderer bare__headless_renderer(void);
+const char  *bare__headless_refusal(void);               /* why the renderer couldn't start, or NULL */
+#endif
+void         bare__headless_options(const BareHeadlessOptions *o);   /* before the first window; width and height are for that one */
+const BareHeadlessOptions *bare__headless_asked(void);
 void         bare__headless_drive(BareHeadlessTurn turn, void *user);   /* NULL: none. Then a frame takes 1/60 s, and a timer is jumped to */
 void         bare__headless_advance(double seconds);     /* the virtual clock */
 double       bare__headless_clock(void);
@@ -34,8 +43,9 @@ bool         bare__headless_rest(double real_seconds);   /* true: bare_wake came
 void        *bare__headless_window(int i);               /* the open windows (BarePlatform.self), oldest first; NULL past the last */
 void         bare__headless_draw_next(void);             /* the next frame is drawn, not only its resources: each window's */
 const uint32_t *bare__headless_pixels(void *window, int *w, int *h);   /* BGRA of the last drawn frame, NULL if none */
-/* Both stay after bare_quit, until the next app starts. */
+/* These stay after bare_quit, until the next app starts. */
 const char  *bare__headless_needs_gpu(void);             /* why this app can't run on the CPU, or NULL */
+bool         bare__headless_reads(void);                 /* it reads a canvas back, and got nothing: what it does then isn't what users get */
 bool         bare__headless_used_canvas(void);           /* a picture can have a placeholder in it */
 
 /* The option gpu (offscreen_sdl3.c). start: SDL runs without a desktop; false: it can't, bare__offscreen_error says why. A window is
@@ -45,7 +55,6 @@ void         bare__offscreen_stop(void);
 void        *bare__offscreen_window(int w, int h);        /* an SDL_Window */
 void         bare__offscreen_close(void *window);
 const char  *bare__offscreen_error(void);
-const char  *bare__headless_refusal(void);               /* why the renderer couldn't start, or NULL */
 
 /* What a user does with windows. A window that closed is never another one's address again, so a driver can keep it. */
 bool         bare__headless_shown(const void *window);   /* it is on the screen: open, and not hidden by the app */

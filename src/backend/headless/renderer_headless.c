@@ -28,7 +28,7 @@ static struct {
     Picture    *pictures;
     unsigned    asked;     /* counts bare__headless_draw_next */
     const char *needs_gpu;
-    bool        used_canvas;
+    bool        used_canvas, reads;
     BareRenderer gpu;      /* the option gpu */
     char        refusal[512];
 } r;
@@ -36,6 +36,7 @@ static struct {
 void bare__headless_draw_next(void) { r.asked++; }
 const char *bare__headless_needs_gpu(void) { return r.needs_gpu; }
 bool bare__headless_used_canvas(void) { return r.used_canvas; }
+bool bare__headless_reads(void) { return r.reads; }
 
 const char *bare__headless_refusal(void) { return *r.refusal ? r.refusal : NULL; }
 
@@ -78,7 +79,7 @@ static void remove_window(void *self) {
 
 static void *init(const BarePlatform *platform) {
     r.needs_gpu = NULL;
-    r.used_canvas = false;
+    r.used_canvas = r.reads = false;
     r.soft = bare__soft_new();
     if (!r.soft) return NULL;
     bare__soft_rest(r.soft, true);   /* no GPU comes later, so it keeps no log of what was uploaded */
@@ -100,7 +101,7 @@ static void look_at_ops(const BareDrawList *list) {
         switch (op->kind) {
         case BARE_GPU_IMAGE_CREATE: r.used_canvas |= op->as.image.renderable; break;
         case BARE_GPU_PASS: case BARE_GPU_DRAW: case BARE_GPU_COMPUTE: r.used_canvas = true; break;
-        case BARE_GPU_READ: r.needs_gpu = "it reads a canvas back (bare_canvas_read)"; break;
+        case BARE_GPU_READ: r.reads = true, r.needs_gpu = "it reads a canvas back (bare_canvas_read)"; break;
         case BARE_GPU_SCENE_CREATE: case BARE_GPU_SCENE_MOVE: case BARE_GPU_SCENE_DESTROY:
             if (!r.needs_gpu) r.needs_gpu = "it traces rays (bare_scene)";
             break;
@@ -207,7 +208,7 @@ static bool gpu_render(void *self, const BareDrawList *list, unsigned flags) {
 BareRenderer bare__headless_renderer(void) {
     if (bare__headless_asked()->gpu) {
         r.needs_gpu = NULL;
-        r.used_canvas = false;
+        r.used_canvas = r.reads = false;
         r.gpu = bare__sdl3gpu_renderer();
         return (BareRenderer){ .init = gpu_init, .render = gpu_render, .shutdown = gpu_shutdown, .add_window = gpu_add_window,
                                .remove_window = gpu_remove_window };

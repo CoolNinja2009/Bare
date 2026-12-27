@@ -105,12 +105,17 @@ target_compile_options(test_soft PRIVATE ${BARE_WARNINGS})
 add_test(NAME soft COMMAND test_soft)
 
 # A whole app on the headless platform (BARE_TEST). It makes no window; the dummy driver makes sure of that if it ever tried.
+if(BARE_TESTABLE)
 add_executable(test_headless test_headless.c)
-target_link_libraries(test_headless PRIVATE bare)
+target_link_libraries(test_headless PRIVATE bare ${BARE_SDL3_TARGET})
 target_include_directories(test_headless PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_options(test_headless PRIVATE ${BARE_WARNINGS})
 add_test(NAME headless COMMAND test_headless)
 set_tests_properties(headless PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy" TIMEOUT 60)
+else()
+    # Nothing in the library knows the variable, so it can't do anything. No app is started: it would open a window.
+    add_test(NAME not_testable COMMAND ${CMAKE_COMMAND} -DLIB=$<TARGET_FILE:bare> -P ${CMAKE_CURRENT_SOURCE_DIR}/untestable.cmake)
+endif()
 
 # What SDL's events become. The dummy driver has no desktop: the window is only memory.
 if(BARE_SDL3_TARGET)
@@ -133,7 +138,7 @@ add_test(NAME place COMMAND test_place)
 
 # The bare tool on small apps of its own (tests/apps). They go beside the tests, not into bin, which CI packs. The dummy driver is
 # there in case an app ever got past BARE_TEST.
-if(TARGET bare_cli)
+if(TARGET bare_cli AND BARE_TESTABLE)
     set(apps plain crash hang early noisy launch form tricky lively loader mistake seen rows desk home shaders)
     if(WIN32)
         list(APPEND apps rude)
@@ -147,6 +152,12 @@ if(TARGET bare_cli)
             target_compile_definitions(app_${name} PRIVATE _CRT_SECURE_NO_WARNINGS)
         endif()
     endforeach()
+
+    # An app with bare_rt. Every file of the library is linked in, so nothing that one of them needs can be missing.
+    add_executable(app_rt apps/plain.c)
+    set_target_properties(app_rt PROPERTIES OUTPUT_NAME rt RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/apps)
+    target_link_libraries(app_rt PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,bare_rt_links>")
+    target_compile_options(app_rt PRIVATE ${BARE_WARNINGS})
 
     add_executable(test_report test_report.c ${PROJECT_SOURCE_DIR}/tools/bare/report.c)
     target_compile_options(test_report PRIVATE ${BARE_WARNINGS})
@@ -198,6 +209,20 @@ if(TARGET bare_cli)
     cli_test(path 0 ${plain} "COPY=täst app" MATCH=passed)
     cli_test(missing 2 APP=no/such/app MATCH=no/such/app)
     cli_test(not_a_program 2 APP=${CMAKE_CURRENT_SOURCE_DIR}/cli.cmake "MATCH=can't run")
+    set(no_rt "^bare: bare test doesn't work with bare_rt yet\n$")
+    cli_test(rt 2 APP=$<TARGET_FILE:app_rt> "MATCH=${no_rt}")
+    cli_test(rt_tree 2 APP=$<TARGET_FILE:app_rt> WORD=tree "MATCH=${no_rt}")
+    cli_test(rt_time 2 APP=$<TARGET_FILE:app_rt> WORD=time "ARGS=--runs\;1" "MATCH=not measured: bare test doesn't work with bare_rt yet" "NOT_MATCH=[0-9] ms")
+    add_test(NAME test_without_the_tool COMMAND ${CMAKE_COMMAND} -DAPP=$<TARGET_FILE:app_plain> -P ${CMAKE_CURRENT_SOURCE_DIR}/alone.cmake)
+    set_tests_properties(test_without_the_tool PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy" TIMEOUT 60)
+    # What takes pictures and videos of an app in a window would end it in the middle of a test.
+    set(left_out "note BARE_[A-Z_]+ of the environment is left out[^\n]*shot")
+    foreach(what "BARE_CAPTURE=a.bmp" "BARE_RECORD=a.mp4" "BARE_EVENTS=1:move:5:5")
+        string(REGEX MATCH "^[A-Z_]+" name "${what}")
+        cli_test(without_${name} 0 ${plain} "ENVIRONMENT=${what}" "DO=wait 3\; wait 3" "MATCH=^passed\;${left_out}\;${name}" "NOT_MATCH=note.*note")
+    endforeach()
+    cli_test(tree_without_BARE_CAPTURE 0 ${plain} WORD=tree "ENVIRONMENT=BARE_CAPTURE=a.bmp" "DO=wait 3" "MATCH=${left_out}" "NOT_MATCH=note.*note")
+    cli_test(time_without_BARE_CAPTURE 0 ${plain} WORD=time "ENVIRONMENT=BARE_CAPTURE=a.bmp" "ARGS=--cpu\;--runs\;2" "MATCH=first finished frame\;${left_out}" "NOT_MATCH=note.*note")
     cli_test(help 0 ARGS=help "MATCH=bare test APP")
     cli_test(unknown_word 2 ARGS=dance "MATCH=bare test APP")
 
@@ -368,6 +393,12 @@ expect #rows contains "Row 3"
     cli_test(absent 0 ${form} "DO=expect text \"Error\" absent\; expect link count 0"
         "MATCH=note it was never there in this test.*: expect text \"Error\" absent.*: expect link count 0")
     cli_test(absent_after_it_was_there 0 ${form} "DO=click button \"Delete\" in #todo[1]\; expect #todo[1] absent" "NOT_MATCH=there in this|there after")
+    # absent looks once. What an action brings later is missed, so it says that; not when time went by, or without an action before it.
+    set(once "note absent looked only once, right after the action")
+    cli_test(absent_right_after_an_action 0 ${form} "DO=click button \"Later\"\; expect text \"Arrived\" absent" "MATCH=${once}[^\n]*wait 3[^\n]*: expect text \"Arrived\" absent")
+    cli_test(absent_after_a_wait 1 ${form} "DO=click button \"Later\"\; wait 3\; expect text \"Arrived\" absent" "MATCH=\n  it is there. absent looks at once" "NOT_MATCH=${once}")
+    cli_test(absent_after_a_wait_or_a_look 0 ${form} "DO=expect text \"Nope\" absent\; click button \"Plus\"\; wait 3\; expect text \"Nope\" absent\; click button \"Plus\"\; expect #name\; expect text \"Nope\" absent"
+        "NOT_MATCH=${once}")
     cli_test(absent_does_not_wait 1 ${form} "DO=click button \"Delete\" in #todo[1]\; expect text \"Deleted\" absent"
         "MATCH=\n  it is there. absent looks at once: for what should leave, use gone\n  found    text \"Deleted\"")
     cli_test(absent_but_there 1 ${form} "DO=expect button \"Save\" absent" "MATCH=\n  it is there. absent looks at once[^\n]*\n  found    button \"Save\" #save disabled")

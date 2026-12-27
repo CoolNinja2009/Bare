@@ -18,7 +18,7 @@
 
 void bare__pictures_stop(void);   /* picture.c */
 void bare__videos_stop(void);     /* video.c */
-void bare__sound_virtual(bool on); /* sound: plays follow the fixed clock, unheard */
+void bare__sound_virtual(bool on); /* sound: plays follow the fixed clock, unheard. In a test they always do */
 
 BarePlatform bare__sdl3_platform(void);
 #ifdef BARE_RENDERER_DILIGENT
@@ -330,7 +330,7 @@ static void choose_probe(Win *w, const char *title) {
     app.probe = w;
     if (app.renderer.capture) app.renderer.capture(w->target);
     record_start();
-    bare__sound_virtual(app.fixed_dt > 0 || bare__headless());
+    bare__sound_virtual(app.fixed_dt > 0);
 }
 
 /* The first frames can come from the CPU while the driver starts (src/backend/sdl3/soft.c). Not for runs that must be the same
@@ -356,12 +356,14 @@ static Win *window_make(const BareWindowOptions *o, bool is_main) {
     if (first) {
         if (bare__headless()) bare__test_mark("window", NULL);
 #ifdef BARE_RENDERER_DILIGENT
-        if (bare__headless()) { fprintf(stderr, "bare: BARE_TEST: tests don't work with bare_rt; link bare\n"); return NULL; }
-#endif
         if (bare__headless()) {
-            bare__test_start();          /* before the renderer: its options say which one */
-            bare__sound_virtual(true);   /* choose_probe may never come: BARE_WINDOW */
+            bare__test_start();
+            bare__test_refuse("bare test doesn't work with bare_rt yet");
+            fprintf(stderr, "bare: tests don't work with bare_rt yet; link bare\n");   /* a tested app may have started it */
+            return NULL;
         }
+#endif
+        if (bare__headless()) bare__test_start();   /* before the renderer: its options say which one */
         app.platform = pick_platform();
         app.renderer = pick_renderer();
     }

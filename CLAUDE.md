@@ -147,7 +147,7 @@ ctest --test-dir build-msvc -C Debug --output-on-failure
 ```
 
 Options: `-DBARE_BACKEND=SDL3|SOKOL`, `-DBARE_BUILD_TESTS=ON`, `-DBARE_BUILD_EXAMPLES=ON`,
-`-DBARE_DEFAULT_FONT=ON`, `-DBARE_BUILD_BENCH=ON` (Release; see `bench/README.md`). Regenerate shader blobs: `cmake --build build --target bare_shaders`.
+`-DBARE_DEFAULT_FONT=ON`, `-DBARE_TESTABLE=ON` (OFF: no `bare test` in the library), `-DBARE_BUILD_BENCH=ON` (Release; see `bench/README.md`). Regenerate shader blobs: `cmake --build build --target bare_shaders`.
 CI: `.github/workflows/examples.yml` builds and tests on Windows (MSVC, static CRT), Linux (Ubuntu) and macOS (Apple
 silicon) on every push to main that touches source (not README, licence or docs), then publishes every example as a
 release `build-N`. Packaged builds set `-DBARE_EXAMPLE_ASSETS=assets/` (files beside the exe, relative to the working directory).

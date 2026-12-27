@@ -70,7 +70,7 @@ static void say_ended(const Options *o, const BareLaunch *l) {
     if (l->end.crashed) printf("crashed  %s: %s, %s\n", o->app, l->end.why, when);
     else if (l->end.timed_out) printf("timed out  %s: killed after %g s, %s\n", o->app, o->timeout, when);
     else printf("not measured  %s: the app ended %s, with exit code %d\n", o->app, when, l->end.exit_code);
-    if (l->end.timed_out && !l->report.text) printf("  is it a Bare app, built with a version that has bare time?\n");
+    if (l->end.timed_out && !l->report.text) printf("  is it a Bare app, built with a version that has bare time, and not with BARE_TESTABLE=OFF?\n");
     bare_print_tail(l->output);
 }
 
@@ -220,6 +220,7 @@ int bare_measure(const Options *o) {
     bare_release_stop();
     free(home);
     int verdict = ok ? report(o, &cpu, &gpu, runs) : COULD_NOT_RUN;
+    bare_say_left_out();
     free_series(&cpu), free_series(&gpu);
     free(exe);
     return verdict;

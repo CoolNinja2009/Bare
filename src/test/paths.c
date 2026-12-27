@@ -213,3 +213,20 @@ void bare__path_make_folders(const char *path) {
         make_folder(part);
     }
 }
+
+/* Its name leaves the environment: a Bare app that this one starts is hidden too, but must not write its own `done` into this report. */
+bool bare__path_report(char *out, size_t size) {
+    static char path[BARE_PATH_BYTES];
+    if (!bare__path_env("BARE_TEST_REPORT", path, sizeof path)) {
+        fprintf(stderr, "bare: BARE_TEST is set, but not BARE_TEST_REPORT, so nobody would see this app or its test. Start it with: bare test APP\n");
+        exit(2);
+    }
+    if (!strcmp(path, "-") || strlen(path) >= size) return false;
+    strcpy(out, path);
+#ifdef _WIN32
+    SetEnvironmentVariableW(L"BARE_TEST_REPORT", L"-");
+#else
+    setenv("BARE_TEST_REPORT", "-", 1);
+#endif
+    return true;
+}

@@ -14,7 +14,7 @@
 
 /* ---- windows ------------------------------------------------------------------ */
 
-static struct { void *window; int command; char title[256]; } picked = { NULL, -1, "" };
+static struct { void *window; char title[256]; } picked;
 
 /* A user sees it, and it has had a frame. */
 static bool usable(const void *w) {
@@ -27,13 +27,10 @@ static void keep_title(void) {
     if (title) snprintf(picked.title, sizeof picked.title, "%s", title);
 }
 
-void bare__aim_pick(void *window, int command) {
+void bare__aim_pick(void *window) {
     picked.window = window;
-    picked.command = command;
     keep_title();
 }
-
-int bare__aim_picked_by(void) { return picked.command; }
 
 void *bare__aim_window(void) {
     void *w;

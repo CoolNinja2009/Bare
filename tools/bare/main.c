@@ -217,7 +217,7 @@ static int judge(const Options *o, const BareSpawnResult *end, const BareReport 
         bare_report_running(r, script_name(o));
         if (r->over && !r->failed && end->timed_out) printf("  it had all of the commands, and didn't end after them\n");
         else if (r->over && !r->failed && !end->crashed) printf("  if that is right, end the script with expect exit\n");
-        if (end->timed_out && !r->text) printf("  is it a Bare app, built with a version that has bare test?\n");
+        if (end->timed_out && !r->text) printf("  is it a Bare app, built with a version that has bare test, and not with BARE_TESTABLE=OFF?\n");
         bare_report_print(r, script_name(o), o->tree);
     }
     if (*end->note) printf("  note %s\n", end->note);
@@ -232,6 +232,7 @@ static int run_test(const Options *o, const char *commands, size_t size) {
     bare_hold_stop();   /* until the folder is deleted */
     if (bare_launch(o, exe, commands, size, &l)) {
         verdict = judge(o, &l.end, &l.report);
+        bare_say_left_out();
         if (verdict != PASSED && (!l.report.done || (l.end.crashed && !l.report.refused))) bare_print_tail(l.output);
     }
     bare_launch_end(&l);

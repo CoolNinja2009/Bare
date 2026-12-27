@@ -31,6 +31,7 @@ typedef struct BareLaunch {
 
 int   refuse(const char *what, const char *about);   /* says it and returns COULD_NOT_RUN */
 char *join(const char *a, const char *b);            /* free it */
+void  bare_say_left_out(void);                       /* a note about the variables that no app gets from the tool, if there are any */
 char *bare_find_app(const char *app);                /* with .exe if it needs one. NULL: it said that there is no such app */
 bool  bare_new_home(const char *home);                /* a folder that isn't there yet, with what every home has in it */
 /* The app from its start to its end. commands: the script, size bytes. False: it didn't run or was interrupted, and that has been said.

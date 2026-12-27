@@ -95,6 +95,7 @@ typedef struct BareNode {
     uint32_t anim;             /* animation set index + 1; 0 = never animated (anim.c) */
     struct BareEditState *edit;/* text fields: caret, selection, undo (edit.c); NULL until focused */
     bool     dup_warned;       /* a duplicate of this explicit ID was reported once */
+    bool     disabled;         /* BareElem.disabled when it was last declared */
 } BareNode;
 
 enum { BARE__SCROLL_MOVING = 1, BARE__SCROLL_POKED = 2 };
@@ -543,6 +544,7 @@ struct BareContext {
     /* Focus and text fields (focus.c, edit.c, field.c). */
     BareId        focus_id;          /* 0 = nothing focused */
     BareId        focus_begun;       /* focus_id when this frame's first element was declared */
+    BareId        focus_wish;        /* bare_focus of one that was disabled in the last frame: it counts if this frame declares it enabled */
     uint8_t       focus_kind;        /* BARE__FOCUS_* of the focused element, as last declared */
     uint8_t       focus_how;         /* 1 = mouse, 2 = keyboard (Tab), 3 = bare_focus */
     bool          focus_declared;    /* the focused element was declared this frame */

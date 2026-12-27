@@ -67,15 +67,6 @@ static void get_ready(void) {
     h.ready = true;
 }
 
-bool bare__headless(void) {
-    static int on = -1;
-    if (on < 0) {
-        const char *v = getenv("BARE_TEST");
-        on = v && *v;
-    }
-    return on;
-}
-
 void bare__headless_options(const BareHeadlessOptions *o) { h.options = *o; }
 const BareHeadlessOptions *bare__headless_asked(void) { return &h.options; }
 

@@ -36,6 +36,7 @@ static struct {
     Past   *past;
     int     past_count, past_room;
     bool    all, acted;     /* acted: there was one */
+    bool    just_acted;     /* the last command was one, and not wait */
     int    *at, room;       /* the elements that match */
     /* the running expect */
     const BareCommand *c;
@@ -55,7 +56,7 @@ void bare__check_script(const BareScript *s, bool all) {
     bare__check_free();
     k.script = s;
     k.all = all;
-    k.acted = false;
+    k.acted = k.just_acted = false;
 }
 
 void bare__check_free(void) {
@@ -146,10 +147,12 @@ static bool has_gone(const BareCommand *c) {
 }
 
 void bare__check_acted(const BareCommand *c) {
+    k.just_acted = false;
     if (c->kind == BARE_CMD_EXPECT || c->kind == BARE_CMD_TREE || c->kind == BARE_CMD_WINDOW || c->kind == BARE_CMD_SHOT ||
         c->kind == BARE_CMD_ANSWER) return;
     for (int i = 0; i < k.past_count; i++) k.past[i].recent = false;
     k.acted = true;
+    k.just_acted = c->kind != BARE_CMD_WAIT;
 }
 
 /* ---- one element's state --------------------------------------------------------------- */
@@ -385,6 +388,8 @@ static BareActResult pass(void) {
         bare__test_line("note it was there after %s and went away: use gone if that is right: %s", k.acted ? "the last command" : "the start", c->source);
     else if (!p)
         bare__test_line("note it was never there in this test, so make sure that the target is right: %s", c->source);
+    if (c->want == BARE_WANT_ABSENT && k.just_acted)
+        bare__test_line("note absent looked only once, right after the action. For what must not appear later, put wait 3 before it: %s", c->source);
     if (bare__rows_left_out(ctx))   /* always: what was seen elsewhere says nothing about rows that nobody saw */
         bare__test_line("note rows of a long list that are out of view aren't looked for, so this proves nothing about them: %s", c->source);
     return BARE_ACT_DONE;

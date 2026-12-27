@@ -7,9 +7,10 @@
  * knows how far it is (bare_sound_position). The device opens on the first play and closes after a while with
  * nothing playing, so an app that's quiet keeps no audio thread running.
  *
- * On a fixed clock (BARE_RECORD, BARE_FIXED_DT) nothing is heard: plays are kept on that clock instead, so
+ * On a fixed clock (BARE_RECORD, BARE_FIXED_DT) and in a test (BARE_TEST) nothing is heard: plays are kept on that clock instead, so
  * bare_sound_position follows bare_time exactly and pictures timed by it match the sound in a recording. */
 #include "bare.h"
+#include "backend/headless/headless.h"
 #include "backend/media.h"
 #include <SDL3/SDL.h>
 #include <math.h>
@@ -226,7 +227,7 @@ static void play(BareSound sound, float volume, double seconds, bool loop) {
     if (!s || volume <= 0 || !ensure_lock()) return;
     long from = seconds > 0 ? (long)(seconds * s->rate) : 0;
     if (from >= s->frames) return;
-    if (g_virtual) {
+    if (g_virtual || bare__headless()) {   /* asked here: an app can play before its first window */
         for (int i = 0; i < VOICES; i++) {
             if (g_virt[i].sound && virtual_position(&g_virt[i]) >= 0) continue;
             g_virt[i] = (Virtual){ sound, (double)from / s->rate, bare_time(), ++g_plays, loop };

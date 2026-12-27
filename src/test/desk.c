@@ -335,7 +335,7 @@ static BareActResult pick(void) {
         else found = w, n++;
     }
     if (n == 1) {
-        bare__aim_pick(found, (int)(d.c - d.script->at));
+        bare__aim_pick(found);
         return BARE_ACT_DONE;
     }
     if (n) bare__test_fail("%d open windows have this title", n);

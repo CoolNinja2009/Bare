@@ -38,15 +38,16 @@ on_gpu(gpu_canvas gpu_read gpu_scale gpu_windows)
 cli_test(gpu_none 2 ${shaders} ARGS=--gpu "ENVIRONMENT=SDL_GPU_DRIVER=none" "MATCH=${no_gpu}" NOT_MATCH=passed)
 
 # Without it the CPU only marks canvases, and says so once.
-cli_test(gpu_note 0 ${shaders} "SAW=pass: nothing\;compute: nothing" "MATCH=^passed[^\n]*\n  note this app needs --gpu: it reads a canvas back [^\n]*\n$")
-cli_test(gpu_note_with_a_picture 0 ${shaders} "DO=shot \"a.png\"" "MATCH=^passed[^\n]*\n  note this app needs --gpu: it reads a canvas back [^\n]*\n$")
 cli_test(gpu_note_of_two_pictures 0 ${shaders} "ARGS=--\;late" "DO=shot \"a.png\"\; shot \"b.png\""
          "MATCH=^passed[^\n]*\n  note canvases are only marked in the picture without --gpu: shot \"a.png\"\n$")
-# The better reason comes later, and is still told.
-cli_test(gpu_note_of_a_late_read 0 ${shaders} "ARGS=--\;late" "DO=shot \"a.png\"\; key space\; shot \"b.png\""
-         "MATCH=^passed[^\n]*\n  note canvases are only marked [^\n]*\n  note this app needs --gpu: it reads a canvas back [^\n]*\n$")
-cli_test(gpu_note_of_a_late_read_without_pictures 0 ${shaders} "ARGS=--\;late" "DO=key space\; key space"
-         "MATCH=^passed[^\n]*\n  note this app's own shaders run only with --gpu\n  note this app needs --gpu: it reads a canvas back [^\n]*\n$")
+cli_test(gpu_note_of_shaders 0 ${shaders} "ARGS=--\;late" "DO=wait 1" "MATCH=^passed[^\n]*\n  note this app's own shaders run only with --gpu\n$")
+# An app that reads one back works on what never comes, so nothing that it shows can be trusted.
+set(needs_gpu "\n  this app needs --gpu: it reads a canvas back [^\n]*bare_canvas_read[^\n]*\n")
+cli_test(gpu_missing 1 ${shaders} "SAW=pass: nothing\;compute: nothing" "MATCH=^failed[^\n]*\nFAIL the app${needs_gpu}" "NOT_MATCH=note\;mistake")
+cli_test(gpu_missing_later 1 ${shaders} "ARGS=--\;late" "DO=shot \"a.png\"\; key space\; shot \"b.png\""
+         "MATCH=^failed[^\n]*\n  note canvases are only marked [^\n]*\nFAIL -c  key space${needs_gpu}  after    shot \"a.png\"\n" NOT_MATCH=mistake)
+cli_test(gpu_missing_at_the_end 1 ${shaders} "ARGS=--\;late" "DO=key space" "MATCH=FAIL -c  key space${needs_gpu}")
+cli_test(gpu_missing_in_a_tree 1 ${shaders} WORD=tree "MATCH=^.nothing.\nFAIL the app${needs_gpu}")
 
 if(BARE_BUILD_EXAMPLES)
     set(widgets APP=${examples}/widgets${CMAKE_EXECUTABLE_SUFFIX} LOOK=$<TARGET_FILE:test_pictures>)

@@ -124,9 +124,13 @@ int bare__tree_push(BareContext *ctx, const BareBox *in, const char *file, int l
         e->box.a11y.now = (float)(v < a ? a : v > z ? z : v);
     }
     e->node = bare__store_get(ctx, e->id, NULL);
-    if (e->node >= 0) ctx->store.nodes[e->node].last_frame = ctx->frame_index;
+    if (e->node >= 0) {
+        ctx->store.nodes[e->node].last_frame = ctx->frame_index;
+        ctx->store.nodes[e->node].disabled = e->disabled;
+    }
 
     /* Focus: a focusable element tells focus.c it's still there. */
+    if (e->id == ctx->focus_wish && !e->disabled) bare__focus_set(ctx, e->id, 3);
     bool focused = e->id == ctx->focus_id;
     if (box->focusable && !e->disabled) {
         e->focus = BARE__FOCUS_ABLE;

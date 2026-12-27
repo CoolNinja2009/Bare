@@ -32,6 +32,7 @@ static int hit_of(const BareContext *ctx, BareId id) {
 }
 
 void bare__focus_set(BareContext *ctx, BareId id, int how) {
+    ctx->focus_wish = 0;
     if (id == ctx->focus_id) return;
     ctx->focus_id = id;
     ctx->focus_how = (uint8_t)how;
@@ -203,6 +204,7 @@ void bare__focus_begin(BareContext *ctx) {
 void bare__focus_end(BareContext *ctx) {
     drop_front(ctx, ctx->in_take);
     ctx->in_take = 0;
+    ctx->focus_wish = 0;
     if (ctx->focus_id && !ctx->focus_declared) {   /* it went away */
         ctx->focus_id = 0;
         ctx->focus_kind = 0;
@@ -283,7 +285,13 @@ BareTextInputKind bare_ctx_text_input(const BareContext *ctx, BareRect *caret) {
 
 void bare_focus(BareId id) {
     BareContext *ctx = bare_ctx_current();
-    if (ctx) bare__focus_set(ctx, id, 3);
+    int n = ctx && id ? bare__store_find(ctx, id) : -1;
+    if (n >= 0 && ctx->store.nodes[n].disabled) {   /* ignored. Setting and dropping it would ask for a frame each time, for ever */
+        bool declared = ctx->in_frame && ctx->store.nodes[n].last_frame == ctx->frame_index;
+        ctx->focus_wish = declared ? 0 : id;        /* it can be enabled this time */
+    } else if (ctx) {
+        bare__focus_set(ctx, id, 3);
+    }
 }
 
 BareId bare_focused(void) {

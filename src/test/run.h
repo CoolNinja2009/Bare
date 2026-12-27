@@ -1,7 +1,8 @@
 /* run.h: the app's side of `bare test`. The tool (tools/bare/) sets, for the app it starts:
  *
  *     BARE_TEST          the script file; anything in it also means headless (headless.h)
- *     BARE_TEST_REPORT   the report file; without it nothing here does anything
+ *     BARE_TEST_REPORT   the report file. Without it the app ends at its first window, with exit code 2: nobody would see it. "-": no report
+ *                        and no driver, as for a Bare app that a tested one starts, which is hidden like it and does what it wants
  *     BARE_TEST_OPTIONS  size=760x560;scale=1.5;gpu;tree;all;numbered;time   any of them. tree: it is for bare tree, all: with every box,
  *                        numbered: the commands have no lines of a file
  *     BARE_TEST_FOLDER   the folder where the tool was started: paths in the script are relative to it
@@ -30,6 +31,14 @@
 struct BareContext;
 struct BareTarget;
 
+#ifdef BARE_NOT_TESTABLE   /* headless.h */
+static inline void bare__test_start(void) {}
+static inline void bare__test_mark(const char *name, void *window) { (void)name, (void)window; }
+static inline void bare__test_first(bool cpu) { (void)cpu; }
+static inline void bare__test_quit(void) {}
+static inline void bare__test_refuse(const char *why) { (void)why; }
+static inline void bare__test_watch(struct BareContext *root) { (void)root; }
+#else
 void bare__test_start(void);   /* from bare.c, before the first headless window: reads the environment and sets the driver */
 /* From bare.c, for `time`. window: bare_window and its like were called, before anything else is done. frame: a frame of `window` was
  * drawn and is finished. The first of each counts, and the first frame ends the test. */
@@ -38,6 +47,7 @@ void bare__test_first(bool cpu);   /* from bare.c, for `time`: who draws the fir
 void bare__test_quit(void);    /* from bare_quit */
 void bare__test_refuse(const char *why);   /* from bare.c: the first window couldn't be opened, and that isn't the app's fault */
 void bare__test_watch(struct BareContext *root);   /* from bare.c, before there are others: what Bare says about the app is for the report too */
+#endif
 
 /* For the commands (act.c). One line of the report, whatever is in it: control characters are escaped. */
 void bare__test_line(const char *fmt, ...)

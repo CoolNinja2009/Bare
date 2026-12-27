@@ -7,6 +7,7 @@
 #include "bare.h"
 #include "backend/headless/headless.h"
 #include "thread.h"
+#include <SDL3/SDL.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -53,6 +54,16 @@ static uint32_t pixel(int window, int x, int y) {   /* 0xAARRGGBB, 0: no picture
     int w = 0, h = 0;
     const uint32_t *p = bare__headless_pixels(bare__headless_window(window), &w, &h);
     return p && x < w && y < h ? p[(size_t)y * (size_t)w + (size_t)x] : 0;
+}
+
+TEST(a_sound_before_the_first_window_is_not_heard) {   /* first: once a window is open it never was */
+    static const float samples[4800] = { 0 };
+    BareSound s = bare_sound(samples, 4800, 1, 48000);
+    CHECK(s != 0);
+    bare_sound_loop(s, 1);
+    CHECK(!SDL_WasInit(SDL_INIT_AUDIO));
+    CHECK(bare_sound_position(s) >= 0);   /* it plays, on the clock of the test */
+    bare_sound_free(s);
 }
 
 TEST(draws_without_a_window) {
@@ -533,6 +544,13 @@ static bool reports(const char *want, bool endless) {
     remove(path);
     ok = ok && frames < 1000 && scale == 2 && width == 320 && height == 240 && !strcmp(text, want);
     if (!ok) printf("       %d frames, %gx%g at %g, report:\n%s", frames, (double)width, (double)height, (double)scale, text);
+    char left[8] = "";                       /* for an app that this one starts: hidden too, and with no report */
+#ifdef _WIN32
+    GetEnvironmentVariableA("BARE_TEST_REPORT", left, sizeof left);
+#else
+    snprintf(left, sizeof left, "%s", getenv("BARE_TEST_REPORT") ? getenv("BARE_TEST_REPORT") : "");
+#endif
+    ok = ok && !strcmp(left, "-");
     ok = ok && bare_window(200, 100, "Again") && !bare_frame();   /* opened again after the end, it ends again */
     bare_quit();
     remove(script);
@@ -546,6 +564,9 @@ TEST(the_test_driver_settles_and_ends_the_app) {
 
 int main(void) {
     set_env("BARE_TEST", "x");
+    set_env("BARE_TEST_REPORT", "-");       /* nobody reads one */
+    set_env("SDL_AUDIO_DRIVER", "dummy");   /* if one ever was heard */
+    RUN(a_sound_before_the_first_window_is_not_heard);
     RUN(draws_without_a_window);
     RUN(draws_only_when_asked);
     RUN(clock_is_virtual);

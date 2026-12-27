@@ -8,6 +8,7 @@ set_property(CACHE BARE_BACKEND PROPERTY STRINGS SDL3)
 option(BARE_BUILD_TESTS "Build the headless unit tests" ${PROJECT_IS_TOP_LEVEL})
 option(BARE_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})
 option(BARE_BUILD_CLI "Build the bare tool (bare test: runs an app with nothing on the desktop)" ${PROJECT_IS_TOP_LEVEL})
+option(BARE_TESTABLE "Put the app's side of bare test into the library. OFF: BARE_TEST does nothing, for an app that is shipped" ON)
 option(BARE_BUILD_BENCH "Build the benchmarks (bench/; needs the examples)" OFF)
 option(BARE_DEFAULT_FONT "Embed the default fonts (Inter in five faces and JetBrains Mono in two, Latin subsets, ~220 KB) so text works with no setup" ON)
 
@@ -130,7 +131,7 @@ if(BARE_BACKEND STREQUAL "SDL3")
         set(BARE_SDL3_TARGET SDL3::SDL3-static)
     endif()
 
-    # The simple API, platform and media on the SDL3 platform. `renderer` adds the renderer's own files.
+    # The simple API, platform and media on the SDL3 platform. What follows the name are the renderer's own files.
     function(bare_add_library name)
         add_library(${name} STATIC
             src/bare.c
@@ -141,27 +142,6 @@ if(BARE_BACKEND STREQUAL "SDL3")
             src/backend/sdl3/sound_sdl3.c
             src/backend/sdl3/see_through_mac.c
             src/backend/sdl3/see_through_win32.c
-            src/backend/headless/platform_headless.c
-            src/backend/headless/offscreen_sdl3.c
-            src/test/run.c
-            src/test/act.c
-            src/test/aim.c
-            src/test/check.c
-            src/test/desk.c
-            src/test/events.c
-            src/test/faults.c
-            src/test/guard.c
-            src/test/paths.c
-            src/test/picture.c
-            src/test/sight.c
-            src/test/target.c
-            src/test/script.c
-            src/test/command.c
-            src/test/element.c
-            src/test/expect.c
-            src/test/read.c
-            src/test/suggest.c
-            src/test/words.c
             src/backend/dxbc.c
             src/backend/media_win32.c
             src/backend/record_win32.c
@@ -169,6 +149,33 @@ if(BARE_BACKEND STREQUAL "SDL3")
             src/video.c
             ${ARGN}
         )
+        if(BARE_TESTABLE)
+            target_sources(${name} PRIVATE
+                src/backend/headless/asked.c
+                src/backend/headless/platform_headless.c
+                src/backend/headless/offscreen_sdl3.c
+                src/test/run.c
+                src/test/act.c
+                src/test/aim.c
+                src/test/check.c
+                src/test/desk.c
+                src/test/events.c
+                src/test/faults.c
+                src/test/guard.c
+                src/test/paths.c
+                src/test/picture.c
+                src/test/sight.c
+                src/test/target.c
+                src/test/script.c
+                src/test/command.c
+                src/test/element.c
+                src/test/expect.c
+                src/test/read.c
+                src/test/suggest.c
+                src/test/words.c)
+        else()
+            target_compile_definitions(${name} PRIVATE BARE_NOT_TESTABLE)
+        endif()
         target_include_directories(${name} PRIVATE src shaders/generated)
         target_include_directories(${name} SYSTEM PRIVATE ${stb_SOURCE_DIR})
         target_link_libraries(${name} PUBLIC bare_core PRIVATE ${BARE_SDL3_TARGET})
@@ -203,8 +210,11 @@ if(BARE_BACKEND STREQUAL "SDL3")
     endfunction()
 
     # bare: SDL3's GPU API. Every app links this unless it asks for ray tracing.
-    bare_add_library(bare src/backend/sdl3/renderer_sdl3gpu.c src/backend/sdl3/d3d12_warm.c src/backend/sdl3/soft.c
-                     src/backend/headless/renderer_headless.c)
+    if(BARE_TESTABLE)
+        set(headless src/backend/headless/renderer_headless.c)
+        set(no_headless src/backend/headless/renderer_none.c)
+    endif()
+    bare_add_library(bare src/backend/sdl3/renderer_sdl3gpu.c src/backend/sdl3/d3d12_warm.c src/backend/sdl3/soft.c ${headless})
 
     # bare_rt: the same Bare drawn by Diligent Engine's Vulkan backend, which
     # adds ray tracing (bare_rt_*). Opt-in twice over: nothing of Diligent is
@@ -231,7 +241,7 @@ if(BARE_BACKEND STREQUAL "SDL3")
             EXCLUDE_FROM_ALL)
         FetchContent_MakeAvailable(DiligentCore)
         bare_add_library(bare_rt src/backend/diligent/renderer_diligent.c src/backend/diligent/scene_diligent.c src/backend/diligent/dg_defaults.cpp
-                                 src/backend/spirv_names.c)
+                                 src/backend/spirv_names.c ${no_headless})
         set_target_properties(bare_rt PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
         if(NOT MSVC)   # Diligent's C headers have stray semicolons and wide enum values
             set_source_files_properties(src/backend/diligent/renderer_diligent.c src/backend/diligent/scene_diligent.c
@@ -239,6 +249,13 @@ if(BARE_BACKEND STREQUAL "SDL3")
         endif()
         target_compile_definitions(bare_rt PRIVATE BARE_RENDERER_DILIGENT=1)
         target_link_libraries(bare_rt PRIVATE Diligent-GraphicsEngineVk-static)
+    endif()
+
+    # All of bare_rt but Diligent and the files that call it, for a test: does it link, and what does bare test say of it?
+    if(BARE_BUILD_TESTS AND BARE_TESTABLE AND BARE_BUILD_CLI)
+        bare_add_library(bare_rt_links src/backend/spirv_names.c tests/apps/no_diligent.c ${no_headless})
+        target_compile_definitions(bare_rt_links PRIVATE BARE_RENDERER_DILIGENT=1)
+        set_target_properties(bare_rt_links PROPERTIES EXCLUDE_FROM_ALL ON)
     endif()
 else()
     message(FATAL_ERROR "Unknown BARE_BACKEND '${BARE_BACKEND}'")

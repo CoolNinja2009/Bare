@@ -10,6 +10,8 @@
 typedef enum BarePathKind { BARE_PATH_NONE, BARE_PATH_FILE, BARE_PATH_FOLDER } BarePathKind;
 
 bool         bare__path_env(const char *name, char *out, size_t size);   /* an environment variable. false: not set, empty or too long */
+/* BARE_TEST_REPORT (run.h). false: this app was started without one on purpose. If it is missing, this says so and ends the process. */
+bool         bare__path_report(char *out, size_t size);
 void         bare__path_start(void);                /* before the app does anything: takes the tool's folder from BARE_TEST_FOLDER */
 /* The whole path, as a file dialog gives it: with \ on Windows, and no . or .. in it. false: it is too long, or the folder isn't known. */
 bool         bare__path_full(const char *path, char *out, size_t size);

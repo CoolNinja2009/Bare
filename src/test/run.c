@@ -1,7 +1,7 @@
 /* run.c: plays the user of a headless app and writes down what happened (run.h). act.c does the commands; here the script goes on
  * from one to the next, each when the app has settled. */
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
-#define _POSIX_C_SOURCE 200809L   /* clock_gettime, unsetenv */
+#define _POSIX_C_SOURCE 200809L   /* clock_gettime */
 #endif
 #include "run.h"
 #include "sight.h"
@@ -154,13 +154,16 @@ static bool any_mistake(void) {
     return false;
 }
 
+#define NEEDS_GPU "this app needs --gpu: "
+
 /* first: they are why it failed. */
 static void tell_mistakes(bool first) {
     for (int i = 0; i < t.said_count; i++) {
         if (!t.wrong[i]) continue;
         t.wrong[i] = false;
-        if (first) bare__test_fail("mistake in the app: %s", t.said[i]);
-        else bare__test_line("  mistake in the app: %s", t.said[i]);
+        const char *what = strncmp(t.said[i], NEEDS_GPU, strlen(NEEDS_GPU)) ? "mistake in the app: " : "";
+        if (first) bare__test_fail("%s%s", what, t.said[i]);
+        else bare__test_line("  %s%s", what, t.said[i]);
         first = false;
     }
 }
@@ -280,12 +283,15 @@ static void blame_answer(int i) {
     bare__desk_say_unused();
 }
 
+static void tell_gpu(void);
+
 #define LOST_DIALOG "the window closed while its file dialog was open"
 
 /* An app whose last command closes it gets no turn after that. exit() comes here too. */
 static void say_the_end(void) {
     if (!t.on || t.done || !t.readable || !t.begun) return;
     if (!t.report) t.report = bare__path_open(t.path, "ab");
+    tell_gpu();   /* of its last frame */
     bool end = may_end();
     int i = bare__desk_unused();
     if (any_mistake()) tell_mistakes(true);
@@ -379,12 +385,18 @@ void bare__test_marked(const char *source) {
     bare__test_line("note canvases are only marked in the picture without --gpu: %s", source);
 }
 
-/* Once: what of the app doesn't work on the CPU. The reason that it can't do without --gpu can come later, and is told all the same. */
-static void note_gpu(void) {
+/* Once: what of the app doesn't work on the CPU. The reason that it can't do without --gpu can come later, and is told all the same. A
+ * read that brings nothing fails the test: what the app does with it isn't what users get. */
+static void tell_gpu(void) {
     const char *why = bare__headless_needs_gpu();
-    if (why && !t.said_needs_gpu) {
+    if (why && bare__headless_reads()) {
+        char text[200];
+        snprintf(text, sizeof text, NEEDS_GPU "%s", why);
+        keep_mistake(text);   /* once */
+        t.said_gpu = true;
+    } else if (why && !t.said_needs_gpu) {
         t.said_gpu = t.said_needs_gpu = true;
-        bare__test_line("note this app needs --gpu: %s", why);
+        bare__test_line("note " NEEDS_GPU "%s", why);
     }
     if (t.said_gpu || !bare__headless_used_canvas()) return;
     for (int i = 0; i < t.script.count; i++) if (t.script.at[i].kind == BARE_CMD_SHOT) return;   /* it says so itself */
@@ -401,7 +413,7 @@ static int take_turn(double wait, BareEvent *out, void **windows, int max) {
     if (!t.begun) bare__test_line("begin");
     if (t.begun && !t.done && t.readable) bare__check_watch(t.at);
     t.begun = true;
-    if (!t.done) note_gpu();
+    if (!t.done) tell_gpu();
     if (!t.done && t.report && t.readable) while (!go_on(wait, &e)) {}
     if (!t.done && !t.over && t.report && t.readable && may_end() && bare__desk_unused() < 0 && !bare__headless_unanswered() &&
         !bare__headless_dialog_lost() && !any_mistake()) {
@@ -491,18 +503,6 @@ static BareHeadlessOptions read_options(const char *s, bool *all) {
     return o;
 }
 
-/* Takes the report's name out of the environment: a Bare app that this one starts is hidden too, but must not write its own `done`
- * into this report. */
-static bool take_path(void) {
-    if (!bare__path_env("BARE_TEST_REPORT", t.path, sizeof t.path)) return false;
-#ifdef _WIN32
-    SetEnvironmentVariableW(L"BARE_TEST_REPORT", NULL);
-#else
-    unsetenv("BARE_TEST_REPORT");
-#endif
-    return true;
-}
-
 /* The tool has read it before, so a mistake in it is one of the tool and this app. Then there is no `done`, and nothing passes. */
 static bool read_script(void) {
     static char path[BARE_PATH_BYTES];
@@ -540,7 +540,7 @@ static void no_dialogs(void) {
 }
 
 static void start(void) {
-    if (take_path()) {
+    if (bare__path_report(t.path, sizeof t.path)) {
         bare__test_quit();
         bare__script_free(&t.script);
         t.on = true, t.over = t.begun = t.done = t.running = t.acted = t.gave_up = false, t.at = 0;
@@ -550,7 +550,7 @@ static void start(void) {
         memset(t.wrong, 0, sizeof t.wrong);
         t.has_picture = bare__path_env("BARE_TEST_PICTURE", t.picture, sizeof t.picture);
         bare__path_start();
-        bare__aim_pick(NULL, -1);
+        bare__aim_pick(NULL);
         t.readable = read_script();
         bool all = false;
         BareHeadlessOptions o = read_options(getenv("BARE_TEST_OPTIONS"), &all);
