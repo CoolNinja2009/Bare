@@ -75,12 +75,12 @@ bare_stack(.width = BARE_GROW, .height = BARE_GROW) {
     }
 }
 ```
-**A round magnifier that follows the mouse.** `.passthrough` lets clicks through to what is under it.
+**A round magnifier that follows the mouse.** Call it last in the outermost `bare_stack` of the window: it bends what came before it. `.passthrough` lets clicks through to what is under it.
 ```c
 bare_box(.position = BARE_ABSOLUTE, .x = bare_mouse().x - 80, .y = bare_mouse().y - 80, .width = 160, .height = 160, .radius = 80,
          .passthrough = true, .glass = { .zoom = 1.6f, .depth = 30, .blur = BARE_ZERO }, .shadow = BARE_SHADOW_SOFT);
 ```
-**Two drops that melt together** when they are nearer than `.merge` pixels. They must stand directly after each other in the same parent.
+**Two drops that melt together** when they are nearer than `.merge` pixels. They must stand directly after each other in the same parent, after the picture.
 ```c
 bare_box(.position = BARE_ABSOLUTE, .x = 40, .y = 40, .width = 200, .height = 80, .radius = 40, .glass = { .merge = 40 });
 bare_box(.position = BARE_ABSOLUTE, .x = on ? 230.0f : 300.0f, .y = 40, .width = 80, .height = 80, .radius = 40, .glass = { .merge = 40 },
@@ -113,7 +113,7 @@ Write `.glass = BARE_GLASS` (clear), `.glass = BARE_GLASS_FROSTED` (blurred, bes
 | | |
 |---|---|
 | `.glass` on what Bare drew | Windows, Linux and macOS. On Linux checked only with a graphics driver that runs on the CPU. On macOS a real window with glass was not checked |
-| `bare_window_backdrop()`: the desktop behind the window, as a picture | Windows 10 (2004) and later. Elsewhere, and in a test, it is 0, so give that box a `.color` too: `bare_stack(.width = BARE_GROW, .height = BARE_GROW, .color = BARE_HEX(0x1A1B1E), .image = bare_window_backdrop())` |
+| `bare_window_backdrop()`: the desktop behind the window, as a picture | Windows 10 (2004) and later. Elsewhere, and in a test, it is 0, so give that box a `.color` too. While Bare looks at the desktop, the window is missing in screenshots and screen sharing. Example: `bare_stack(.width = BARE_GROW, .height = BARE_GROW, .color = BARE_HEX(0x1A1B1E), .image = bare_window_backdrop())` |
 
 For a see-through window with glass, see [windows.md](windows.md).
 
@@ -126,5 +126,5 @@ For a see-through window with glass, see [windows.md](windows.md).
 | the text can't be read | use `BARE_GLASS_FROSTED`, and set `.text_color` on the glass box |
 | `.blur = 0` still blurs a little | 0 is the default. Write `BARE_ZERO` |
 | `.glass = { .blur = BARE_ZERO }` shows no glass | one field must be more than zero: add `.refraction = 1` |
-| two boxes with `.merge` don't melt | another element stands between them, or they have different parents |
-| `.tint = BARE_RGBA(...)` in a `static` variable gives an error | write `{ 255, 255, 255, 30 }` there |
+| two boxes with `.merge` don't melt | another element stands between them, they have different parents, or one that isn't the last has a `.border`, a `.color`, an `.image` or something in it. Use `.tint` for a color |
+| `.tint = BARE_RGBA(...)` in a `static` variable gives an error with Visual Studio | write `{ 255, 255, 255, 30 }` there |

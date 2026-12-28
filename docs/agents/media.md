@@ -33,12 +33,12 @@ int main(void) {
             bare_row(.width = BARE_GROW, .gap = 16, .align = BARE_CENTER) {
                 if (bare_button(playing ? "Pause" : "Play", .style = &t->primary).clicked) {
                     playing = !playing;
-                    if (playing) bare_sound_play_at(song, volume / 100, at);
+                    if (playing) bare_sound_play_at(song, volume / 100 + 0.0001f, at);   /* with 0 it would not start */
                     else bare_sound_stop(song);
                 }
                 if (bare_button("From the start").clicked) {
                     bare_sound_stop(song);
-                    bare_sound_play_at(song, volume / 100, 0);
+                    bare_sound_play_at(song, volume / 100 + 0.0001f, 0);
                     playing = true, at = 0;
                 }
                 bare_text(bare_fmt("%d:%02d of %d:%02d", (int)at / 60, (int)at % 60, (int)length / 60, (int)length % 60), .size = 20);
@@ -70,13 +70,14 @@ expect button "Pause"
 wait 4.5
 expect button "Play"
 expect text "0:00 of 0:04"
+click slider "Volume"
+expect text "Volume: 50%"
 ```
 **In a test no sound is heard.** The time goes on as if it played, so a test sees `bare_sound_position`, but not if the sound is right or loud enough. A click takes about 0.3 seconds of this time. Tell the user to listen once. The bar jumps from place to place. A slider in its place would glide, and a test waits up to 5 seconds after each command until nothing glides any more: a short song is over by then.
 
 ## Pieces
 **A short sound for a click.** Before the loop, after `bare_window`: `BareSound ding = bare_sound_load("ding.wav");`. A missing file gives 0, and playing 0 does nothing.
 ```c
-static BareSound ding;   /* yours is loaded before the loop */
 if (bare_button("Send").clicked) bare_sound_play(ding, 0.5f);
 ```
 **A video with its sound.** The sound is the clock, and the picture for that time is copied into an image. Before the loop, after `bare_window`: `Film film = film_open("clip.mp4");`. In the loop: `film_show(&film);`
@@ -94,7 +95,7 @@ static void film_show(Film *f) {
     int w = 0, h = 0;
     BareVideoInfo info = bare_video_info(f->video);
     double at = f->sound ? bare_sound_position(f->sound) : bare_time() - f->start;   /* a video can have no sound */
-    if (info.failed) { bare_text("This video can't be shown here."); return; }
+    if (info.failed) { bare_continuous(false); bare_text("This video can't be shown here."); return; }
     if (info.ready && info.duration > 0 && at > info.duration) at = -1;
     const unsigned char *pixels = at >= 0 ? bare_video_pixels(f->video, at, &w, &h) : NULL;
     if (pixels && !f->image) f->image = bare_image_from_pixels(w, h, pixels);
@@ -103,7 +104,7 @@ static void film_show(Film *f) {
     bare_continuous(at >= 0);
 }
 ```
-To stop it: `bare_sound_stop(film.sound);`. When you don't need it any more: `bare_video_free`, `bare_sound_free` and `bare_image_free`.
+To stop it: `bare_sound_stop(film.sound); bare_continuous(false);`, and don't call `film_show` any more. Without the second call the app draws all the time. When you don't need it any more: `bare_video_free`, `bare_sound_free` and `bare_image_free`.
 
 **Pictures from many files.** `bare_picture` loads in the background and lets go of what isn't shown. Call it in each frame, not before the loop. A GIF moves, and a video shows a few of its seconds without sound.
 ```c
@@ -139,7 +140,7 @@ bare_box(.width = 128, .height = 128, .image = drawn);
 |---|---|
 | `bare_sound_load(path)` | the whole file into memory: about 23 MB for a minute. The app stands still until it is loaded. 0: it can't be read |
 | `bare_sound(samples, frames, channels, rate)` | a sound from numbers between -1 and 1. `channels`: 1, or 2 for stereo. The numbers are copied |
-| `bare_sound_play(sound, 0.5f)` | plays it once. Volume from 0 to 1. At most 8 sounds at the same time |
+| `bare_sound_play(sound, 0.5f)` | plays it once. Volume from 0 to 1. With 0 it doesn't start at all. At most 8 sounds at the same time |
 | `bare_sound_play_at(sound, 1, 30)` | from second 30 on |
 | `bare_sound_loop(sound, 0.3f)` | again and again, until `bare_sound_stop(sound)` |
 | `bare_sound_volume(sound, 0.8f)` | for all that plays of it now |
@@ -153,7 +154,7 @@ At most 64 sounds and 16 videos are open at the same time.
 | | Windows | Linux | macOS |
 |---|---|---|---|
 | `bare_sound_load` | WAV, MP3, AAC, FLAC, WMA, and the sound of a video | only WAV | only WAV |
-| hearing the sound | works | not checked | not checked |
+| hearing the sound, dropping a file with a real mouse | made for it, not checked by hand | not checked | not checked |
 | `bare_video_load` | MP4 and what else the system can play | not there: `.failed` is true | not there: `.failed` is true |
 | `bare_picture` | PNG, JPEG, BMP, TGA, GIF, WebP, HEIC, TIFF if the system can, and videos | PNG, JPEG, BMP, TGA, GIF | PNG, JPEG, BMP, TGA, GIF |
 

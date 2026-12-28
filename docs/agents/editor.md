@@ -51,11 +51,14 @@ click button "Undo"
 click button "Undo"
 expect text "Not changed"
 expect edit "Config" value "# Server\nname = demo\nport = 8080\n"
+click button "Find"
+type "port"
+expect edit "Find" value "port"
 ```
 Words are undone one by one, as in other editors: after `type "a b"` two undos bring the old text back. A color isn't seen by a test: take a `shot` and look at it.
 
 ## What it can do without your help
-On macOS it is Cmd in place of Ctrl.
+On macOS it is Cmd in place of Ctrl, and Option in place of Alt. Four are different there: redo is Cmd+Shift+Z, find the next is Cmd+G, replace is Cmd+Option+F, and go to a line is Ctrl+G.
 
 | Keys | |
 |---|---|
@@ -75,9 +78,8 @@ static BareDoc *notes;
 if (!notes) notes = bare_doc_create();
 bare_editor(notes, .label = "Notes", .font = BARE_SANS, .size = 17, .line_height = 1.6f, .wrap = true);
 ```
-**Ask before unsaved changes are lost.** The button of the window then only asks.
+**Ask before unsaved changes are lost.** In the pieces below, `doc` is your document from before the loop. With this one, the close button of the main window only asks. Put it after `bare_editor` and everything else, or the editor covers the dialog.
 ```c
-static BareDoc *doc;
 static bool ask = false;
 bare_window_guard_close(bare_doc_modified(doc));
 if (bare_window_close_asked()) ask = true;
@@ -91,7 +93,6 @@ if (ask) {
 ```
 **A button that changes the text,** as if the user had typed it. It can be undone. The caret goes back into the text with `bare_focus`, so the user can type on.
 ```c
-static BareDoc *doc;
 if (bare_button("Bold").clicked) {
     bare_doc_wrap(doc, "**", "**");   /* around what is selected */
     bare_focus(BARE_ID("text"));
@@ -117,11 +118,11 @@ static int comments(void *user, const char *line, int length, int *state, BareHi
     return count;
 }
 ```
-**Search from your own code.** `bare_doc_find` gives the next place from a position on.
+**Search from your own code.** `bare_doc_find` gives the next place from a position on. This goes on from the caret, and after the last place from the top again.
 ```c
-static BareDoc *doc;
-BareTextPos from = { 0, 0 }, start, end;
-if (bare_button("Next error").clicked && bare_doc_find(doc, "error", 0, from, &start, &end)) bare_doc_select(doc, start, end);
+BareTextPos top = { 0, 0 }, start, end;
+if (bare_button("Next error").clicked && (bare_doc_find(doc, "error", 0, bare_doc_caret(doc), &start, &end) ||
+                                          bare_doc_find(doc, "error", 0, top, &start, &end))) bare_doc_select(doc, start, end);
 ```
 
 ## Fields and calls
@@ -149,7 +150,7 @@ if (bare_button("Next error").clicked && bare_doc_find(doc, "error", 0, from, &s
 A larger example with colors for C is [examples/code.c](../../examples/code.c), and one for Markdown with a preview is in [examples/write/](../../examples/write/).
 
 ## On which system
-Windows and Linux: works. macOS: the keys with Cmd are checked by unit tests only, not on a Mac by hand. Chinese, Japanese and Korean input: not checked, and Bare's own font has no such letters. Search has no regular expressions: the app has to bring them, with `.finder`.
+Windows and Linux: works. macOS: the keys are checked by unit tests only, not on a Mac by hand. Chinese, Japanese and Korean input: not checked, and Bare's own font has no such letters. Search has no regular expressions: the app has to bring them, with `.finder`.
 
 ## Traps
 | What you see | Repair |

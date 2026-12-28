@@ -72,9 +72,6 @@ void main() {
 ## In the loop
 Before the loop, after `bare_window`: `BareShader trace = bare_shader(&room_shader);`, `BareScene scene = room();` and `BareImage picture = bare_canvas(.width = 1280, .height = 720);`
 ```c
-static BareShader trace;    /* these three are made before the loop */
-static BareScene scene;
-static BareImage picture;
 if (bare_ray_tracing()) {
     struct { float eye[4], sun[4]; } params = { { 3, 2.5f, 4, 1280 / 720.0f }, { 0.5f, 1, 0.3f, 0 } };
     bare_pass(.target = picture, .shader = trace, .scene = scene, BARE_PARAMS(params));
@@ -85,10 +82,9 @@ if (bare_ray_tracing()) {
 ```
 To move a mesh, give it three rows of four numbers. The last number of a row is the way in x, y and z.
 ```c
-static BareScene scene;
 float moved[12] = { 1, 0, 0, (float)bare_time(),   0, 1, 0, 0,   0, 0, 1, 0 };
 bare_scene_move(scene, 1, moved);   /* 1: the second mesh */
-bare_continuous(true);
+bare_continuous(true);   /* while it moves. Call it with false once when it stands still, or the app draws all the time */
 ```
 
 ## Calls

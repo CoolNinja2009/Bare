@@ -1,5 +1,5 @@
 # Screen readers, keys and contrast
-First read [the guide](../../agents%20please%20read%20this%20file%20and%20do%20what%20it%20tells.md). A screen reader reads an app aloud for people who can't see it. Buttons, checkboxes, sliders, inputs and texts of Bare need nothing from this page: they have a name, a role and keys. Use it for what you build yourself from boxes, for buttons that show only a sign, and for news that appears without a click. `bare test` finds elements by the same names and roles. So an app that a test can use is also most of the way for a screen reader.
+First read [the guide](../../agents%20please%20read%20this%20file%20and%20do%20what%20it%20tells.md). A screen reader reads an app aloud for people who can't see it. Buttons, checkboxes, inputs and texts of Bare need nothing from this page: they have a name, a role and keys. A slider only needs its `.label`. Use it for what you build yourself from boxes, for buttons that show only a sign, and for news that appears without a click. `bare test` finds elements by the same names and roles. So an app that a test can use is also most of the way for a screen reader.
 
 **Stars to choose from,** built from boxes. Each star has a name (`.label`), a role, a state (`.checked`) and keys. The button with the `x` has a name in place of its sign.
 ```c
@@ -83,7 +83,7 @@ bare_column(.id = BARE_ID("orders"), .width = BARE_GROW, .height = 300, .scroll 
 ```
 **A slider of your own.** A screen reader can set its value: `bare_a11y_value` gives it. If `bare_slider` looks good enough, use that: it has the keys and all of this.
 ```c
-static float level = 40;
+static float level = 40;   /* static keeps it. If other places need it, declare it before the loop and not here */
 bare_row(.id = BARE_ID("level"), .width = 200, .height = 16, .radius = 8, .color = bare_theme()->border, .cursor = BARE_CURSOR_HAND, .focusable = true,
          .a11y = { .role = BARE_ROLE_SLIDER, .label = "Level", .now = level, .min = 0, .max = 100 }) {
     BareState s = bare_this();
@@ -100,11 +100,13 @@ bare_row(.id = BARE_ID("level"), .width = 200, .height = 16, .radius = 8, .color
 ```c
 /* outside */
 static void follow_contrast(void) {
-    static bool asked = false;
+    static bool asked = false, was_on = false;
     BareContrast c;
     if (!bare_every(1) && asked) return;   /* asks Windows once a second */
     asked = true;
-    if (!bare_system_contrast(&c)) { bare_set_theme(bare_theme_dark()); return; }
+    bool on = bare_system_contrast(&c), changed = on != was_on;
+    was_on = on;
+    if (!on) { if (changed) bare_set_theme(bare_theme_dark()); return; }   /* here your app's own theme */
     BareTheme t = *bare_theme_dark();
     t.background = t.surface = t.panel.color = t.card.color = t.input.color = c.window;
     t.text = t.muted = t.border = t.input.text_color = t.input.border_color = t.caption.color = c.text;

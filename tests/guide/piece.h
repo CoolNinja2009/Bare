@@ -9,4 +9,10 @@ static char  name[64], text[256];
 static const char *title, *path;
 static BareFont  font;
 static BareImage image;
+/* What a page tells to make before the loop. */
+static BareDoc   *doc;
+static BareShader sky, step, trace;
+static BareSound  ding;
+static BareScene  scene;
+static BareImage  now, next, picture;
 void save(void);

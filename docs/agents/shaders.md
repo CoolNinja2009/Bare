@@ -88,14 +88,15 @@ static void sky_box(BareShader sky, bool moves) {
     area = now;
 }
 ```
-In the loop, with a text on top of it:
+In the loop, with a text on top of it. `sky` is the shader from before the loop:
 ```c
-static BareShader sky;   /* yours is made before the loop */
 bare_stack(.width = BARE_GROW, .height = BARE_GROW) {
     sky_box(sky, true);
     bare_column(.padding = 24) { bare_text("Good evening", .style = &bare_theme()->title); }
 }
 ```
+When you don't call `sky_box` any more, for example on another screen, call `bare_continuous(false);` once. Otherwise the app draws all the time.
+
 **4. Keep `generated/my_shaders.h`** with your sources. With it the app also builds on a computer without the tools.
 
 ## Fields and values
@@ -109,10 +110,8 @@ bare_stack(.width = BARE_GROW, .height = BARE_GROW) {
 | `.depth` of `bare_draw` | for 3D: what is nearer hides the rest. A `bare_canvas` with `.format = BARE_DEPTH` and the same size |
 | `bare_compute` | a shader that writes where it wants, for simulations. Its canvas needs `.storage = true` |
 
-A simulation needs its last picture to make the next one, and a pass can't read the canvas that it writes. Make two canvases and change their roles after each pass:
+A simulation needs its last picture to make the next one, and a pass can't read the canvas that it writes. Before the loop, make two canvases, `now` and `next`, and the shader `step`. Change the roles of the canvases after each pass:
 ```c
-static BareImage now, next;   /* two canvases, made before the loop */
-static BareShader step;
 bare_pass(.target = next, .shader = step, .inputs = { now });
 BareImage old = now;
 now = next, next = old;

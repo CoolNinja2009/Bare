@@ -101,7 +101,7 @@ if (open || bare_time() - closed < 0.3) {
     if (!open) bare_wake_in(0.1f);   /* so that a frame comes in which it isn't called */
 }
 ```
-**Movement without end,** such as a spinner. You compute the place from the time, and `bare_continuous(true)` makes Bare draw all the time. Turn it off when the work is done: it costs CPU.
+**Movement without end,** such as a spinner. You compute the place from the time, and `bare_continuous(true)` makes Bare draw all the time. The first line is called in each frame, also when `loading` is false: it turns the drawing off again.
 ```c
 bare_continuous(loading);
 if (loading) {
@@ -124,7 +124,7 @@ if (loading) {
 | `.animate_layout = BARE_SPRING_SMOOTH` | only place and size. It wins over `.animate` for these |
 | `.animate_layout = BARE_INSTANT` | place and size jump, the rest of `.animate` moves |
 
-These move: place, `.width`, `.height`, `.color`, `.border`, `.border_color`, `.text_color`, `.radius`, `.shadow`, `.opacity`, `.scale`, `.offset`, `.glass`. On a `bare_text` only the color moves: to move or fade a text, put a row around it, as in the program.
+These move: place, `.width`, `.height`, `.color`, `.border`, `.border_color`, `.text_color`, `.radius`, `.shadow`, `.opacity`, `.scale`, `.offset`, `.glass`. On a `bare_text` the color and `.opacity` move. To move a text to another place, put a row around it.
 `.scale` and `.offset` don't push the neighbors away. `.width` and `.height` do.
 
 It works on Windows, Linux and macOS.
