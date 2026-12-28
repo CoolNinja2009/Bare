@@ -6,6 +6,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bindings"))
 
+try:
+    import pycparser                              # noqa: F401
+except ModuleNotFoundError:
+    print("skipped: the generator needs pycparser (pip install pycparser)")
+    sys.exit(77)
+
 import generate                                   # noqa: E402
 from generator.model import parse                 # noqa: E402
 
