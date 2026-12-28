@@ -269,6 +269,8 @@ skipped (2026-12-28). Not run yet on Apple silicon, on a Mac's or a Linux comput
 
 ## How weak models do with it
 
+### Writing tests
+
 `tests/models/trial.py` measures it, with `qwen3:14b` and `llama3.2:3b` on local Ollama. A model gets the page above and the output of
 `bare tree`, and writes scripts for six tasks. It may correct each script twice, from what `bare test` printed. A script counts
 only if it passes on the app, and fails on copies of the app in which that thing is broken.
@@ -285,3 +287,27 @@ One run of each, 2026-12-27, temperature 0:
 - `llama3.2:3b` mostly misread the task, such as deleting all three items, and repeated a script that had failed.
 
 Six tasks on one small app say little about others. Read what a weak model writes: a script that passes can still test nothing.
+
+### Writing apps
+
+`tests/models/apps.py` measures [the guide for agents](../agents%20please%20read%20this%20file%20and%20do%20what%20it%20tells.md). A model reads it, and
+writes a whole app from a description. It has three tries: after each it gets what the compiler or `bare test` printed. An app counts if
+it passes a script that the model never sees. To compare, the same with only [README.md](../README.md).
+
+One run of each, 2026-12-28, temperature 0. Solved after 1, 2 and 3 tries, of 6:
+
+| | Held-back apps, guide | Held-back apps, README | Open apps, guide | Open apps, README |
+|---|---|---|---|---|
+| `qwen3:14b` | 0, 1, 1 | 0, 0, 0 | 3, 5, 5 | 0, 0, 0 |
+| `llama3.2:3b` | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 |
+
+- **The held-back apps are the result; the aim was 4 of 6.** They ran once, when the guide was finished. The guide and the messages
+  of `bare test` were repaired with the open apps, so those numbers flatter it. The held-back ones are also somewhat harder.
+- Who wrote the guide hadn't seen the held-back apps. Who repaired it knew what some of them are about, but not their texts and scripts. A clock is
+  in the guide, and one of them is close to it.
+- With the guide, `qwen3:14b` failed by its own logic in three of the five, and by names that don't exist in two, though the guide has the right ones.
+  Most needed one to three small repairs. It often sent the same program again.
+- `llama3.2:3b` hardly ever writes a program that compiles, with either page.
+- `llama3.2:3b` read the guide of the run before the last. After it only two messages and a flag for Clang changed.
+
+Stronger models weren't measured.

@@ -77,8 +77,11 @@ cmake/compile_shaders.cmake  the bare_shaders target's script (glslc + shadercro
 cmake/BareShaders.cmake   bare_add_shaders(): apps' own GLSL -> a header of BareShaderCode (canvas passes)
 assets/fonts/             default font (Inter Latin subset, OFL)
 assets/icon/              the logo (logo.png master), bare.ico (every example exe embeds it on Windows), bare-512.png
+agents please read … .md  the guide for agents that write apps (at most 600 lines, 32 KB); AGENTS.md points to it, docs/agents/ = its topics
+starter/                  a whole small app to copy, built with bare_add_app() (cmake/BareApp.cmake)
 tests/                    headless tests; bare_test.h is the runner; apps/ + scripts/ + cli.cmake test the bare tool;
-                          models/trial.py = weak local models writing scripts (by hand, not in ctest)
+                          models/trial.py, apps.py = weak local models writing scripts and apps (by hand, not in ctest);
+                          guide.cmake builds and tests every program in the guide's pages
 examples/                 one small program per feature; fluid/ = canvas showcase with its own shaders
 bench/                    benchmarks vs the browser (bench.ps1; README.md has the method and results)
 neural/                   the learned denoiser (Python, PyTorch): dataset.py loads / checks pathtrace dumps,
@@ -173,6 +176,13 @@ then update `bench/README.md` and the **Optimizations** list below. Keep `docs/G
 - GCC and MSVC Debug builds and headless suites passed before the final document regression; see current audit validation for the final run. MSVC reports existing CRT deprecation and Singularity C4701 warnings.
 
 ## Current status
+
+**2026-12-28: the guide for agents (branch `agent-guide`, ROADMAP).** One page teaches a model to write a Bare app; eight topic pages in
+`docs/agents/`, `starter/` to copy. `ctest -R guide` builds and tests every program on them, so run it after changing a page (a change to a
+page alone doesn't start CI). New beside the old API: `bare_fmt`, `bare_every`, `int` sliders, `.label` on any box, `bare_add_app()`. `bare test`
+hints at causes that Bare knows (`src/test/hints.c`). Weak models copy the programs and skip the text: change the programs first. Measured
+(`tests/models/apps.py`, TESTING.md): `qwen3:14b` 5 of 6 open apps, but only 1 of 6 held-back ones (aim 4; 0 with only the README);
+`llama3.2:3b` 0. Whoever changes the guide doesn't read `tests/models/held_back.py`. Limits: not run on Apple silicon or Ubuntu.
 
 **2026-12-27: invisible testing (branch `invisible-testing`, TESTING.md, ARCHITECTURE §14).** `bare test APP script` runs an unchanged
 app with nothing on the desktop: `BARE_TEST` makes `bare.c` take `src/backend/headless/` (no SDL video, virtual clock, `soft.c`
