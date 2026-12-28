@@ -82,6 +82,7 @@ bool bare_every_(float seconds, const char *file, int line) {
         e->last = ctx->time - (e->last + seconds) < seconds ? e->last + seconds : ctx->time;
         ctx->acted = true;   /* as after a click: what was declared before this call shows the old value */
     }
+    ctx->app_waits = true;
     bare__want_frame_at(ctx, e->last + seconds);
     return now;
 }

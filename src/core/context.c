@@ -224,5 +224,7 @@ bool bare_ctx_follow_up(const BareContext *ctx) { return ctx && ctx->follow_up; 
 /* A frame later on, for something timed (a message that fades after a while). */
 void bare_wake_in(float seconds) {
     BareContext *ctx = bare_ctx_current();
-    if (ctx) bare__want_frame_at(ctx, ctx->time + (seconds > 0 ? seconds : 0));
+    if (!ctx) return;
+    ctx->app_waits = true;
+    bare__want_frame_at(ctx, ctx->time + (seconds > 0 ? seconds : 0));
 }

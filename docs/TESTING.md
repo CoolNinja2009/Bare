@@ -130,6 +130,9 @@ does, so `bare_key_pressed` said false. For Enter in a one-line field use its `.
 `hint     only the numbers differ`: a wrong sum looks like this, and so does a clock that stands still. Look at how the number is
 worked out first. If time should change it, call `bare_every(1)` in each frame.
 
+`hint     "Score: 19 of 3" changed in 5 frames after one click`: the loop runs for every frame, so a `score++` in it counts them.
+What happens once belongs in `if (bare_button("Paris").clicked) { ... }`.
+
 `BARE_CAPTURE`, `BARE_RECORD`, `BARE_EVENTS` and the variables that go with them don't reach the app. A note says so. Use `shot`.
 
 **What a user can't do fails.** A click goes to the middle of the element as real mouse input. It is refused if the element is

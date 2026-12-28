@@ -9,6 +9,7 @@
 #include "aim.h"
 #include "clock.h"
 #include "events.h"
+#include "numbers.h"
 #include "run.h"
 #include "sight.h"
 #include "../backend/headless/headless.h"
@@ -355,32 +356,18 @@ static bool say_slept(void) {
     return true;
 }
 
-/* The same text but for the numbers in it: "Time: 0 s" and "Time: 1 s". */
-static bool same_but_digits(const char *a, const char *b) {
-    while (*a || *b) {
-        if (*a >= '0' && *a <= '9' && *b >= '0' && *b <= '9') {
-            while (*a >= '0' && *a <= '9') a++;
-            while (*b >= '0' && *b <= '9') b++;
-        } else if (*a++ != *b++) {
-            return false;
-        }
-    }
-    return true;
-}
-
-/* A text with another number is near, and the app slept while the check waited: it may show a clock that nothing draws. */
-static void see_clock(void) {
+/* A text with another number is near: why may that be? */
+static void see_number(void) {
     const BareTarget *t = &k.c->target;
     void *w = bare__aim_window();
-    if (!k.quiet || !w || t->role != BARE_ROLE_TEXT || !t->has_name) return;
+    if (!w || t->role != BARE_ROLE_TEXT || !t->has_name) return;
     BareSeenList l = bare__inspect(bare__window_ctx(w), false);
     int at[BARE_NEAR], n = bare__near(&l, t, -1, at, BARE_NEAR);
     for (int i = 0; i < n; i++) {
         const BareSeen *s = &l.at[at[i]];
-        if (s->role == BARE_ROLE_TEXT && s->name && strcmp(s->name, t->name) && same_but_digits(s->name, t->name)) {
-            bare__hints_clock();
-            return;
-        }
+        if (s->role != BARE_ROLE_TEXT || !s->name || !strcmp(s->name, t->name) || !bare__same_but_digits(s->name, t->name)) continue;
+        bare__hints_number(bare__numbers_hint(w, s, k.quiet));
+        return;
     }
 }
 
@@ -410,7 +397,7 @@ static BareActResult fail(void) {
     }
     if (!bare__aim_find(&c->target, true, BARE_HOLDS, &window, &l, &i)) {
         /* Beside a word about what is wrong in the script it would lead away from that. */
-        if (c->want != BARE_WANT_ABSENT && bare__aim_plain_miss() && !say_slept()) see_clock();
+        if (c->want != BARE_WANT_ABSENT && bare__aim_plain_miss() && !say_slept()) see_number();
         return r;
     }
     const char *why = not_so(ctx, &l, i, c);

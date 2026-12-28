@@ -40,6 +40,7 @@ void         bare__headless_drive(BareHeadlessTurn turn, void *user);   /* NULL:
 void         bare__headless_advance(double seconds);     /* the virtual clock */
 double       bare__headless_clock(void);
 bool         bare__headless_rest(double real_seconds);   /* true: bare_wake came. It stays: the coming frame is its answer */
+int          bare__headless_wakes(void);                 /* how often bare_wake came, from any thread */
 void        *bare__headless_window(int i);               /* the open windows (BarePlatform.self), oldest first; NULL past the last */
 void         bare__headless_draw_next(void);             /* the next frame is drawn, not only its resources: each window's */
 const uint32_t *bare__headless_pixels(void *window, int *w, int *h);   /* BGRA of the last drawn frame, NULL if none */

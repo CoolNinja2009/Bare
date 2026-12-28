@@ -1,0 +1,142 @@
+#include "numbers.h"
+#include "../backend/headless/headless.h"
+#include "../core/internal.h"
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#define TEXTS 64     /* more of the same words are the rows of a list */
+#define JUMP  20     /* so much more in the 5 seconds that a check lets pass: it goes by the time */
+
+typedef struct Text {
+    void  *window;
+    BareId id;
+    char   name[128];
+    bool   early;             /* it changed before the script did anything */
+    /* since the last command that acts */
+    int    changed, unasked;  /* the frames in which it did; those of them that only the test wanted */
+    double least, most;       /* the steps in frames without input */
+} Text;
+
+static struct {
+    Text text[TEXTS];
+    int  count;
+    char word[24];            /* of the last command that acted, "": none did, or there was a wait since */
+    bool acted;               /* there was one */
+    bool woke;                /* since then the app has asked for a frame: bare_every, bare_wake_in, bare_wake */
+    int  wakes;               /* bare__headless_wakes, as last seen */
+    bool input, unasked;      /* of the last frame */
+} n;
+
+static bool is_digit(char c) { return c >= '0' && c <= '9'; }
+
+bool bare__same_but_digits(const char *a, const char *b) {
+    while (*a || *b) {
+        if (is_digit(*a) && is_digit(*b)) {
+            while (is_digit(*a)) a++;
+            while (is_digit(*b)) b++;
+        } else if (*a++ != *b++) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void bare__numbers_begin(const BareCommand *c) {
+    BareCommandKind k = c->kind;
+    if (k == BARE_CMD_EXPECT || k == BARE_CMD_EXPECT_EXIT || k == BARE_CMD_SHOT || k == BARE_CMD_TREE || k == BARE_CMD_WINDOW || k == BARE_CMD_ANSWER) return;
+    snprintf(n.word, sizeof n.word, "%.*s", k == BARE_CMD_WAIT ? 0 : (int)strcspn(c->source, " \t"), c->source);
+    n.acted = n.acted || k != BARE_CMD_WAIT;
+    n.woke = false;
+    for (int i = 0; i < n.count; i++) n.text[i].changed = n.text[i].unasked = 0, n.text[i].least = n.text[i].most = 0;
+}
+
+/* All digits as one number: 0:09 and 0:10 are one step apart. */
+static double number_of(const char *s) {
+    double v = 0;
+    for (; *s; s++) if (is_digit(*s)) v = v * 10 + (*s - '0');
+    return v;
+}
+
+static void see(void *window, const BareSeen *s) {
+    Text *t = n.text, *end = n.text + n.count;
+    while (t < end && (t->window != window || t->id != s->id)) t++;
+    char name[sizeof t->name];
+    snprintf(name, sizeof name, "%s", s->name);
+    if (t == end) {
+        if (n.count == TEXTS) return;
+        *t = (Text){ .window = window, .id = s->id };
+        n.count++;
+    } else if (strcmp(t->name, name) && bare__same_but_digits(t->name, name)) {
+        double step = number_of(name) - number_of(t->name);
+        t->changed++;
+        if (!n.input && !n.acted) t->early = true;
+        if (!n.input) {
+            t->unasked += n.unasked;
+            if (t->least == 0 || fabs(step) < fabs(t->least)) t->least = step;
+            if (fabs(step) > fabs(t->most)) t->most = step;
+        }
+    }
+    memcpy(t->name, name, sizeof name);
+}
+
+/* A check from `from` on asks for this text, or for one with another number. */
+static bool is_asked(const BareScript *s, int from, const char *name) {
+    for (int i = from; i < s->count; i++) {
+        const BareTarget *t = &s->at[i].target;
+        if (s->at[i].kind == BARE_CMD_EXPECT && t->role == BARE_ROLE_TEXT && t->has_name && bare__same_but_digits(t->name, name)) return true;
+    }
+    return false;
+}
+
+static bool has_digit(const char *s) { return strcspn(s, "0123456789") < strlen(s); }
+
+void bare__numbers_look(const BareScript *s, int from) {
+    bool any = false;
+    for (int i = from; i < s->count; i++) any = any || (s->at[i].kind == BARE_CMD_EXPECT && s->at[i].target.role == BARE_ROLE_TEXT && has_digit(s->at[i].target.name));
+    if (!any) return;
+    void *w;
+    for (int i = 0; (w = bare__headless_window(i)) != NULL; i++) {
+        BareContext *ctx = bare__window_ctx(w);
+        if (!ctx || !bare__headless_shown(w)) continue;
+        n.woke = n.woke || ctx->app_waits;
+        ctx->app_waits = false;
+        BareSeenList l = bare__inspect(ctx, false);
+        for (int j = 0; j < l.count; j++) {
+            const BareSeen *e = &l.at[j];
+            if (e->role == BARE_ROLE_TEXT && e->name && has_digit(e->name) && is_asked(s, from, e->name)) see(w, e);
+        }
+    }
+    int wakes = bare__headless_wakes();
+    n.woke = n.woke || wakes != n.wakes;
+    n.wakes = wakes;
+}
+
+void bare__numbers_drew(double wait, double passed, bool input) {
+    n.input = input;
+    n.unasked = !input && (wait < 0 || passed < wait - 1e-6);   /* or before the time that the app asked for */
+}
+
+/* What was clicked once is counted in every frame: also in those that nobody but the test wanted, and when the app has long come to rest.
+ * A clock does that too, but goes by the time, and in an app that wakes itself it may be anything. */
+static bool ran_away(const Text *t) {
+    if (!n.word[0] || n.woke || t->early || t->unasked < 2) return false;
+    bool by_time = (t->least > 0) == (t->most > 0) && fabs(t->most) >= JUMP * fabs(t->least);
+    return !by_time;
+}
+
+const char *bare__numbers_hint(void *window, const BareSeen *s, bool slept) {
+    static char line[BARE_SEEN_LINE + 300], name[BARE_SEEN_LINE];
+    const Text *t = n.text, *end = n.text + n.count;
+    while (t < end && (t->window != window || t->id != s->id)) t++;
+    if (t < end && ran_away(t)) {
+        bare__quote(s->name, name, sizeof name);
+        snprintf(line, sizeof line, "%s changed in %d frames after one %s: what happens once belongs in the if (...clicked), not in the loop", name,
+                 t->changed, n.word);
+        return line;
+    }
+    if (slept)
+        return "only the numbers differ. The number may be worked out wrong; if time should change it, call bare_every(1) in each frame, as the "
+               "app slept while this waited";
+    return NULL;
+}

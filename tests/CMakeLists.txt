@@ -380,6 +380,31 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     cli_test(clock_beside_another 1 ${hints} "ARGS=--\;timer" "DO=click slider \"Volume\"\; ${later}" "MATCH=only 18 wide"
         "NOT_MATCH=only the numbers differ")
 
+    # A number that is added to in every frame, not once.
+    set(paris "click button \"Paris\"")
+    set(two "expect text \"Score: 2 of 3\"")
+    set(once "changed in [0-9]+ frames after one")
+    set(belongs "what happens once belongs in the if (...clicked), not in the loop\n")
+    string(REPLACE "(" "[(]" belongs "${belongs}")
+    string(REPLACE ")" "[)]" belongs "${belongs}")
+    cli_test(runaway 1 ${hints} "ARGS=--\;quiz-runaway" "DO=${paris}\; ${two}"
+        "MATCH=no element matches.*\n  hint     \"Score: [0-9]+ of 3\" ${once} click: ${belongs}" "NOT_MATCH=  hint     .*  hint     \;only the numbers")
+    cli_test(runaway_second_click 1 ${hints} "ARGS=--\;quiz-runaway" "DO=${paris}\; click button \"Skip\"\; expect text \"Volume: 50\"\; ${two}"
+        "MATCH=${once} click: ${belongs}")
+    cli_test(runaway_key 1 ${hints} "ARGS=--\;quiz-runaway" "DO=${paris}\; key f5\; ${two}" "MATCH=${once} key: ${belongs}")
+    cli_test(runaway_with_a_caret 1 ${hints} "ARGS=--\;quiz-runaway" "DO=${paris}\; type \"a\" in edit \"Note\"\; ${two}" "MATCH=${once} type: ${belongs}")
+    cli_test(runaway_not_once 1 ${hints} "ARGS=--\;quiz-score" "DO=${paris}\; ${two}" "MATCH=${clock}" NOT_MATCH=changed)
+    cli_test(runaway_not_after_wait 1 ${hints} "ARGS=--\;quiz-runaway" "DO=${paris}\; wait 1\; ${two}" "MATCH=no element matches" NOT_MATCH=changed)
+    cli_test(runaway_not_before_a_click 1 ${hints} "ARGS=--\;quiz-runaway" "DO=${two}" "MATCH=${clock}" NOT_MATCH=changed)
+    foreach(how runaway-every always counts-up started)   # it may be a clock or an animation
+        cli_test(runaway_not_${how} 1 ${hints} "ARGS=--\;quiz-${how}" "DO=${paris}\; expect text \"Score: 0 of 3\"" "MATCH=no element matches" NOT_MATCH=changed)
+    endforeach()
+    cli_test(runaway_not_a_stopwatch 1 ${hints} "ARGS=--\;quiz-stopwatch" "DO=${paris}\; expect text \"Time: 30.00 s\"" "MATCH=${clock}" NOT_MATCH=changed)
+    cli_test(runaway_not_ticking 1 ${hints} "ARGS=--\;ticking" "DO=click button \"Start\"\; ${later}" "MATCH=no element matches" NOT_MATCH=changed)
+    # What follows a mouse or a keyboard changes with every event.
+    cli_test(runaway_not_a_drag 1 ${hints} "ARGS=--\;quiz-score" "DO=drag slider \"Volume\" by 50 0\; expect text \"Volume: 99\"" "MATCH=${clock}" NOT_MATCH=changed)
+    cli_test(runaway_not_typing 1 ${hints} "ARGS=--\;quiz-score" "DO=type \"abcdef\" in edit \"Note\"\; expect text \"7 letters\"" "MATCH=no element matches" NOT_MATCH=changed)
+
     # What commands do to an app.
     set(form APP=$<TARGET_FILE:app_form>)
     set(tricky APP=$<TARGET_FILE:app_tricky>)

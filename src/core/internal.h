@@ -595,6 +595,7 @@ struct BareContext {
     /* `bare test` sends a key and wants to know why the app didn't get it: BARE__WATCH_* of that key. 0: nobody watches. */
     int           watch_key;
     uint8_t       watch;
+    bool          app_waits;         /* bare_wake_in or bare_every asked for a frame, for `bare test`, which sets it back */
     uint8_t       focus_how;         /* 1 = mouse, 2 = keyboard (Tab), 3 = bare_focus */
     bool          focus_declared;    /* the focused element was declared this frame */
     BareKeyEv    *in;      int in_count, in_cap;       /* the keyboard queue */

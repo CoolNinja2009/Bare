@@ -13,6 +13,7 @@
 #include "events.h"
 #include "faults.h"
 #include "hints.h"
+#include "numbers.h"
 #include "guard.h"
 #include "paths.h"
 #include "picture.h"
@@ -368,6 +369,7 @@ static bool go_on(double wait, BareActEvents *e) {
         bare__test_line("start %d %d %s", t.at + 1, c->line, c->source);
         bare__act_begin(c);
         bare__check_starts(c);
+        bare__numbers_begin(c);
         t.running = true;
         bool any_window = c->kind == BARE_CMD_WINDOW || c->kind == BARE_CMD_ANSWER || c->kind == BARE_CMD_WAIT || c->kind == BARE_CMD_EXPECT_EXIT;
         if (!any_window && bare__aim_picked_closed()) {
@@ -423,11 +425,15 @@ static int take_turn(double wait, BareEvent *out, void **windows, int max) {
     for (int i = 0; (w = bare__headless_window(i)) != NULL; i++)
         if (bare__window_ctx(w)) bare__name_ids(bare__window_ctx(w), true);   /* before its first frame, or the first list is empty */
     if (!t.begun) bare__test_line("begin");
-    if (t.begun && !t.done && t.readable) bare__check_watch(t.at);
+    if (t.begun && !t.done && t.readable) bare__check_watch(t.at), bare__numbers_look(&t.script, t.at);
     bare__check_turn(wait);
     t.begun = true;
     if (!t.done) tell_gpu();
+    double from = bare__headless_clock();
     if (!t.done && t.report && t.readable) while (!go_on(wait, &e)) {}
+    bool input = false;
+    for (int i = 0; i < e.count; i++) input = input || (out[i].kind != BARE_EVENT_EXPOSE && out[i].kind != BARE_EVENT_NONE);
+    bare__numbers_drew(wait, bare__headless_clock() - from, input);
     if (!t.done && !t.over && t.report && t.readable && may_end() && bare__desk_unused() < 0 && !bare__headless_unanswered() &&
         !bare__headless_dialog_lost() && !any_mistake()) {
         t.over = true;   /* now, as an app can end without at_exit */

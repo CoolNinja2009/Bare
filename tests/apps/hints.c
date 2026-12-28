@@ -50,6 +50,30 @@ static void timer(bool wakes) {
     bare_row() { bare_slider(&v, 0, 100, .label = "Volume", .width = BARE_GROW); }
 }
 
+/* A quiz, as a model writes it: `runaway` adds to the score in every frame after the answer. */
+static void quiz(const char *how) {
+    static bool answered;
+    static int score, shown, frames;
+    static double start;
+    bool runaway = !strcmp(how, "runaway") || !strcmp(how, "runaway-every"), stopwatch = !strcmp(how, "stopwatch");
+    bool clicked = bare_button("Paris").clicked;
+    (void)bare_button("Skip");
+    if (clicked) answered = true, start = bare_time();
+    if (!strcmp(how, "score") && clicked) score++;
+    if (runaway && answered) score++;
+    if (!strcmp(how, "runaway-every")) bare_every(1);
+    if (!strcmp(how, "always")) score++, bare_wake();              /* moves without a click too */
+    if (!strcmp(how, "counts-up") && answered && shown < 40) score = ++shown, bare_wake_in(0);   /* an animation of the app's own */
+    if (!strcmp(how, "started") && frames++ < 6) score++;          /* before anything was clicked */
+    if (stopwatch) bare_text(bare_fmt("Time: %.2f s", answered ? bare_time() - start : 0), .size = 14);   /* nothing asks for its frames */
+    else bare_text(bare_fmt("Score: %d of 3", score), .size = 14);
+    bare_text("Score: none of 3", .size = 14);
+    bare_slider(&volume, 0, 100, .label = "Volume", .width = 200);
+    bare_text(bare_fmt("Volume: %d", (int)volume), .size = 14);
+    bare_input(note, sizeof note, .label = "Note", .width = 200);
+    bare_text(bare_fmt("%d letters", (int)strlen(note)), .size = 14);
+}
+
 /* Bare's own fields, in the find bar of an editor. */
 static void editor(void) {
     static BareDoc *doc;
@@ -100,6 +124,7 @@ int main(int argc, char **argv) {
             }
             else if (!strcmp(how, "timer") || !strcmp(how, "ticking")) timer(how[1] == 'i' && how[2] == 'c');
             else if (!strcmp(how, "editor")) editor();
+            else if (!strncmp(how, "quiz-", 5)) quiz(how + 5);
             else keys(how);
         }
     }

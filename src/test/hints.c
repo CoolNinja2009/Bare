@@ -17,7 +17,7 @@ static struct {
     int   key;                     /* BARE_KEY_NONE: none is watched, and none was swallowed */
     bool  swallowed, submits;      /* submits: it was Enter in a one-line field of the app's */
     bool  field;                   /* a field took it, so it had the focus to type with */
-    bool  clock;                   /* bare__hints_clock */
+    const char *number;            /* bare__hints_number */
     char  word[24];                /* the key, as the script says it */
     char  who[BARE_SHOWN + 160];   /* what took it */
 } h;
@@ -28,14 +28,14 @@ void bare__hints_begin(const BareCommand *c) {
     if (k != BARE_CMD_EXPECT && k != BARE_CMD_EXPECT_EXIT && k != BARE_CMD_WAIT && k != BARE_CMD_SHOT && k != BARE_CMD_TREE &&
         k != BARE_CMD_WINDOW)
         h.swallowed = false, h.key = 0;
-    h.clock = false;
+    h.number = NULL;
 }
 
 void bare__hints_passed(const BareCommand *c) {
     if (c->kind == BARE_CMD_EXPECT) h.swallowed = false, h.key = 0;   /* the app did what was expected of the key, or needn't */
 }
 
-void bare__hints_clock(void) { h.clock = true; }
+void bare__hints_number(const char *line) { h.number = line; }
 
 /* The find and go-to bars of bare_editor are Bare's: the app has no .submitted of theirs to read. */
 static bool bares_field(const BareContext *ctx, int elem) {
@@ -150,7 +150,5 @@ void bare__hints_tell(const BareCommand *c) {
         bare__test_line("  hint     the app asked for the %s key, but %s had the focus and took it%s", key_name(h.key), h.who,
                         h.field ? ". A field keeps the keys it types with: use another key or a button"
                                 : ": call bare_focus(0) after the click");
-    if (h.clock && !told && !key)
-        bare__test_line("  hint     only the numbers differ. The number may be worked out wrong; if time should change it, call "
-                        "bare_every(1) in each frame, as the app slept while this waited");
+    if (h.number && !told && !key) bare__test_line("  hint     %s", h.number);
 }
