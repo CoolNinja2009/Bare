@@ -367,7 +367,7 @@ if(TARGET bare_cli AND BARE_TESTABLE)
         "MATCH=${asked} Enter key, but edit[^\n]*A field keeps the keys" NOT_MATCH=submitted)
 
     # A clock that stands still, seen by an expect alone.
-    set(clock "\n  hint     only the numbers differ, and the app slept while this waited. If time should change them, call bare_every.1. in each frame. if not, the number itself is wrong\n")
+    set(clock "\n  hint     only the numbers differ. The number may be worked out wrong. if time should change it, call bare_every.1. in each frame, as the app slept while this waited\n")
     set(later "expect text \"Time: 30 s\"")
     cli_test(clock_asleep 1 ${hints} "ARGS=--\;timer" "DO=click button \"Start\"\; ${later}" "MATCH=no element matches.*${clock}"
         "NOT_MATCH=  hint     .*  hint     ")
@@ -798,6 +798,49 @@ expect #rows contains "Row 3"
         set_tests_properties(guide_${name} PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy" TIMEOUT 60)
     endforeach()
 
+    # bare cc: the hints after a failed build. test_cc has the output of all three compilers in files, the others ask the compiler of this
+    # build. A failed build of the folder's own files is no failure of a test, so they aren't targets.
+    set(tool ${PROJECT_SOURCE_DIR}/tools/bare)
+    add_executable(test_cc test_cc.c ${tool}/advice.c ${tool}/alike.c ${tool}/errors.c ${tool}/names.c ${tool}/source.c
+                   ${tool}/spawn_$<IF:$<BOOL:${WIN32}>,win32,posix>.c)
+    add_executable(fake_cc apps/fake_cc.c)
+    set_target_properties(fake_cc PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/apps)
+    foreach(name test_cc fake_cc)
+        target_compile_options(${name} PRIVATE ${BARE_WARNINGS})
+        if(MSVC)
+            target_compile_definitions(${name} PRIVATE _CRT_SECURE_NO_WARNINGS)
+        endif()
+    endforeach()
+    if(WIN32)
+        target_link_libraries(test_cc PRIVATE user32 shell32 advapi32)
+    endif()
+    add_test(NAME cc_messages COMMAND test_cc ${CMAKE_CURRENT_BINARY_DIR}/cc_messages.txt WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/cc)
+
+    bare_app_options(options)
+    if(MSVC)
+        list(APPEND options /std:c11)
+    else()
+        list(APPEND options -std=gnu11)
+    endif()
+    string(REPLACE ";" "\\;" options "${options}")
+    set(cc ${CMAKE_COMMAND} -DBARE=$<TARGET_FILE:bare_cli> -DFAKE=$<TARGET_FILE:fake_cc> -DHEADER=${PROJECT_SOURCE_DIR}/include/bare.h
+        -DCOMPILER=${CMAKE_C_COMPILER} -DID=${CMAKE_C_COMPILER_ID} "-DOPTIONS=${options}")
+    if(MSVC)   # its compiler finds no header by itself
+        set(variables ${CMAKE_CURRENT_BINARY_DIR}/cc_variables.cmake)
+        add_test(NAME cc_variables COMMAND ${CMAKE_COMMAND} -DSETUP=${variables} "-DVCVARS=${CMAKE_GENERATOR_INSTANCE}/VC/Auxiliary/Build/vcvars64.bat"
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cc.cmake)
+        set_tests_properties(cc_variables PROPERTIES FIXTURES_SETUP cc_variables)
+        list(APPEND cc -DVARIABLES=${variables})
+    endif()
+    foreach(name fine theme fields other_kind input style no_address no_struct unknown constants events raylib imgui condition to_bool assign own)
+        add_test(NAME cc_${name} COMMAND ${cc} -DCASE=${name} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cc/${name} -P ${CMAKE_CURRENT_SOURCE_DIR}/cc.cmake)
+        set_tests_properties(cc_${name} PROPERTIES FIXTURES_REQUIRED cc_variables TIMEOUT 120)
+    endforeach()
+    foreach(name exit_codes arguments not_started no_header usage)
+        add_test(NAME cc_${name} COMMAND ${cc} -DWHAT=${name} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cc/${name} -P ${CMAKE_CURRENT_SOURCE_DIR}/cc.cmake)
+        set_tests_properties(cc_${name} PROPERTIES TIMEOUT 60)
+    endforeach()
+
     # bare_add_app: what must not build, and what must. They are built in this folder, so one after the other. A failed build alone would
     # prove little: the error has to be in that file.
     set(wrong wrong_padding wrong_return)
@@ -825,22 +868,27 @@ expect #rows contains "Row 3"
     endif()
 
     # starter/, copied and built as an agent does it, with this build's compiler and its sources of SDL and stb.
-    set(same -G ${CMAKE_GENERATOR} -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DFETCHCONTENT_SOURCE_DIR_STB=${stb_SOURCE_DIR})
+    set(compiler -G ${CMAKE_GENERATOR})
+    set(same -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DFETCHCONTENT_SOURCE_DIR_STB=${stb_SOURCE_DIR})
     if(BARE_SDL3_SYSTEM)
         list(APPEND same -DBARE_SDL3_SYSTEM=ON)
     else()
         list(APPEND same -DFETCHCONTENT_SOURCE_DIR_SDL3=${sdl3_SOURCE_DIR})
     endif()
     if(CMAKE_GENERATOR_PLATFORM)
-        list(APPEND same -A ${CMAKE_GENERATOR_PLATFORM})
+        list(APPEND compiler -A ${CMAKE_GENERATOR_PLATFORM})
     endif()
     if(CMAKE_GENERATOR_TOOLSET)
-        list(APPEND same -T ${CMAKE_GENERATOR_TOOLSET})
+        list(APPEND compiler -T ${CMAKE_GENERATOR_TOOLSET})
     endif()
     if(NOT CMAKE_GENERATOR MATCHES "Visual Studio|Xcode")   # these find their own
-        list(APPEND same -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM} -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE})
+        list(APPEND compiler -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM} -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE})
     endif()
-    string(REPLACE ";" "\\;" same "${same}")
+    string(REPLACE ";" "\\;" same "${compiler};${same}")
+    string(REPLACE ";" "\\;" compiler "${compiler}")
+    set(hints ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DBARE=$<TARGET_FILE:bare_cli> "-DOPTIONS=${compiler}")
+    add_test(NAME cc_cmake COMMAND ${hints} -DCONFIG=$<CONFIG> "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/cc/cmake hints" -P ${CMAKE_CURRENT_SOURCE_DIR}/hints.cmake)
+    set_tests_properties(cc_cmake PROPERTIES TIMEOUT 300)
     set(starter ${CMAKE_COMMAND} -DSTARTER=${PROJECT_SOURCE_DIR}/starter "-DOPTIONS=${same}")
     add_test(NAME starter COMMAND ${starter} -DBARE_SOURCE=${PROJECT_SOURCE_DIR} -DCONFIG=$<CONFIG>
              "-DWORK=${PROJECT_BINARY_DIR}/starter test/my app" -P ${CMAKE_CURRENT_SOURCE_DIR}/starter.cmake)

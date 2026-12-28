@@ -1,0 +1,14 @@
+own.c
+own.c(10): error C2039: 'font_size': is not a member of 'Card'
+own.c(4): note: see declaration of 'Card'
+own.c(13): error C2039: 'background': is not a member of 'Card'
+own.c(4): note: see declaration of 'Card'
+own.c(14): error C2224: left of '.clicked' must have struct/union type
+own.c(15): error C2083: struct comparison illegal
+own.c(16): error C2224: left of '.done' must have struct/union type
+own.c(17): error C2106: '=': left operand must be l-value
+own.c(18): error C4013: 'DrawCard' undefined; assuming extern returning int
+own.c(19): error C4013: 'bare_total' undefined; assuming extern returning int
+own.c(20): error C2065: 'UNKNOWN_SIZE': undeclared identifier
+own.c(21): error C4013: 'bare_paint' undefined; assuming extern returning int
+own.c(24): error C2371: 'bare_paint': redefinition; different basic types

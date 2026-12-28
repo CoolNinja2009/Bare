@@ -1,0 +1,28 @@
+In file included from input.c:1:
+input.c: In function 'main':
+input.c:7:40: error: 'BareInput' has no member named 'focused'
+    7 |         bare_input(name, sizeof name, .focused = true);
+      |                                        ^~~~~~~
+../../include/bare.h:1110:81: note: in definition of macro 'bare_input'
+ 1110 | #define bare_input(buf, cap, ...)  bare_input_((buf), (int)(cap), &(BareInput){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                                 ^~~~~~~~~~~
+input.c:8:40: error: 'BareInput' has no member named 'hint'
+    8 |         bare_input(name, sizeof name, .hint = "Name");
+      |                                        ^~~~
+../../include/bare.h:1110:81: note: in definition of macro 'bare_input'
+ 1110 | #define bare_input(buf, cap, ...)  bare_input_((buf), (int)(cap), &(BareInput){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                                 ^~~~~~~~~~~
+input.c:8:47: error: initialization of 'long long unsigned int' from 'char *' makes integer from pointer without a cast [-Wint-conversion]
+    8 |         bare_input(name, sizeof name, .hint = "Name");
+      |                                               ^~~~~~
+../../include/bare.h:1110:81: note: in definition of macro 'bare_input'
+ 1110 | #define bare_input(buf, cap, ...)  bare_input_((buf), (int)(cap), &(BareInput){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                                 ^~~~~~~~~~~
+input.c:8:47: note: (near initialization for '(anonymous).id')
+../../include/bare.h:1110:81: note: in definition of macro 'bare_input'
+ 1110 | #define bare_input(buf, cap, ...)  bare_input_((buf), (int)(cap), &(BareInput){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                                 ^~~~~~~~~~~
+input.c:9:33: error: 'BareState' has no member named 'click'; did you mean 'clicked'?
+    9 |         if (bare_button("Save").click) name[0] = 0;
+      |                                 ^~~~~
+      |                                 clicked

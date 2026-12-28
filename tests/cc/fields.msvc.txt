@@ -1,0 +1,12 @@
+fields.c
+fields.c(8): error C2039: 'font_size': is not a member of 'BareTextStyle'
+../../include\bare.h(927): note: see declaration of 'BareTextStyle'
+fields.c(9): error C2039: 'background': is not a member of 'BareBox'
+../../include\bare.h(861): note: see declaration of 'BareBox'
+fields.c(9): error C2440: 'initializing': cannot convert from 'BareColor' to 'BareAlign'
+fields.c(10): error C2039: 'onClick': is not a member of 'BareBox'
+../../include\bare.h(861): note: see declaration of 'BareBox'
+fields.c(10): warning C4047: 'initializing': 'BareId' differs in levels of indirection from 'void (__cdecl *)(void)'
+fields.c(12): error C2039: 'callback': is not a member of 'BareBox'
+../../include\bare.h(861): note: see declaration of 'BareBox'
+fields.c(12): warning C4047: 'initializing': 'BareId' differs in levels of indirection from 'void (__cdecl *)(void)'

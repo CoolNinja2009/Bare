@@ -1,0 +1,184 @@
+#include "source.h"
+#include "names.h"
+#include <ctype.h>
+#include <string.h>
+
+#define NEAR 3   /* lines: a compiler can name the first or the last line of a statement */
+
+bool bare_source_open(BareSource *s, const char *path, char *const *args) {
+    char *text = bare_read_text(path);
+    /* Windows' compilers print a path in the computer's own code page. What follows the last such letter is the same. */
+    const char *tail = path;
+    for (const char *p = path; *p; p++) if ((unsigned char)*p > 127) tail = p + 1;
+    for (int i = 0; !text && tail != path && *tail && args && args[i]; i++) {
+        size_t n = strlen(args[i]), m = strlen(tail);
+        if (n >= m && !strcmp(args[i] + n - m, tail)) text = bare_read_text(args[i]);
+    }
+    s->text = text ? bare_plain_code(text, true) : "";
+    return text != NULL;
+}
+
+static const char *line_at(const BareSource *s, int line) {   /* NULL: there is no such line */
+    const char *p = s->text;
+    for (; line > 1 && *p; line--) {
+        p += strcspn(p, "\n");
+        if (*p) p++;
+    }
+    return line == 1 && *p ? p : NULL;
+}
+
+static int line_of(const BareSource *s, const char *at) {
+    int line = 1;
+    for (const char *p = s->text; p < at; p++) line += *p == '\n';
+    return line;
+}
+
+static const char *skip(const char *p) { while (isspace((unsigned char)*p)) p++; return p; }
+
+static const char *before(const BareSource *s, const char *p) {   /* the last letter before p that isn't a space. NULL: none */
+    while (p > s->text) if (!isspace((unsigned char)*--p)) return p;
+    return NULL;
+}
+
+/* The name that ends at `end`, or NULL. */
+static const char *name_until(const BareSource *s, const char *end) {
+    const char *p = end;
+    while (p > s->text && bare_is_word(p[-1])) p--;
+    return p < end && !isdigit((unsigned char)*p) ? p : NULL;
+}
+
+static const char *closing(const char *open) {   /* NULL: it isn't closed */
+    int depth = 0;
+    for (const char *p = open; *p; p++) {
+        if (strchr("({[", *p)) depth++;
+        else if (strchr(")}]", *p) && --depth == 0) return p;
+    }
+    return NULL;
+}
+
+static const char *opening(const BareSource *s, const char *close) {
+    int depth = 0;
+    for (const char *p = close;; p--) {
+        if (strchr(")}]", *p)) depth++;
+        else if (strchr("({[", *p) && --depth == 0) return p;
+        if (p == s->text) return NULL;
+    }
+}
+
+/* The name of the call around p: out of { } and of brackets that are no bare_ call, but not out of the statement. */
+static const char *call_around(const BareSource *s, const char *p) {
+    int depth = 0;
+    while (p > s->text) {
+        p--;
+        if (strchr(")}]", *p)) { depth++; continue; }
+        if (*p == ';' && !depth) return NULL;
+        if (!strchr("({[", *p)) continue;
+        if (depth) { depth--; continue; }
+        if (*p != '(') continue;
+        const char *end = before(s, p), *name = end ? name_until(s, end + 1) : NULL;
+        if (name && !strncmp(name, "bare_", 5)) return bare_piece(name, end + 1);
+    }
+    return NULL;
+}
+
+const char *bare_source_around(const BareSource *s, const char *member, int *line) {
+    for (int back = 0; back <= NEAR; back++) {
+        const char *from = line_at(s, *line - back), *to = from ? from + strcspn(from, back ? "\n" : ";") : NULL;
+        if (!from) continue;
+        for (const char *at = from; (at = bare_find_word(at, member)) != NULL && at < to; at++) {
+            const char *dot = before(s, at);
+            if (!dot || (*dot != '.' && *dot != '>')) continue;
+            *line = line_of(s, at);
+            return call_around(s, dot);
+        }
+    }
+    return NULL;
+}
+
+const char *bare_source_before_dot(const BareSource *s, const char **member, bool assigned, int *line) {
+    static const int order[] = { 0, 1, -1, 2, -2, 3, -3 };
+    for (int i = 0; i < (int)(sizeof order / sizeof order[0]); i++) {
+        const char *from = line_at(s, *line + order[i]);
+        for (const char *p = from; p && *p && *p != '\n'; p++) {
+            const char *close = *p == '.' ? before(s, p) : NULL;
+            if (!close || *close != ')') continue;
+            const char *word = skip(p + 1), *end = word, *open = opening(s, close);
+            while (bare_is_word(*end)) end++;
+            const char *after = skip(end), *last = open ? before(s, open) : NULL, *name = last ? name_until(s, last + 1) : NULL;
+            if (!name || strncmp(name, "bare_", 5) || end == word) continue;
+            if (**member && (strlen(*member) != (size_t)(end - word) || strncmp(*member, word, (size_t)(end - word)))) continue;
+            if (assigned && (*after != '=' || after[1] == '=')) continue;
+            *member = bare_piece(word, end);
+            *line += order[i];
+            return bare_piece(name, last + 1);
+        }
+    }
+    return NULL;
+}
+
+static bool is_condition(const BareSource *s, const char *name, const char *after) {
+    const char *last = before(s, name);
+    if (!strncmp(after, "&&", 2) || !strncmp(after, "||", 2) || *after == '?') return true;
+    if (!last || *last == '!' || *last == '?') return last != NULL;
+    if (*last == '&' || *last == '|') return last > s->text && last[-1] == *last;
+    const char *end = *last == '(' ? before(s, last) : NULL, *word = end ? name_until(s, end + 1) : NULL;
+    return word && ((end + 1 - word == 2 && !strncmp(word, "if", 2)) || (end + 1 - word == 5 && !strncmp(word, "while", 5)));
+}
+
+/* bool save = bare_button("Save"), and not BareState save = ... */
+static bool is_assigned(const BareSource *s, const char *name) {
+    const char *last = before(s, name), *start = last;
+    if (!last || *last != '=') return false;
+    while (start > s->text && !strchr(";{}", start[-1])) start--;
+    const char *state = bare_find_word(start, "BareState");
+    return !state || state > last;
+}
+
+const char *bare_source_whole(const BareSource *s, int line, bool assigned, int *at) {
+    const char *from = line_at(s, line);
+    if (!from) return NULL;
+    for (const char *p = from + *at; *p && *p != '\n'; p++) {
+        if (strncmp(p, "bare_", 5) || (p > s->text && bare_is_word(p[-1]))) continue;
+        const char *end = p;
+        while (bare_is_word(*end)) end++;
+        const char *open = skip(end), *close = *open == '(' ? closing(open) : NULL;
+        bool used = close && *skip(close + 1) != '.' && (assigned ? is_assigned(s, p) : is_condition(s, p, skip(close + 1)));
+        if (!used) { p = end - 1; continue; }
+        *at = (int)(end - from);
+        return bare_piece(p, end);
+    }
+    return NULL;
+}
+
+static const char *in_line(const BareSource *s, const char *word, int line) {
+    const char *from = line_at(s, line), *at = from ? bare_find_word(from, word) : NULL;
+    return at && at < from + strcspn(from, "\n") ? at : NULL;
+}
+
+bool bare_source_says(const BareSource *s, const char *word, int line) { return in_line(s, word, line) != NULL; }
+
+const char *bare_source_after_colons(const BareSource *s, const char *word, int line) {
+    const char *at = in_line(s, word, line);
+    if (!at) return NULL;
+    at = skip(at + strlen(word));
+    if (at[0] != ':' || at[1] != ':') return NULL;
+    const char *end = at = skip(at + 2);
+    while (bare_is_word(*end)) end++;
+    return end > at ? bare_piece(at, end) : NULL;
+}
+
+bool bare_source_makes(const BareSource *s, const char *name) {
+    static const char *const no_type[] = { "return", "else", "do", "case", "goto", "sizeof" };
+    for (const char *at = s->text; (at = bare_find_word(at, name)) != NULL; at++) {
+        const char *open = skip(at + strlen(name)), *close = *open == '(' ? closing(open) : NULL, *last = before(s, at);
+        if (!close || !last || (*last != '*' && !bare_is_word(*last))) continue;
+        const char *after = skip(close + 1), *type = name_until(s, last + 1);
+        bool is_type = *after == '{' || *after == ';';
+        for (size_t i = 0; type && i < sizeof no_type / sizeof no_type[0]; i++) {
+            size_t n = strlen(no_type[i]);
+            if ((size_t)(last + 1 - type) == n && !strncmp(type, no_type[i], n)) is_type = false;
+        }
+        if (is_type) return true;
+    }
+    return false;
+}

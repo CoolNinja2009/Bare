@@ -1,0 +1,2 @@
+assign.c
+assign.c(6): error C2106: '=': left operand must be l-value

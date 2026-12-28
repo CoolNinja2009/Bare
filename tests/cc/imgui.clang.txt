@@ -1,0 +1,4 @@
+imgui.c:6:13: error: use of undeclared identifier 'ImGui'
+    6 |         if (ImGui::Button("Save")) break;
+      |             ^
+1 error generated.

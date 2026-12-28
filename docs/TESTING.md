@@ -127,8 +127,8 @@ sleeps until there is input, so a clock of its own stands still. `bare_every(1)`
 `hint     the app asked for the Enter key, but edit "Name" took it`: a focused field or button gets some keys before the app
 does, so `bare_key_pressed` said false. For Enter in a one-line field use its `.submitted`; a field keeps what it types with; else `bare_focus(0)` after the click.
 
-`hint     only the numbers differ, and the app slept while this waited`: a clock that stands still looks like this, and so does a
-wrong sum. If time should change the number, call `bare_every(1)` in each frame; if not, look at how it is worked out.
+`hint     only the numbers differ`: a wrong sum looks like this, and so does a clock that stands still. Look at how the number is
+worked out first. If time should change it, call `bare_every(1)` in each frame.
 
 `BARE_CAPTURE`, `BARE_RECORD`, `BARE_EVENTS` and the variables that go with them don't reach the app. A note says so. Use `shot`.
 
@@ -158,6 +158,20 @@ that has no `.width`: a row is as large as its content, so there is nothing to g
 control says it too, as a `hint`.
 
 A mark is a hint. Bare can't know that an ellipsis is meant, or that a wallpaper is larger than the window on purpose.
+
+### Hints after a failed build
+
+An app made with `bare_add_app` is compiled through `bare cc`. When the compiler fails, up to three lines follow its own output,
+with the names that `bare.h` really has:
+
+```
+hint     main.c:10: BareTextStyle has no "font_size": use .size. It has: size id style font weight ...
+hint     main.c:12: Bare has no "bare_label": use bare_text(str, ...)
+```
+
+They know mistakes with Bare's names, styles and answers, in the English messages of GCC, Clang and Visual Studio's compiler. No hint
+says nothing about the build. `-DBARE_HINTS=OFF` turns them off. They need CMake 3.25 and a Ninja or Makefiles generator: Visual
+Studio's own has no place for it. For another build system: `bare cc --header path/to/bare.h -- gcc -c main.c`.
 
 ### `bare time`
 

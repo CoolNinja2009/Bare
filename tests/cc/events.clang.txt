@@ -1,0 +1,13 @@
+events.c:6:9: error: call to undeclared function 'bare_event_handler'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+    6 |         bare_event_handler();
+      |         ^
+events.c:8:13: error: use of undeclared identifier 'bare_button_clicked'
+    8 |         if (bare_button_clicked == 1) break;
+      |             ^
+events.c:9:13: error: call to undeclared function 'bare_get_event'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+    9 |         if (bare_get_event() == BARE_EVENT_BUTTON_CLICKED) break;
+      |             ^
+events.c:9:33: error: use of undeclared identifier 'BARE_EVENT_BUTTON_CLICKED'
+    9 |         if (bare_get_event() == BARE_EVENT_BUTTON_CLICKED) break;
+      |                                 ^
+4 errors generated.

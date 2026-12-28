@@ -1,0 +1,3 @@
+condition.c
+condition.c(8): error C2083: struct comparison illegal
+condition.c(9): error C2088: built-in operator '&&' cannot be applied to an operand of type 'BareState'

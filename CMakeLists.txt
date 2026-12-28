@@ -320,7 +320,9 @@ bare_add_shaders(bare_core OUTPUT ${PROJECT_SOURCE_DIR}/shaders/generated/denois
 # is compiled into both. The library has the target name already.
 # ---------------------------------------------------------------------------
 if(BARE_BUILD_CLI)
-    add_executable(bare_cli tools/bare/main.c tools/bare/launch.c tools/bare/report.c tools/bare/time.c tools/bare/spawn_$<IF:$<BOOL:${WIN32}>,win32,posix>.c
+    add_executable(bare_cli tools/bare/main.c tools/bare/launch.c tools/bare/report.c tools/bare/time.c
+                   tools/bare/cc.c tools/bare/advice.c tools/bare/alike.c tools/bare/errors.c tools/bare/names.c tools/bare/source.c
+                   tools/bare/spawn_$<IF:$<BOOL:${WIN32}>,win32,posix>.c
                    src/test/script.c src/test/command.c src/test/element.c src/test/expect.c src/test/read.c
                    src/test/suggest.c src/test/words.c)
     target_include_directories(bare_cli PRIVATE include)

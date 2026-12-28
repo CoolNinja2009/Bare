@@ -1,0 +1,49 @@
+own.c: In function 'main':
+own.c:10:20: error: 'Card' has no member named 'font_size'
+   10 |     Card card = { .font_size = 3 };
+      |                    ^~~~~~~~~
+own.c:13:9: error: 'Card' has no member named 'background'
+   13 |     card.background = 2;
+      |         ^
+own.c:14:16: error: request for member 'clicked' in something not a structure or union
+   14 |     if (count().clicked) card.size = 1;
+      |                ^
+own.c:15:9: error: used struct type value where scalar is required
+   15 |     if (task) card.size = 2;
+      |         ^~~~
+own.c:16:16: error: request for member 'done' in something not a structure or union
+   16 |     first->text.done = true;
+      |                ^
+own.c:17:13: error: lvalue required as left operand of assignment
+   17 |     count() = 4;
+      |             ^
+own.c:18:5: error: implicit declaration of function 'DrawCard' [-Wimplicit-function-declaration]
+   18 |     DrawCard(&card);
+      |     ^~~~~~~~
+own.c:19:17: error: implicit declaration of function 'bare_total'; did you mean 'bare_title'? [-Wimplicit-function-declaration]
+   19 |     card.size = bare_total(&card);
+      |                 ^~~~~~~~~~
+      |                 bare_title
+own.c:20:17: error: 'UNKNOWN_SIZE' undeclared (first use in this function)
+   20 |     card.size = UNKNOWN_SIZE;
+      |                 ^~~~~~~~~~~~
+own.c:20:17: note: each undeclared identifier is reported only once for each function it appears in
+own.c:21:5: error: implicit declaration of function 'bare_paint'; did you mean 'bare_span_'? [-Wimplicit-function-declaration]
+   21 |     bare_paint(&card);
+      |     ^~~~~~~~~~
+      |     bare_span_
+own.c: At top level:
+own.c:24:13: error: conflicting types for 'bare_paint'; have 'void(Card *)' [-Werror]
+   24 | static void bare_paint(Card *card) { card->size = 0; }
+      |             ^~~~~~~~~~
+own.c:24:13: error: static declaration of 'bare_paint' follows non-static declaration
+own.c:21:5: note: previous implicit declaration of 'bare_paint' with type 'void(Card *)'
+   21 |     bare_paint(&card);
+      |     ^~~~~~~~~~
+own.c:25:12: error: static declaration of 'bare_total' follows non-static declaration
+   25 | static int bare_total(Card *card) { return card->size; }
+      |            ^~~~~~~~~~
+own.c:19:17: note: previous implicit declaration of 'bare_total' with type 'int()'
+   19 |     card.size = bare_total(&card);
+      |                 ^~~~~~~~~~
+cc1.exe: all warnings being treated as errors

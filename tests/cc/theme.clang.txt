@@ -1,0 +1,10 @@
+theme.c:6:53: error: no member named 'warning' in 'struct BareTheme'
+    6 |         bare_text("Careful", .color = bare_theme()->warning);
+      |                                                     ^
+theme.c:7:51: error: no member named 'subtitle' in 'struct BareTheme'
+    7 |         bare_text("Hi", .style = &bare_theme()->subtitle);
+      |                                                   ^
+theme.c:8:59: error: no member named 'warning' in 'struct BareTheme'
+    8 |         bare_text("Careful again", .color = bare_theme()->warning);
+      |                                                           ^
+3 errors generated.

@@ -1,0 +1,26 @@
+/* source.h: the app's own source, where the compiler's message isn't enough: which call is it, and is that name the app's own? */
+#pragma once
+#include <stdbool.h>
+
+typedef struct BareSource {
+    const char *text;       /* what is in quotes and in comments is blank */
+} BareSource;
+
+/* path: as the compiler printed it. args: its arguments, as in main; the source is one of them, in case the path is in letters that got
+ * lost on the way. False: it can't be read, and every question below has no answer. */
+bool bare_source_open(BareSource *s, const char *path, char *const *args);
+
+/* These look from the start of a line on, and give the line where they found it in *line. The names are never freed; NULL: none. */
+
+/* The call that .member or ->member stands in: "bare_text" for bare_text("Hi", .size = 20). */
+const char *bare_source_around(const BareSource *s, const char *member, int *line);
+/* The call before a dot: "bare_slider" for bare_slider(&x, 0, 1).changed. *member is that word; if it is "" before, any is right.
+ * assigned: only where a value is put into it. */
+const char *bare_source_before_dot(const BareSource *s, const char **member, bool assigned, int *line);
+/* The next bare_ call on this line with nothing behind its ), and its result is a condition or meets ! && || ?, or, with assigned, is
+ * put into a variable. *at: 0 at first. */
+const char *bare_source_whole(const BareSource *s, int line, bool assigned, int *at);
+bool bare_source_says(const BareSource *s, const char *word, int line);   /* the word is in this line */
+/* What follows a word and "::", as Button in ImGui::Button. */
+const char *bare_source_after_colons(const BareSource *s, const char *word, int line);
+bool bare_source_makes(const BareSource *s, const char *name);   /* it has a function of this name */

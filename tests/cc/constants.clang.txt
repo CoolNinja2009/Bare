@@ -1,0 +1,10 @@
+constants.c:6:27: error: use of undeclared identifier 'BARE_FILL'
+    6 |         bare_row(.width = BARE_FILL, .align = BARE_ALIGN_CENTER, .color = BARE_GRAY) { bare_text("Hi"); }
+      |                           ^
+constants.c:6:47: error: use of undeclared identifier 'BARE_ALIGN_CENTER'
+    6 |         bare_row(.width = BARE_FILL, .align = BARE_ALIGN_CENTER, .color = BARE_GRAY) { bare_text("Hi"); }
+      |                                               ^
+constants.c:6:75: error: use of undeclared identifier 'BARE_GRAY'
+    6 |         bare_row(.width = BARE_FILL, .align = BARE_ALIGN_CENTER, .color = BARE_GRAY) { bare_text("Hi"); }
+      |                                                                           ^
+3 errors generated.

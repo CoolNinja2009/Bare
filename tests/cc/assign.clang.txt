@@ -1,0 +1,4 @@
+assign.c:6:37: error: expression is not assignable
+    6 |         bare_button("Mute").clicked = true;
+      |                                     ^
+1 error generated.

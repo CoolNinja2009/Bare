@@ -1,0 +1,81 @@
+# bare_add_app puts `bare cc` before the compiler, and does so only when it may. A small project of its own, with this build's tool and
+# without the library, is configured and built in each way. Script variables:
+#   ROOT     this copy of Bare
+#   BARE     its tool
+#   OPTIONS  what the project is configured with, a list: the generator and the compiler
+#   CONFIG   Debug, Release, ...
+#   WORK     an empty folder, with a space in its path
+cmake_minimum_required(VERSION 3.24)
+file(REMOVE_RECURSE "${WORK}")
+file(WRITE "${WORK}/good.c" "#include \"bare.h\"\nint main(void) { return 0; }\n")
+file(WRITE "${WORK}/wrong.c" "#include \"bare.h\"\nint main(void) {\n    bare_label(\"Name\");\n}\n")
+file(WRITE "${WORK}/CMakeLists.txt" [[
+cmake_minimum_required(VERSION 3.24)
+project(hints C)
+if(CROSS)
+    set(CMAKE_CROSSCOMPILING TRUE)
+endif()
+add_library(bare INTERFACE)
+target_include_directories(bare INTERFACE "${ROOT}/include")
+if(NOT NO_TOOL)
+    add_executable(bare_cli IMPORTED)
+    set_target_properties(bare_cli PROPERTIES IMPORTED_LOCATION "${BARE}")
+endif()
+include("${ROOT}/cmake/BareApp.cmake")
+bare_add_app(good good.c)
+bare_add_app(wrong wrong.c)
+add_executable(plain EXCLUDE_FROM_ALL wrong.c)
+target_link_libraries(plain PRIVATE bare)
+]])
+set(ENV{LC_ALL} C)
+
+function(build target)
+    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${WORK}/build" --config ${CONFIG} --target ${target} OUTPUT_VARIABLE said ERROR_VARIABLE said
+                    RESULT_VARIABLE code)
+    set(said "${said}" PARENT_SCOPE)
+    set(code "${code}" PARENT_SCOPE)
+endfunction()
+
+# case(NAME HINTS [options...]): HINTS is ON when the failed build must have one.
+function(case name hints)
+    message("== ${name}")
+    file(REMOVE_RECURSE "${WORK}/build")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${WORK}" -B "${WORK}/build" ${OPTIONS} "-DROOT=${ROOT}" "-DBARE=${BARE}" ${ARGN}
+                    OUTPUT_VARIABLE said ERROR_VARIABLE said RESULT_VARIABLE code)
+    if(NOT code EQUAL 0)
+        message(FATAL_ERROR "${name}: it isn't configured\n${said}")
+    endif()
+    build(good)
+    if(NOT code EQUAL 0 OR said MATCHES "hint     ")
+        message(SEND_ERROR "${name}: the good app\n${said}")
+    endif()
+    build(wrong)
+    set(has OFF)
+    if(said MATCHES "\nhint     wrong.c:3: Bare has no \"bare_label\": use bare_text")
+        set(has ON)
+    endif()
+    if(code EQUAL 0 OR NOT has STREQUAL hints OR NOT said MATCHES "bare_label")
+        message(SEND_ERROR "${name}: hints must be ${hints}\n${said}")
+    endif()
+    build(plain)
+    if(said MATCHES "hint     ")
+        message(SEND_ERROR "${name}: a target of add_executable has a hint\n${said}")
+    endif()
+endfunction()
+
+set(can ON)
+if(OPTIONS MATCHES "Visual Studio|Xcode" OR CMAKE_VERSION VERSION_LESS 3.25)
+    set(can OFF)
+endif()
+case("as it is" ${can})
+case("off" OFF -DBARE_HINTS=OFF)
+case("no tool" OFF -DNO_TOOL=ON)
+case("cross compiling" OFF -DCROSS=ON)
+# The user's own launcher stays, between the tool and the compiler. This one only passes the command on.
+case("with a launcher" ${can} "-DCMAKE_C_COMPILER_LAUNCHER=${CMAKE_COMMAND}\\;-E\\;env\\;SEEN=1")
+if(can AND OPTIONS MATCHES "Ninja")
+    execute_process(COMMAND "${CMAKE_COMMAND}" --build "${WORK}/build" --target good --clean-first -v OUTPUT_VARIABLE said)
+    if(NOT said MATCHES " cc --header [^\n]*bare\\.h\"? -- [^\n]*cmake[^\n]* -E env SEEN=1 ")
+        message(SEND_ERROR "the launcher isn't in the chain\n${said}")
+    endif()
+endif()

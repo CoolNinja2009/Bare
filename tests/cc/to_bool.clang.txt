@@ -1,0 +1,4 @@
+to_bool.c:7:14: error: initializing 'bool' with an expression of incompatible type 'BareState' (aka 'struct BareState')
+    7 |         bool save = bare_button("Save");
+      |              ^
+1 error generated.

@@ -1,0 +1,7 @@
+no_address.c:6:37: error: initializing 'const struct BareTextStyle *' with an expression of incompatible type 'const BareTextStyle' (aka 'const struct BareTextStyle'); take the address with &
+    6 |         bare_text("Title", .style = bare_theme()->title);
+      |                                     ^
+no_address.c:7:38: error: initializing 'const struct BareBox *' with an expression of incompatible type 'const BareBox' (aka 'const struct BareBox'); take the address with &
+    7 |         bare_button("Save", .style = bare_theme()->primary);
+      |                                      ^
+2 errors generated.

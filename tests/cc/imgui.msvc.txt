@@ -1,0 +1,3 @@
+imgui.c
+imgui.c(6): error C2065: 'ImGui': undeclared identifier
+imgui.c(6): error C2143: syntax error: missing ')' before ':'

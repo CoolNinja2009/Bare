@@ -70,7 +70,7 @@ src/backend/sdl3/         SDL3 platform + SDL3 GPU renderer
 src/backend/sokol/        (M9)
 src/backend/headless/     no window at all: the platform and renderer that `bare test` runs an app on
 src/test/                 the app's side of `bare test`: script parser, targets, mouse and keys, expect, report
-tools/bare/               the `bare` tool: test, tree, time (starts the app where no window can show)
+tools/bare/               the `bare` tool: test, tree, time (starts the app where no window can show), cc (hints after a failed build)
 shaders/                  bare.glsl (boxes, glyphs, images), glass.glsl (liquid glass); generated/ = compiled blobs;
                           denoise/ = bare_denoise's passes; bare_rt / bare_noise / bare_denoise.glsl for apps' shaders
 cmake/compile_shaders.cmake  the bare_shaders target's script (glslc + shadercross -> generated/bare_shaders.h)

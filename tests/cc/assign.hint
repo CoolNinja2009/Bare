@@ -1,0 +1,1 @@
+hint     assign.c:6: .clicked is an answer, and nobody can set it. Ask for it: if (bare_button(...).clicked) { ... }

@@ -11,6 +11,11 @@
 # An app with bare_rt (ray tracing) is made with add_executable and target_link_libraries(myapp PRIVATE bare_rt).
 #
 # starter/ is a whole app made with it, to copy.
+#
+# When it doesn't build, `bare cc` (tools/bare/cc.c) adds up to three hints to the compiler's messages: which names bare.h has instead.
+# -DBARE_HINTS=OFF: without them. Visual Studio's and Xcode's generators ignore compiler launchers, so there are no hints with those, and
+# none when cross compiling, as the tool is built for the other computer.
+option(BARE_HINTS "Hints from bare.h after a failed build of a bare_add_app" ON)
 
 # Clang warns about much that is only untidy, such as if ((x == 1)), so there the errors are named. Not every version knows all of them.
 set(BARE_APP_ERRORS "")   # not without a value: that would bring back the list of the last configure
@@ -36,11 +41,20 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
 endif()
 set(BARE_APP_ERRORS "${BARE_APP_ERRORS}" CACHE INTERNAL "")   # for a bare_add_app outside of the folder that added Bare
 
-function(bare_add_app name)
-    add_executable(${name} ${ARGN})
-    target_link_libraries(${name} PRIVATE bare)
-    set_target_properties(${name} PROPERTIES C_STANDARD 11)
-    target_compile_definitions(${name} PRIVATE BARE__GNU_FORMATS)   # bare.h: %zu is right in bare_textf with MinGW too
+# Puts `bare cc` before the compiler of an app, and before the user's own launcher (ccache), which goes on seeing the plain command.
+function(bare_app_hints name)
+    # Before 3.25 a launcher can't be a generator expression, and the tool's path is known in no other way with Ninja Multi-Config.
+    if(NOT BARE_HINTS OR NOT TARGET bare_cli OR NOT CMAKE_GENERATOR MATCHES "Ninja|Makefiles" OR CMAKE_CROSSCOMPILING OR CMAKE_VERSION VERSION_LESS 3.25)
+        return()
+    endif()
+    cmake_path(SET header NORMALIZE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../include/bare.h")
+    set(launcher $<TARGET_FILE:bare_cli> cc --header ${header} -- ${CMAKE_C_COMPILER_LAUNCHER})
+    set_target_properties(${name} PROPERTIES C_COMPILER_LAUNCHER "${launcher}")
+    add_dependencies(${name} bare_cli)   # it must be there first. The app isn't compiled again when only the tool is new
+endfunction()
+
+# The compiler's options for an app, into the variable `out`.
+function(bare_app_options out)
     if(MSVC)
         # /utf-8: without it a source with "é" is read in the computer's own code page, and on a Japanese one it may not compile.
         # {8, 16} is an error there anyway. A wrong colour stays a warning: /we4305 would stop .opacity = 0.5 too
@@ -58,5 +72,15 @@ function(bare_add_app name)
                     -Wno-error=format-truncation -Wno-error=format-security
                     -Wno-error=discarded-qualifiers)
     endif()
+    set(${out} "${options}" PARENT_SCOPE)
+endfunction()
+
+function(bare_add_app name)
+    add_executable(${name} ${ARGN})
+    target_link_libraries(${name} PRIVATE bare)
+    set_target_properties(${name} PROPERTIES C_STANDARD 11)
+    target_compile_definitions(${name} PRIVATE BARE__GNU_FORMATS)   # bare.h: %zu is right in bare_textf with MinGW too
+    bare_app_options(options)
     target_compile_options(${name} PRIVATE "$<$<COMPILE_LANGUAGE:C>:${options}>")   # not for an icon's .rc
+    bare_app_hints(${name})
 endfunction()

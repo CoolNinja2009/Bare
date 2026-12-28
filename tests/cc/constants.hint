@@ -1,0 +1,3 @@
+hint     constants.c:6: Bare has no "BARE_FILL": use BARE_GROW
+hint     constants.c:6: Bare has no "BARE_ALIGN_CENTER": use BARE_CENTER
+hint     constants.c:6: Bare has no "BARE_GRAY": use BARE_HEX(rgb) or BARE_RGB(r, g, b)

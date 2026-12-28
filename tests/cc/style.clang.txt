@@ -1,0 +1,7 @@
+style.c:6:37: error: incompatible pointer types initializing 'const struct BareTextStyle *' with an expression of type 'const BareBox *' (aka 'const struct BareBox *') [-Werror,-Wincompatible-pointer-types]
+    6 |         bare_text("Title", .style = &bare_theme()->card);
+      |                                     ^
+style.c:7:38: error: incompatible pointer types initializing 'const struct BareBox *' with an expression of type 'const BareTextStyle *' (aka 'const struct BareTextStyle *') [-Werror,-Wincompatible-pointer-types]
+    7 |         bare_button("Save", .style = &bare_theme()->heading);
+      |                                      ^
+2 errors generated.

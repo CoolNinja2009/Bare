@@ -1,0 +1,5 @@
+constants.c
+constants.c(6): error C2065: 'BARE_FILL': undeclared identifier
+constants.c(6): error C2065: 'BARE_ALIGN_CENTER': undeclared identifier
+constants.c(6): error C2065: 'BARE_GRAY': undeclared identifier
+constants.c(6): warning C4244: 'initializing': conversion from 'int' to 'float', possible loss of data

@@ -1,0 +1,4 @@
+to_bool.c
+to_bool.c(7) : fatal error C1001: Internal compiler error.
+(compiler file 'D:\a\_work\1\s\src\vctools\Compiler\Utc\src\p2\main.cpp', line 258)
+ To work around this problem, try simplifying or changing the program near the locations listed above.

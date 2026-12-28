@@ -41,6 +41,12 @@ void bare_release_stop(void);
 bool bare_may_empty_cache(void);
 bool bare_empty_cache(void);
 
+/* The program argv[from] with the arguments after it, as this process got them and with its own stdin, stdout and stderr, and no more than
+ * that: what it starts lives on (cl's mspdbsrv). Ctrl+C ends both. output: NULL, or a file for stdout and stderr; then stdin is empty.
+ * Returns its exit code, 127 when it couldn't be started; that is said on stderr, but not with an output. *stopped: Ctrl+C or a signal
+ * ended it. */
+int bare_run_rest(int from, char *const *argv, const char *output, bool *stopped);
+
 char **bare_arguments(int *argc, char **argv);        /* main's, in UTF-8; never freed */
 FILE  *bare_open(const char *path, const char *mode);
 bool   bare_is_file(const char *path);

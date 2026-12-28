@@ -309,6 +309,64 @@ BareSpawnResult bare_spawn(const BareSpawn *s) {
     return r;
 }
 
+/* ---- the same command, once more (bare cc) ------------------------------------ */
+
+/* Where argument number `n` starts in this process' own command line, by the rules of CommandLineToArgvW. Passed on from there, every
+ * quote and backslash stays as it was. */
+static wchar_t *raw_argument(int n) {
+    wchar_t *p = GetCommandLineW();
+    bool quoted = false;
+    for (; *p && (quoted || (*p != L' ' && *p != L'\t')); p++) if (*p == L'"') quoted = !quoted;   /* the program: no escapes */
+    for (;; n--) {
+        while (*p == L' ' || *p == L'\t') p++;
+        if (n <= 1 || !*p) return p;
+        size_t slashes = 0;
+        for (quoted = false; *p && (quoted || (*p != L' ' && *p != L'\t')); p++) {
+            if (*p == L'"' && slashes % 2 == 0) {
+                if (quoted && p[1] == L'"') p++;   /* "" within quotes is a quote */
+                else quoted = !quoted;
+            }
+            slashes = *p == L'\\' ? slashes + 1 : 0;
+        }
+    }
+}
+
+static volatile LONG interrupted;
+
+/* The console tells both programs. This one waits for the other, and both are gone soon. */
+static BOOL WINAPI on_interrupt(DWORD kind) {
+    InterlockedExchange(&interrupted, 1);
+    return kind == CTRL_C_EVENT || kind == CTRL_BREAK_EVENT;
+}
+
+int bare_run_rest(int from, char *const *argv, const char *output, bool *stopped) {
+    STARTUPINFOW si = { .cb = sizeof si, .dwFlags = STARTF_USESTDHANDLES };
+    PROCESS_INFORMATION p = { 0 };
+    DWORD code = 127;
+    wchar_t *path = output ? wide(output) : NULL, *line = _wcsdup(raw_argument(from));
+    HANDLE in = output ? open_inherited(L"NUL", GENERIC_READ, OPEN_EXISTING) : NULL;
+    HANDLE out = output ? open_inherited(path, GENERIC_WRITE, CREATE_ALWAYS) : NULL;
+    si.hStdInput = output ? in : GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = output ? out : GetStdHandle(STD_OUTPUT_HANDLE);
+    si.hStdError = output ? out : GetStdHandle(STD_ERROR_HANDLE);
+    HANDLE all[] = { si.hStdInput, si.hStdOutput, si.hStdError };
+    for (int i = 0; i < 3; i++) if (all[i]) SetHandleInformation(all[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    SetConsoleCtrlHandler(on_interrupt, TRUE);
+    if (line && (!output || (in && out)) && CreateProcessW(NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &si, &p)) {
+        WaitForSingleObject(p.hProcess, INFINITE);
+        GetExitCodeProcess(p.hProcess, &code);
+    } else if (!output) {
+        char why[400];
+        explain(why, sizeof why, "", GetLastError());
+        fprintf(stderr, "bare: can't start %s: %s\n", argv[from], why);
+    }
+    SetConsoleCtrlHandler(on_interrupt, FALSE);
+    *stopped = interrupted || code == 0xC000013A;   /* STATUS_CONTROL_C_EXIT */
+    close(p.hThread), close(p.hProcess), close(in), close(out);
+    free(path), free(line);
+    return (int)code;
+}
+
 /* ---- files ------------------------------------------------------------------ */
 
 char **bare_arguments(int *argc, char **argv) {

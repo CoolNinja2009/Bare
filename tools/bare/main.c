@@ -1,9 +1,10 @@
 /* main.c: the bare tool. `bare test` starts an app with nothing on the desktop (src/test/run.h is the app's side) and says how
- * it went. `bare tree` is a test whose last command prints the tree. `bare time` is in time.c.
+ * it went. `bare tree` is a test whose last command prints the tree. `bare time` is in time.c, `bare cc` in cc.c.
  *
  * Exit codes: 0 passed, 1 a check failed or the app ended too early, 2 the test couldn't run or the app crashed, also while closing.
  * Apart from a crash, a report with `done` decides alone. Without `done`, the way the process ended does. */
 #include "launch.h"
+#include "cc.h"
 #include "timing.h"
 #include "../../src/backend/headless/headless.h"
 #include "../../src/test/script.h"
@@ -24,10 +25,12 @@ static const char *const usage =
     "                [--keep-profile] [-- arguments for the app]\n"
     "       bare tree APP [-c COMMANDS] [--all] [the same options]\n"
     "       bare time APP [--cpu | --gpu] [--runs N] [--max MS] [--cold] [the same options]\n"
+    "       bare cc --header PATH/bare.h -- COMPILER ARGUMENTS...\n"
     "\n"
     "Runs a Bare app with nothing on the desktop, uses it as the commands say, and says how it ended.\n"
     "bare tree prints what is in the window, after the commands if there are any. The start of each line is a TARGET.\n"
     "bare time says how long the app takes to its first finished frame, without a window.\n"
+    "bare cc runs a C compiler. When it fails, hints with the names that bare.h has follow. bare_add_app (CMake) uses it by itself.\n"
     "  SCRIPT, -c   a file with a command on each line, or commands with ; between them. Without any the app only starts\n"
     "                 click TARGET, double-click TARGET, right-click TARGET, hover TARGET\n"
     "                 type \"text\" [in TARGET], key ctrl+s\n"
@@ -260,6 +263,7 @@ static int run(int argc, char **argv) {
 
 int main(int argc, char **argv) {
     argv = bare_arguments(&argc, argv);
+    if (argc > 1 && !strcmp(argv[1], "cc")) return bare_cc(argc, argv);   /* before the console is changed: the compiler prints there */
 #ifdef _WIN32
     UINT before = GetConsoleOutputCP();   /* the console keeps it after the tool, so it goes back */
     SetConsoleOutputCP(CP_UTF8);

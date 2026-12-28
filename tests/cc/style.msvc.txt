@@ -1,0 +1,3 @@
+style.c
+style.c(6): error C4133: 'initializing': incompatible types - from 'const BareBox *' to 'const BareTextStyle *'
+style.c(7): error C4133: 'initializing': incompatible types - from 'const BareTextStyle *' to 'const BareBox *'
