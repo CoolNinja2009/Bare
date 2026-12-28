@@ -701,6 +701,29 @@ static void draw_image(BareSoft *s, const BareImageCmd *im, Area c) {
     int x0 = SDL_max(c.x0, (int)floorf(im->rect.x - 1)), x1 = SDL_min(c.x1, (int)ceilf(im->rect.x + im->rect.w + 1));
     int y0 = SDL_max(c.y0, (int)floorf(im->rect.y - 1)), y1 = SDL_min(c.y1, (int)ceilf(im->rect.y + im->rect.h + 1));
     float ku = im->uv.w * (float)t->w / SDL_max(im->rect.w, 1), kv = im->uv.h * (float)t->h / SDL_max(im->rect.h, 1);
+    /* Pixel for pixel, as most pictures that an app draws itself: the same result as below, without sampling. */
+    int left = (int)im->rect.x, top = (int)im->rect.y;
+    float su = im->uv.x * (float)t->w, sv = im->uv.y * (float)t->h;
+    int us = (int)(su + 0.5f), vs = (int)(sv + 0.5f), iw = (int)im->rect.w, ih = (int)im->rect.h;
+    bool square = im->radius[0] <= 0 && im->radius[1] <= 0 && im->radius[2] <= 0 && im->radius[3] <= 0;
+    if (!mark && square && (float)left == im->rect.x && (float)top == im->rect.y && (float)iw == im->rect.w && (float)ih == im->rect.h &&
+        fabsf(ku - 1) < 1e-5f && fabsf(kv - 1) < 1e-5f && fabsf(su - (float)us) < 1e-3f && fabsf(sv - (float)vs) < 1e-3f &&
+        us >= 0 && vs >= 0 && us + iw <= t->w && vs + ih <= t->h && im->tint.r == 1 && im->tint.g == 1 && im->tint.b == 1 && im->tint.a == 1) {
+        x0 = SDL_max(c.x0, left), x1 = SDL_min(c.x1, left + iw);
+        y0 = SDL_max(c.y0, top), y1 = SDL_min(c.y1, top + ih);
+        for (int y = y0; y < y1; y++) {
+            const uint8_t *p = t->px + ((size_t)(vs + y - top) * (size_t)t->w + (size_t)(us + x0 - left)) * 4;
+            uint32_t *row = s->fb + (size_t)y * (size_t)s->w;
+            for (int x = x0; x < x1; x++, p += 4) {
+                if (p[3] == 255) row[x] = 0xFF000000u | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+                else if (p[3]) {
+                    float al = (float)p[3] / 255, m = al / 255;
+                    blend1(row + x, (Col){ (float)p[0] * m, (float)p[1] * m, (float)p[2] * m, al });
+                }
+            }
+        }
+        return;
+    }
     for (int y = y0; y < y1; y++) {
         float v = im->uv.y * (float)t->h + ((float)y + 0.5f - im->rect.y) * kv - 0.5f, fv = floorf(v), b = v - fv;
         uint32_t *row = s->fb + (size_t)y * (size_t)s->w;

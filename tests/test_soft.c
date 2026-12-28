@@ -251,6 +251,42 @@ TEST(a_canvas_wants_the_gpu) {
     for (int i = 0; i < 6; i++) { op.kind = is[i].kind; CHECK(bare__soft_wants_gpu(&l) == is[i].wants); }
 }
 
+/* A picture that isn't scaled is copied. A corner too small to see takes the general way: both must give the same pixels. */
+TEST(unscaled_pictures_are_copied) {
+    enum { IW = 23, IH = 34, W = 90, H = 77 };
+    static uint8_t px[IW * IH * 4];
+    unsigned seed = 7;
+    for (int i = 0; i < IW * IH * 4; i++) seed = seed * 1103515245u + 12345u, px[i] = (uint8_t)(seed >> 16);
+    for (int i = 0; i < IW * IH; i++) if (i % 3) px[i * 4 + 3] = i % 3 == 1 ? 255 : 0;    /* solid, empty and between */
+    static const struct { float x, y; BareRect uv; } at[] = {
+        { 10, 20, { 0, 0, 1, 1 } }, { -7, -9, { 0, 0, 1, 1 } }, { 80, 60, { 0, 0, 1, 1 } }, { 30, 31, { 0, 0.5f, 1, 0.5f } }, { 10.5f, 20, { 0, 0, 1, 1 } },
+    };
+    static uint32_t general[W * H];
+    for (int nearest = 0; nearest < 2; nearest++) {
+        BareSoft *s = bare__soft_new();
+        CHECK(s);
+        BareGpuOp ops[2] = { image_op(BARE_GPU_IMAGE_CREATE, 5, NULL), image_op(BARE_GPU_IMAGE_UPLOAD, 5, px) };
+        for (int i = 0; i < 2; i++) ops[i].as.image.width = IW, ops[i].as.image.height = IH, ops[i].as.image.nearest = nearest;
+        for (int i = 0; i < 5; i++) {
+            BareDrawCmd c[2] = { rect(0, 0, W, H, (BareColorF){ 0.2f, 0.7f, 0.4f, 1 }), image(5, at[i].x, at[i].y, IW, IH * at[i].uv.h) };
+            c[1].as.image.uv = at[i].uv;
+            for (int k = 0; k < 4; k++) c[1].as.image.radius[k] = 1e-6f;
+            BareDrawList l = list(c, 2, W, H);
+            if (!i) l.ops = ops, l.op_count = 2;
+            const uint32_t *p = bare__soft_frame(s, &l);
+            CHECK(p);
+            memcpy(general, p, sizeof general);
+            l.op_count = 0;
+            for (int k = 0; k < 4; k++) c[1].as.image.radius[k] = 0;
+            p = bare__soft_frame(s, &l);
+            CHECK(p && !memcmp(general, p, sizeof general));
+            int x = (int)at[i].x + 4, y = (int)at[i].y + 11;
+            if (!i) CHECK(p[y * W + x] != p[0]);        /* and it is there: pixel 257 of the picture, a see-through one or not */
+        }
+        bare__soft_free(s);
+    }
+}
+
 int main(void) {
     RUN(rects_have_their_pixels);
     RUN(glass_changes_only_its_own_area);
@@ -260,5 +296,6 @@ int main(void) {
     RUN(adopted_pictures_draw_and_go_back);
     RUN(a_canvas_is_empty_or_marked);
     RUN(a_canvas_wants_the_gpu);
+    RUN(unscaled_pictures_are_copied);
     return test_report();
 }
