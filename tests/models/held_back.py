@@ -7,6 +7,9 @@ These six are of 2026-12-28. They took the place of those that are in used_tasks
 checks, as long a solution. Who wrote them had read the guide, and wrote no word of it. Whoever maintains it was told their numbers only.
 Once they are measured they are used up too: move them, and let somebody else write new ones.
 
+One of them has a clock. The app that takes the time from time() and wakes itself is right for a user, but fails, as the clock of `bare test` is a
+virtual one. If a model writes that, say so beside the number. The countdown of the used ones has the same trap.
+
 TASKS: (name, text, script, solutions, broken), as open_tasks.py describes them."""
 
 TASKS = [
@@ -34,16 +37,18 @@ expect edit "Amount" value "200"
 click button "Deposit"
 expect text "Balance: 350"
 expect text "Not enough money" gone
-type "350" in edit "Amount"
+type "351" in edit "Amount"
+click button "Withdraw"
+expect text "Not enough money"
+click edit "Amount"
+key shortcut+a
+type "350"
 click button "Withdraw"
 expect text "Balance: 0"
+expect text "Not enough money" gone
 expect text "Movements: 3"
 click button "Deposit"
 expect text "Movements: 3"
-type "1" in edit "Amount"
-click button "Withdraw"
-expect text "Not enough money"
-expect text "Balance: 0"
 """,
 [r'''#include "bare.h"
 #include <stdlib.h>
@@ -162,6 +167,8 @@ int main(void) {
 '''],
 [("the message stays after a deposit", ("refused = balance + change < 0;", "if (balance + change < 0) refused = true;"),
   ("if (!refused) {", "if (balance + change >= 0) {")),
+ ("the message stays after a withdrawal", ("refused = balance + change < 0;", "if (balance + change < 0) refused = true;\n                else if (change > 0) refused = false;"),
+  ("if (!refused) {", "if (balance + change >= 0) {")),
  ("the last of the money can't be taken out", ("balance + change < 0", "balance + change <= 0")),
  ("the balance goes below 0", ("if (!refused) {", "{")),
  ("a click counts, whether it works or not", ("                    movements++;\n", ""), ("            if (change) {\n", "            if (change) {\n                movements++;\n")),
@@ -191,6 +198,11 @@ click button "Unlock"
 expect text "Open"
 expect text "Locked" gone
 expect button "Unlock" gone
+expect edit "PIN" gone
+click button "Lock"
+type "2580" in edit "PIN"
+click button "Unlock"
+expect text "Open"
 click button "Lock"
 expect text "Locked"
 expect text "Tries left: 3"
@@ -207,6 +219,7 @@ click button "Unlock"
 expect text "Blocked"
 expect text "Locked" gone
 expect button "Unlock" gone
+expect edit "PIN" gone
 """,
 [r'''#include "bare.h"
 #include <string.h>
@@ -319,6 +332,9 @@ int main(void) {
 '''],
 [("the tries aren't given back", ("tries = open ? 3 : tries - 1;", "if (!open) tries--;")),
  ("the field isn't emptied", ("                    pin[0] = 0;\n", "")),
+ ("the field keeps the right PIN", ("                    pin[0] = 0;\n", "                    if (!open) pin[0] = 0;\n")),
+ ("the field is always there", ('                bare_input(pin, sizeof pin, .label = "PIN", .width = 120);\n', ""),
+  ("            if (open) {\n", '            bare_input(pin, sizeof pin, .label = "PIN", .width = 120);\n            if (open) {\n')),
  ("a right PIN uses up a try", ("tries = open ? 3 : tries - 1;", "tries--;")),
  ("any PIN opens it", ('strcmp(pin, "2580") == 0', 'strcmp(pin, "2580")')),
  ("it is never blocked", ('tries > 0 ? "Locked" : "Blocked"', '"Locked"'), ("else if (tries > 0) {", "else {")),
@@ -340,6 +356,7 @@ the full eight seconds again.""",
 type "Hello" in edit "Message"
 click button "Send"
 expect text "Sending: Hello"
+expect edit "Message" value ""
 expect button "Send" disabled
 wait 4
 click button "Cancel"
@@ -378,7 +395,7 @@ expect edit "Message" value ""
 expect button "Send" enabled
 type "Bye" in edit "Message"
 click button "Send"
-expect text "Sending: Bye"
+expect edit "Message" value ""
 wait 5
 expect text "Sent: Bye"
 expect text "Sent: Hello"
@@ -548,6 +565,8 @@ int main(void) {
   ("left = 8;", "left = 8;\n                end = bare_time() + 8;")),
  ("it counts frames", ("bare_every(1) && --left", "--left")),
  ("it is sent at once", ("left = 8;", "left = 8;\n                strcpy(sent[count++], waiting);"), ("&& count < 50) strcpy(sent[count++], waiting);", "&& count < 50) { }")),
+ ("the field is emptied only when it was sent", ("                message[0] = 0;\n", ""),
+  ("strcpy(sent[count++], waiting);", "{\n            strcpy(sent[count++], waiting);\n            message[0] = 0;\n        }")),
  ("Cancel only hides it", ("int count = 0, left = 0;", "int count = 0, left = 0;\n    bool hidden = false;"),
   ("left = 8;", "left = 8;\n                hidden = false;"), ("            if (left > 0) {", "            if (left > 0 && !hidden) {"),
   ("                    left = 0;", "                    hidden = true;")),
@@ -709,6 +728,7 @@ click button "Next"
 expect text "Page 3 of 5"
 click button "Set bookmark"
 expect text "Bookmark: page 3"
+expect button "Set bookmark" enabled
 expect button "Go to bookmark" disabled
 click button "Next"
 click button "Next"
@@ -825,6 +845,7 @@ int main(void) {
   ('bookmark ? bare_fmt("Bookmark: page %d", bookmark)', 'marked ? bare_fmt("Bookmark: page %d", page)'),
   ("bookmark = page;", "{ bookmark = page; marked = true; }")),
  ("the bookmark can't be moved", ('"Set bookmark").clicked)', '"Set bookmark").clicked && !bookmark)')),
+ ("Set bookmark is disabled on its page", ('"Set bookmark")', '"Set bookmark", .disabled = bookmark == page)')),
  ("the bookmark is gone once it was used", (".clicked) page = bookmark;", ".clicked) { page = bookmark; bookmark = 0; }")),
  ("Go to bookmark is enabled on its page", ("bookmark == 0 || bookmark == page", "bookmark == 0")),
  ("the last page is never reached", (".disabled = page == 5", ".disabled = page == 4")),
@@ -835,7 +856,7 @@ int main(void) {
 ("books", """Lending books. There are three books: Dune, Emma and Ulysses. Each has a text that says where it is, "Dune: here", "Emma: here" and
 "Ulysses: here" at the start, and one button at a time. While a book is here, that is "Borrow Dune", "Borrow Emma" or
 "Borrow Ulysses". A click on it lends the book: then the text is "Dune: lent", and the button "Return Dune" is there instead of
-"Borrow Dune". A click on "Return Dune" brings the book back. The other two do the same, with their own names.
+"Borrow Dune". A click on "Return Dune" brings the book back. The other two do the same, with "Return Emma" and "Return Ulysses".
 No more than two books can be lent at once. While two are lent, the "Borrow" button of the third one is disabled.
 A text says how many are lent, "Lent: 0 of 2" at the start.
 A button "Return all" brings back all that are lent. It is disabled while none is.""",
@@ -865,6 +886,14 @@ expect text "Lent: 0 of 2"
 expect button "Return all" disabled
 click button "Borrow Dune"
 expect text "Lent: 1 of 2"
+click button "Borrow Emma"
+expect button "Borrow Ulysses" disabled
+click button "Return Emma"
+expect text "Emma: here"
+expect text "Dune: lent"
+click button "Borrow Ulysses"
+click button "Return Ulysses"
+expect text "Ulysses: here"
 """,
 [r'''#include "bare.h"
 
@@ -964,6 +993,8 @@ int main(void) {
 }
 '''],
 [("a third book can be lent", (", .disabled = count == 2)", ")")),
+ ("the third button has no limit", (".disabled = count == 2)", ".disabled = count == 2 && i < 2)")),
+ ("each Return brings back the first one", (".clicked) lent[i] = false;", ".clicked) lent[0] = false;")),
  ("all three are one", ("int count = lent[0] + lent[1] + lent[2];", "int count = lent[0];"), ("lent[i] = true;", "lent[0] = lent[1] = lent[2] = true;")),
  ("the count only grows", ("        int count = lent[0] + lent[1] + lent[2];\n", ""), ("    bare_window(480", "    int count = 0;\n    bare_window(480"),
   ("lent[i] = true;", "{ lent[i] = true; count++; }")),
