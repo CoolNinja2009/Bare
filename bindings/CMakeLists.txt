@@ -40,8 +40,12 @@ function(bare_python_test name file)
     endif()
     add_test(NAME ${name} COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/${file})
     set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120
-        ENVIRONMENT "BARE_LIBRARY=$<TARGET_FILE:bare_shared>;BARE_ABI=$<TARGET_FILE:bare_abi>;PYTHONDONTWRITEBYTECODE=1;PYTHONIOENCODING=utf-8")
+        ENVIRONMENT "BARE_LIBRARY=$<TARGET_FILE:bare_shared>;BARE_ABI=$<TARGET_FILE:bare_abi>;PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/python;PYTHONDONTWRITEBYTECODE=1;PYTHONIOENCODING=utf-8")
 endfunction()
 
 bare_python_test(bindings_generator tests/test_generator.py)
 bare_python_test(bindings_exports tests/test_exports.py)
+
+foreach(name abi lib)
+    bare_python_test(python_${name} python/tests/test_${name}.py)
+endforeach()

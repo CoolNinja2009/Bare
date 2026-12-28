@@ -11,10 +11,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bindings"))
 
-from generator import abi, exports     # noqa: E402
+from generator import abi, exports, python     # noqa: E402
 from generator.model import parse      # noqa: E402
 
-WRITERS = [exports.write, abi.write]      # each: Model -> {path under bindings/: text}
+WRITERS = [exports.write, abi.write, python.write]      # each: Model -> {path under bindings/: text}
 
 
 def main(args):
