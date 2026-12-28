@@ -162,6 +162,7 @@ second launch on, Bare shows the app's last frame ~50 ms after launch while the 
 live UI without a flash. These were timed by screen grabs; the benchmark's startup run hasn't been redone yet.
 
 - How to use it: [docs/GUIDE.md](docs/GUIDE.md)
+- For AI agents that write apps with Bare: [the guide for agents](agents%20please%20read%20this%20file%20and%20do%20what%20it%20tells.md)
 - How it works: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ## Build (Windows)

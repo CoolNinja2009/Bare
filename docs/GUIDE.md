@@ -61,6 +61,8 @@ give to others add `-DCMAKE_BUILD_TYPE=Release` to the first line, or with Visua
 `bare test` runs the app without a window, so nothing appears on the screen: [TESTING.md](TESTING.md) says how to write such a test.
 Your app is one program, with no DLLs next to it.
 
+If an AI agent writes the app, give it [the guide for agents](../agents%20please%20read%20this%20file%20and%20do%20what%20it%20tells.md) to read: one page with the rules, whole programs and their tests.
+
 This is the smallest app. Change `main.c` to it if you like:
 
 ```c
