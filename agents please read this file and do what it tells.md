@@ -103,9 +103,9 @@ expect text "Count: 0"
 3. **Never leave the `{ }` of a row, column or stack with `return`, `break`, `continue` or `goto`.** Set a variable, and use it after the `}`.
 4. **A text with a number in it is `bare_text(bare_fmt("Total: %d", n), .size = 20)`.** Without `bare_fmt` the window shows the characters `%d`. It works for labels too. Its text is gone in the next frame: what you want to keep, `snprintf` into a `char` array declared before the loop.
 5. **Know what each call returns.** `.clicked` is a field of what a button or a list item returns, `.submitted` and `.changed` of what an input returns. `bare_checkbox` and `bare_slider` return a `bool` themselves: `if (bare_checkbox("Wrap", &wrap))`. They already changed the variable.
-6. **Enter in a field is `.submitted`.** (With `.multiline` it is a new line, and `.submitted` stays false.) A button beside the field needs the same action: let both set one `bool`, and act on that. Give each of them a statement of its own. After `||` or `&&` a call can be skipped, and its element disappears.
-7. **The app sleeps. What changes with time needs `bare_every(1)`,** called in each frame. More often: `bare_every(0.1f)`. `time()` alone doesn't wake it.
-8. **0 means "the default".** For a real zero write `BARE_ZERO`: `.opacity = BARE_ZERO`.
+6. **Enter in a field is `.submitted` of that input.** `bare_key_pressed(BARE_KEY_ENTER)` stays false, as the field takes the key. (With `.multiline` Enter is a new line.) A button beside the field needs the same action: let both set one `bool`, and act on that. Give each of them a statement of its own. After `||` or `&&` a call can be skipped, and its element disappears.
+7. **A clock, a timer or a countdown needs `bare_every(1)`,** called in each frame: `if (running && bare_every(1)) seconds++;`. Without input the app sleeps, so a time that you compute with `time()` stands still on the screen. More often: `bare_every(0.1f)`.
+8. **`.width = BARE_GROW` needs a parent with a `.width`.** Give the row around a slider or an input `.width = BARE_GROW` too. Without it the slider is 18 pixels wide and can't be moved. The same is true for `.height`.
 9. **An item of a list that can change needs an id with a number of its own:** `.id = BARE_IDI("task", task.id)`. Not its place in the list: that changes when another item is deleted.
 10. **Give every control a name of its own.** A slider needs `.label = "Volume"`. Buttons with the same text need different labels: `bare_button("Delete", .label = bare_fmt("Delete %s", name))`.
 11. **Load images, fonts and sounds once, before the loop** and after `bare_window`: `BareImage photo = bare_image_load("photo.png");` The path starts in the folder where the app is started.
@@ -545,7 +545,8 @@ In the loop, after `int removed = -1;`: `for (int i = 0; i < count; i++) if (tas
 - **box:** `.id .style .label .width .height .min_width .max_width .min_height .max_height .gap .padding .pad .align .justify .scroll .clip .position .anchor .x .y .color .text_color .border .border_color .radius .shadow .opacity .scale .offset .image .glass .hover .press .cursor .disabled .animate .animate_layout`
 - **text:** `.id .style .size .weight .italic .color .background .align .font .line_height .nowrap .ellipsis .max_lines .underline .strike .opacity .animate`
 - **input:** `.id .width .height .placeholder .label .multiline .lines .password .read_only .disabled .size`. Give each a `.width`, such as `BARE_GROW`: without it, it is only as wide as its text.
-- **Sizes** are pixels, `BARE_GROW` (the free space) or `BARE_PERCENT(50)`. Left out: as large as the content. A `BARE_GROW` in a parent that is as large as its content gets no room beyond that content: give the parent a size too, up to the outermost column.
+- **Sizes** are pixels, `BARE_GROW` (the free space of the parent) or `BARE_PERCENT(50)`. Left out: as large as the content. See rule 8.
+- **0 means "the default"** in every field. For a real zero write `BARE_ZERO`: `.opacity = BARE_ZERO`.
 - **`.align`** is across, **`.justify`** along the row or column: `BARE_START`, `BARE_CENTER`, `BARE_END`. Only `.justify`: `BARE_SPACE_BETWEEN`.
 - **Colors:** `BARE_HEX(0x2878FF)`, `BARE_RGB(40, 120, 255)`, `BARE_RGBA(0, 0, 0, 150)`, `bare_theme()->accent` (also `background surface text muted border`). In a `static` write `{ 40, 120, 255, 255 }`.
 - **Theme styles:** `panel card button primary row input` for boxes, `title heading body caption` for texts: `.style = &bare_theme()->card`.
@@ -559,6 +560,7 @@ Read the first message only, repair it, and build again. A warning is a mistake 
 | `'BareTextStyle' has no member named 'padding'`; `'padding': is not a member of 'BareTextStyle'`; `field designator 'padding' does not refer to any field in type 'BareTextStyle'` | that call has no such field: see section 7. For a text, put a row around it |
 | `request for member 'clicked' in something not a structure or union`; `left of '.clicked' must have struct/union type`; `member reference base type 'bool' is not a structure or union` | a checkbox and a slider return a `bool`: leave out `.clicked` |
 | `used struct type value where scalar is required`; `struct comparison illegal`; `statement requires expression of scalar type`; or `incompatible types when initializing type '_Bool' using type 'BareState'`; `Internal compiler error`; `initializing 'bool' with an expression of incompatible type 'BareState'` | add `.clicked` to the button, `.submitted` or `.changed` to the input |
+| `lvalue required as left operand of assignment`; `left operand must be l-value`; `expression is not assignable` | `.clicked` is an answer, you can't set it: `if (bare_button("Save").clicked) save();` |
 | `expected expression before 'for'`; `syntax error: 'for'`; `expected expression` | a row returns nothing: use `bare_this().clicked` in its `{ }` |
 | `expected ';' before '{' token`; `missing ';' before '{'`; `expected ';' after expression` | a box, button or text has no `{ }`: use `bare_row` or `bare_column` |
 | `implicit declaration of function 'EndDrawing'`; `'EndDrawing' undefined`; `call to undeclared function 'EndDrawing'` | there is no such call: leave it out, or find the right one in section 7 |
@@ -574,7 +576,7 @@ Read the first message only, repair it, and build again. A warning is a mistake 
 | `2 elements match, and it must be one` | rule 10, or say where it is: `click button "Delete" in #task[2]` |
 | `! no name: give it .label` | rule 10 |
 | `no element matches`, with `near` or `instead` below it | use the name that stands there. If it is `text`, but in a button: `button "Save"` |
-| `it has no size`; a list doesn't scroll | give it, and each parent, a size: see Sizes above |
+| `it has no size`; a list doesn't scroll; a slider can't be moved | rule 8: give each parent a size too |
 | the first Escape does nothing; Enter or Space presses a button again | a clicked button keeps the focus and takes these keys: `bare_focus(0)` after the click, as in `dialog.c` |
 
 ## 9. What you may not expect
@@ -582,7 +584,6 @@ Read the first message only, repair it, and build again. A warning is a mistake 
 - **Glass:** `.glass = BARE_GLASS` or `BARE_GLASS_FROSTED` on a box bends what is behind it. Put it after a picture, in a `bare_stack`.
 - **Pictures of a gallery:** `.image = bare_picture(path, .width = 480, .height = 270)`, called in each frame. It loads in the background.
 - **Text fields** have undo, copy, paste, selection and all the usual keys already.
-- **An idle app needs no CPU.** `./build/bin/bare time build/bin/myapp` measures the start.
 
 ## 10. More pages
 - [docs/agents/programs.md](docs/agents/programs.md): four more programs. Data from a thread, opening and saving a file, dragging to sort, a dashboard.
