@@ -3,10 +3,29 @@
 #   bare_add_app(myapp main.c other.c)
 #
 # It is add_executable and target_link_libraries(myapp PRIVATE bare), which work as well, in C11, plus this: warnings that mean a
-# bug are errors, such as .color = 0xFF0000 (it is BARE_HEX(0xFF0000)), .padding = {8, 16} (.pad has four sides) and "%d" for a
-# float. No -Wall: an unused variable doesn't stop a build. Only this app is held to it, never the rest of a project.
+# bug are errors, such as .color = 0xFF0000 (it is BARE_HEX(0xFF0000)), .padding = {8, 16} (.pad has four sides), "%d" for a float
+# in bare_fmt, and a function that forgets its return. An unused variable doesn't stop a build. Only this app is held to it, never the
+# rest of a project. Visual Studio's compiler sees less: it only warns about the colour, and checks no format of bare_fmt and
+# bare_textf (it does check printf's).
+#
+# An app with bare_rt (ray tracing) is made with add_executable and target_link_libraries(myapp PRIVATE bare_rt).
 #
 # starter/ is a whole app made with it, to copy.
+
+# Clang warns about much that is only untidy, such as if ((x == 1)), so there the errors are named. Not every version knows all of them.
+set(BARE_APP_ERRORS)
+if(CMAKE_C_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
+    include(CheckCCompilerFlag)
+    foreach(name constant-conversion excess-initializers format return-type incompatible-pointer-types int-conversion
+                 implicit-function-declaration)
+        string(MAKE_C_IDENTIFIER "BARE_KNOWS_${name}" knows)
+        check_c_compiler_flag(-Werror=${name} ${knows})
+        if(${knows})
+            list(APPEND BARE_APP_ERRORS -Werror=${name})
+        endif()
+    endforeach()
+endif()
+set(BARE_APP_ERRORS "${BARE_APP_ERRORS}" CACHE INTERNAL "")   # for a bare_add_app outside of the folder that added Bare
 
 function(bare_add_app name)
     add_executable(${name} ${ARGN})
@@ -16,16 +35,16 @@ function(bare_add_app name)
     if(MSVC)
         # {8, 16} is an error there anyway. A wrong colour stays a warning: /we4305 would stop .opacity = 0.5 too
         set(options /W3 /we4133 /we4477 /we4013 /we4715)
-    else()
-        # GCC's warning about {8, 16} has no name, so it can't be picked out: all that are on without -Wall count
-        set(options -Werror -Wformat -Wreturn-type -Wno-error=deprecated-declarations
-            -Wno-error=unused-result)            # Linux has it for fgets, system and others in a Release build
-        if(CMAKE_C_COMPILER_ID STREQUAL "GNU")   # snprintf that cuts a long text off is no bug
-            list(APPEND options -Wno-error=format-truncation)
-        endif()
+    elseif(CMAKE_C_COMPILER_ID MATCHES "Clang")
+        set(options ${BARE_APP_ERRORS})
         if(BARE_KNOWS_C2Y)
             list(APPEND options -Wno-c2y-extensions)
         endif()
+    else()
+        # GCC's warning about {8, 16} has no name, so it can't be picked out: all that are on without -Wall count. The exceptions:
+        # Linux has unused-result for fgets, system and others in a Release build, and snprintf that cuts a long text off is no bug
+        set(options -Werror -Wformat -Wreturn-type -Wno-error=deprecated-declarations -Wno-error=unused-result
+                    -Wno-error=format-truncation)
     endif()
     target_compile_options(${name} PRIVATE "$<$<COMPILE_LANGUAGE:C>:${options}>")   # not for an icon's .rc
 endfunction()

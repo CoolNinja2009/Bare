@@ -1,7 +1,10 @@
 cmake_minimum_required(VERSION 3.24)
 
 # Where Bare is: -DBARE_DIR=... or the environment variable BARE_DIR. It is remembered in build/.
-set(BARE_DIR "$ENV{BARE_DIR}" CACHE PATH "Your copy of Bare")
+if(NOT BARE_DIR)
+    set(BARE_DIR "$ENV{BARE_DIR}" CACHE UNINITIALIZED "")
+endif()
+set(BARE_DIR "" CACHE PATH "Your copy of Bare")   # makes a relative path absolute, from where cmake was started
 if(NOT EXISTS "${BARE_DIR}/include/bare.h")
     unset(BARE_DIR CACHE)
     message(FATAL_ERROR " Set BARE_DIR to your copy of Bare: cmake -S . -B build -DBARE_DIR=/path/to/Bare")

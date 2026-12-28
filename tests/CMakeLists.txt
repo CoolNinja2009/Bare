@@ -701,9 +701,9 @@ expect #rows contains "Row 3"
 
     # bare_add_app: what must not build, and what must. They are built in this folder, so one after the other. A failed build alone would
     # prove little: the error has to be in that file.
-    set(wrong wrong_padding)
-    if(NOT MSVC)   # there a wrong colour is a warning: the option that makes it an error stops .opacity = 0.5 too
-        list(APPEND wrong wrong_color)
+    set(wrong wrong_padding wrong_return)
+    if(NOT MSVC)   # it only warns about the colour (the option for an error stops .opacity = 0.5 too), and checks no format of bare_fmt
+        list(APPEND wrong wrong_color wrong_format)
     endif()
     foreach(name IN LISTS wrong ITEMS slips)
         bare_add_app(app_${name} apps/${name}.c)
@@ -743,13 +743,15 @@ expect #rows contains "Row 3"
     endif()
     string(REPLACE ";" "\\;" same "${same}")
     set(starter ${CMAKE_COMMAND} -DSTARTER=${PROJECT_SOURCE_DIR}/starter "-DOPTIONS=${same}")
-    add_test(NAME starter COMMAND ${starter} -DBARE_DIR=${PROJECT_SOURCE_DIR} -DCONFIG=$<CONFIG>
+    add_test(NAME starter COMMAND ${starter} -DBARE_SOURCE=${PROJECT_SOURCE_DIR} -DCONFIG=$<CONFIG>
              "-DWORK=${PROJECT_BINARY_DIR}/starter test/my app" -P ${CMAKE_CURRENT_SOURCE_DIR}/starter.cmake)
     set_tests_properties(starter PROPERTIES LABELS slow PROCESSORS 4 TIMEOUT 900
                          ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;UseMultiToolTask=true")   # the last one is MSBuild's: SDL's files at the same time
     add_test(NAME starter_without_bare COMMAND ${starter} -DLOST=ON "-DWORK=${PROJECT_BINARY_DIR}/starter test/lost"
              -P ${CMAKE_CURRENT_SOURCE_DIR}/starter.cmake)
-    set_tests_properties(starter_without_bare PROPERTIES TIMEOUT 60)
+    add_test(NAME starter_finds_bare COMMAND ${starter} -DFIND=ON "-DWORK=${PROJECT_BINARY_DIR}/starter test/find/app"
+             -P ${CMAKE_CURRENT_SOURCE_DIR}/starter.cmake)
+    set_tests_properties(starter_without_bare starter_finds_bare PROPERTIES TIMEOUT 120)
 
     include(${CMAKE_CURRENT_SOURCE_DIR}/desk.cmake)
     include(${CMAKE_CURRENT_SOURCE_DIR}/gpu.cmake)

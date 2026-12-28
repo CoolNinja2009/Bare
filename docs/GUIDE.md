@@ -77,7 +77,8 @@ int main(void) {
 
 **Your own CMakeLists.txt.** `bare_add_app(myapp main.c other.c)` makes the app and links Bare. It also stops the build where
 the compiler sees a mistake that would only look wrong on the screen, such as `.color = 0xFF0000` in place of
-`BARE_HEX(0xFF0000)`, or `.padding = {8, 16}` in place of `.pad = {8, 16, 8, 16}`. (Visual Studio only warns about the colour.)
+`BARE_HEX(0xFF0000)`, `.padding = {8, 16}` in place of `.pad = {8, 16, 8, 16}`, or `%d` for a `float` in `bare_fmt`. (Visual
+Studio only warns about the colour, and doesn't check the formats of `bare_fmt` and `bare_textf`.)
 The plain CMake way does the same without those checks:
 
 ```cmake

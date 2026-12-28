@@ -8,10 +8,14 @@ __attribute__((warn_unused_result))   /* as fgets and system have it on Linux in
 #endif
 static int answer(void) { return 42; }
 
+typedef enum Page { PAGE_HOME, PAGE_NEWS, PAGE_HELP } Page;
+
 int main(void) {
+    Page page = PAGE_HOME;
     int unused = 3;
     char name[64] = "", row[16];
     long long big = 5000000000;
+    unsigned char *bytes = name;
     bare_window(200, 100, "Slips");
     while (bare_frame()) {
         bare_input(name, sizeof name);
@@ -21,6 +25,11 @@ int main(void) {
         bare_textf("%lld %zu", big, sizeof big);
         bare_box(.width = 50, .height = 50, .opacity = 0.5);
         answer();
+        switch (page) {   /* PAGE_HELP is missing */
+        case PAGE_HOME: bare_text("Home"); break;
+        case PAGE_NEWS: bare_text("News"); break;
+        }
+        if ((bytes[0] == 1)) page = PAGE_NEWS;
     }
     bare_quit();
 }

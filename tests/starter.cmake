@@ -1,10 +1,11 @@
 # Makes a copy of starter/, builds it and tests it, as an agent does. Script variables:
 #   STARTER    the folder starter/
-#   BARE_DIR   this copy of Bare
+#   BARE_SOURCE  this copy of Bare. It is copied too, to "my Bare" beside WORK, so that its path has a space as well
 #   WORK       where the copy goes. It has spaces in it, and is kept: only the first run builds SDL
 #   OPTIONS    what the copy is configured with, a list: the parent build's generator, compiler and sources, so nothing is downloaded
 #   CONFIG     Debug, Release, ...
 #   LOST       only configure, without BARE_DIR and with a wrong one. Both must say what to do
+#   FIND       only configure, with a make-believe Bare, whose place is given in every way there is
 cmake_minimum_required(VERSION 3.24)
 unset(ENV{BARE_DIR})
 file(COPY "${STARTER}/" DESTINATION "${WORK}" PATTERN build EXCLUDE)
@@ -25,6 +26,45 @@ if(LOST)
     return()
 endif()
 
+if(FIND)
+    # cmake is started in the folder above the app, so a path relative to the app's folder would be wrong.
+    cmake_path(GET WORK PARENT_PATH above)
+    file(WRITE "${above}/my Bare/include/bare.h" "")
+    file(WRITE "${above}/my Bare/CMakeLists.txt" "message(\"Bare is in [\${CMAKE_CURRENT_SOURCE_DIR}]\")\nfunction(bare_add_app)\nendfunction()\n")
+    set(places "my Bare" "${above}/my Bare")
+    if(CMAKE_HOST_WIN32)
+        cmake_path(NATIVE_PATH above native)
+        list(APPEND places "${native}\\my Bare")
+    endif()
+    file(REMOVE_RECURSE "${WORK}/build")
+    foreach(how option variable)
+        foreach(place IN LISTS places)
+            set(option "-DBARE_DIR=${place}")
+            if(how STREQUAL "variable")
+                set(ENV{BARE_DIR} "${place}")
+                set(option -UBARE_DIR)   # what the last one left in build/
+            endif()
+            foreach(again "${option}" "")   # the second time it is remembered
+                execute_process(COMMAND "${CMAKE_COMMAND}" -S app -B app/build ${OPTIONS} ${again} WORKING_DIRECTORY "${above}"
+                                OUTPUT_VARIABLE said ERROR_VARIABLE said RESULT_VARIABLE code)
+                unset(ENV{BARE_DIR})
+                string(FIND "${said}" "Bare is in [${above}/my Bare]" at)
+                if(NOT code EQUAL 0 OR at EQUAL -1)
+                    message(SEND_ERROR "${how} ${place}: exit code ${code}\n${said}")
+                endif()
+            endforeach()
+        endforeach()
+    endforeach()
+    return()
+endif()
+
+cmake_path(GET WORK PARENT_PATH bare)
+string(APPEND bare "/my Bare")
+foreach(part CMakeLists.txt assets cmake include shaders src tools/bare)   # what an app needs of it
+    cmake_path(GET part PARENT_PATH folder)
+    file(COPY "${BARE_SOURCE}/${part}" DESTINATION "${bare}/${folder}")
+endforeach()
+
 function(run)
     string(TIMESTAMP before "%s")
     execute_process(COMMAND ${ARGN} WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE code COMMAND_ECHO STDOUT)
@@ -35,6 +75,6 @@ function(run)
         message(FATAL_ERROR "starter/ doesn't work")
     endif()
 endfunction()
-run("${CMAKE_COMMAND}" -S . -B build ${OPTIONS} "-DBARE_DIR=${BARE_DIR}")
+run("${CMAKE_COMMAND}" -S . -B build ${OPTIONS} "-DBARE_DIR=${bare}")
 run("${CMAKE_COMMAND}" --build build --config ${CONFIG} --parallel 4)
 run("${WORK}/build/bin/bare" test build/bin/myapp app.test)
