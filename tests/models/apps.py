@@ -13,14 +13,14 @@ the guide doesn't read the second, or its results.
 
 What a model writes is a program, and it runs on this computer. So `refused` reads it before the compiler does, and it only runs under
 `bare test`, on a hidden desktop, with an empty home folder and a time limit. That stops what a model does by habit or by mistake.
-It is no sandbox for a program that is made to break out.
+It is no sandbox for a program that is made to break out, and nothing limits how much memory it takes or how much it prints.
 
-It uses the compiler that CMake finds, as starter/ does. For another: CC, CMAKE_GENERATOR and PATH, or --cmake=-GNinja."""
+It needs Python 3.10. It uses the compiler that CMake finds, as starter/ does. For another: CC, CMAKE_GENERATOR and PATH, or --cmake=-GNinja."""
 import argparse, os, re, shutil, signal, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from trial import MODELS, ROOT, ask, needs, wait_for_gpu
+from trial import MODELS, ROOM, ROOT, ask, needs, wait_for_gpu
 from open_tasks import TASKS as OPEN
 from held_back import TASKS as HELD_BACK
 
@@ -29,6 +29,8 @@ TRIES = 3
 CONTEXT = 20480      # tokens: the page, the task, one program and its error, and the answer
 ANSWER = 2500        # tokens of an answer
 SAID = 2500          # characters of an error that a model gets to read
+WARNED = 1000        # of them for the warnings of a program that built
+LONGEST = 1800       # seconds for one answer
 BUILD, RUN = 180, 90 # seconds for one main.c and for one script; `bare test` stops the app itself after 30
 
 SYSTEM = """You write small desktop apps in C11 with the UI framework Bare. This is what you have to read about it:
@@ -54,10 +56,10 @@ DIRECTIVES = set("include define undef if ifdef ifndef elif else endif error war
 # Refused wherever they stand, so that a pointer to one is too. C11's headers declare many of them, on one system or another.
 NAMES = [(re.compile(rf"(?:{'|'.join(names.split())})\Z"), why) for names, why in [
     (r"system popen pclose wpopen fork vfork exec[lv]p?e? execvpe fexecve spawn[lv]p?e? posix_spawnp? WinExec CreateProcess\w* ShellExecute\w*"
-     r" CreateRemoteThread kill killpg TerminateProcess clock_settime\w* settimeofday", "it starts or changes processes"),
+     r" CreateRemoteThread daemon killpg TerminateProcess clock_settime\w* settimeofday", "it starts or changes processes"),
     (r"getenv\w* secure_getenv putenv setenv unsetenv clearenv environ GetEnvironment\w* SetEnvironment\w*", "it reads the environment"),
-    (r"w?f?reopen\w* w?fopen\w* fdopen creat openat renameat unlink unlinkat rmtmp tmpfile\w* tmpnam\w* tempnam mktemp mkstemps?"
-     r" mkdtemp mkdir rmdir chdir getcwd chmod chown opendir readdir mmap CreateFile\w* DeleteFile\w* MoveFile\w* CopyFile\w*"
+    (r"w?f?reopen\w* w?fopen\w* fdopen creat openat renameat rename(?:at)?x_np unlink unlinkat rmtmp tmpfile\w* tmpnam\w*"
+     r" tempnam mktemp mko?stemps? mkdtemp mkdir rmdir chdir getcwd chmod chown opendir readdir mmap CreateFile\w* DeleteFile\w* MoveFile\w* CopyFile\w*"
      r" CreateDirectory\w* RemoveDirectory\w* ReadFile WriteFile", "it opens or changes files"),
     (r"dlopen dlsym LoadLibrary\w* GetProcAddress GetModuleHandle\w* VirtualAlloc\w* VirtualProtect\w* mprotect", "it loads code"),
     (r"asm typeof typeof_unqual syscall Reg[A-Z]\w* URLDownload\w* Internet[A-Z]\w*", "no app here needs it"),
@@ -67,15 +69,17 @@ NAMES = [(re.compile(rf"(?:{'|'.join(names.split())})\Z"), why) for names, why i
 ]]
 # Good names for a variable too, so only calling one that the program doesn't have itself is refused. `renamed` sees to it that what is
 # left is never the system's.
-WORDS = set("remove rename open close read write link symlink pipe stat access truncate socket connect send recv bind".split())
+WORDS = set("remove rename kill open close read write link symlink pipe stat access truncate socket connect send recv bind".split())
 # Names with a _ in front are the compiler's and the system's: _popen, __attribute__, __builtin_... These are harmless.
 UNDERSCORES = set("""_ _Bool _Generic _Static_assert _Alignas _Alignof _Atomic _Noreturn _Thread_local _Complex _Imaginary _countof _strdup
     _stricmp _strnicmp _snprintf __FILE__ __LINE__ __DATE__ __TIME__ __func__ __VA_ARGS__ __STDC_VERSION__ __cplusplus _WIN32 __linux__
-    __APPLE__ _MSC_VER __GNUC__ _CRT_SECURE_NO_WARNINGS _USE_MATH_DEFINES _GNU_SOURCE _DEFAULT_SOURCE _POSIX_C_SOURCE
-    _XOPEN_SOURCE""".split())
+    __APPLE__ _MSC_VER __GNUC__ __clang__ __MINGW32__ __FUNCTION__ _CRT_SECURE_NO_WARNINGS _USE_MATH_DEFINES _GNU_SOURCE
+    _DEFAULT_SOURCE _POSIX_C_SOURCE _XOPEN_SOURCE""".split())
 TYPES = set("""void char short int long float double signed unsigned struct union enum const volatile static extern inline register typedef
     _Noreturn _Thread_local _Atomic _Bool""".split())
 STATEMENTS = set("return else do goto case default if while for switch sizeof break continue".split())
+
+UNUSED = ["__attribute__", "(", "(", "unused", ")", ")"]     # the only attribute that may stay
 
 TOKEN = re.compile(r"""(?P<gap>[ \t]+|//[^\n]*|/\*.*?\*/)|(?P<text>(?:u8|[uUL])?"(?:\\.|[^"\\\n])*"|[uUL]?'(?:\\.|[^'\\\n])*')
     |(?P<number>\.?\d(?:[eEpP][+-]|[\w.])*)|(?P<name>[^\W\d][\w$]*)|(?P<other>\n|/\*|%:|\#\#|->|.)""", re.S | re.X)
@@ -116,14 +120,19 @@ def functions(tokens):
             assigned = word == "="
         typed = text[first] in TYPES or (tokens[min(first, i)][0] == "name" and text[first] not in STATEMENTS and
                                          (text[first + 1] == "*" or tokens[min(first + 1, i)][0] == "name"))
-        plain = depth == 0 and text[i + 1] == "(" and i > first
-        braced = depth == 1 and text[i - 1] == "(" and text[i + 1:i + 3] == [")", "("]      # int (name)(...)
-        if kind == "name" and word not in TYPES | STATEMENTS and word[0] != "_" and typed and not assigned and (plain or braced):
-            end, inside = i + (1 if plain else 2), 0
+        # int name(...), int (name)(...), int (*name(...))(...), but not int (*name)(...), which is a pointer
+        left, right, around = i - 1, i + 1, depth
+        while text[left] == "(" and text[right] == ")":
+            left, right, around = left - 1, right + 1, around - 1
+        while left > first and text[left] in ("(", "*"):
+            left, around = left - 1, around - (text[left] == "(")
+        declares = typed and not assigned and i > first and text[right] == "(" and around == 0
+        if kind == "name" and word not in TYPES | STATEMENTS and word[0] != "_" and declares:
+            end, inside = right, 0
             while end < len(tokens):
                 inside += (text[end] == "(") - (text[end] == ")")
                 end += 1
-                if inside == 0:
+                if inside <= 0 and text[end - 1] == ")" and text[end] not in ("(", ")"):
                     break
             (defined if text[end] == "{" else declared).append((word, line))
         depth = max(0, depth + (word in ("(", "[")) - (word in (")", "]")))
@@ -137,6 +146,9 @@ def refused(source):
     def no(line, what, why):
         bad.append((line, f"main.c:{line}: not allowed: {what}: {why}"))
     tokens, joined, _ = tokens_of(source)
+    for i in range(len(tokens) - len(UNUSED), -1, -1):
+        if [t[1] for t in tokens[i:i + len(UNUSED)]] == UNUSED:
+            del tokens[i:i + len(UNUSED)]
     for text in (source, joined):
         if m := re.search(r"\?\?[=/'()!<>-]", text):
             no(text.count("\n", 0, m.start()) + 1, m[0], "write the character itself")
@@ -165,7 +177,8 @@ def refused(source):
                 name = name and (name[1] or name[2])
                 if name != "bare.h" and not (name and name.endswith(".h") and name[:-2] in HEADERS):
                     no(line, "#include " + rest, "only bare.h and C11's standard headers")
-            elif what == "pragma" and len(row) > 1 and row[1][1] in ("once", "warning"):
+            elif what == "pragma" and len(row) > 1 and (row[1][1] in ("once", "warning") or
+                                                        [t[1] for t in row[1:3]] == ["GCC", "diagnostic"]):
                 pass
             elif what not in DIRECTIVES:
                 no(line, "#" + what, "this program doesn't need it")
@@ -194,7 +207,7 @@ def refused(source):
         why = next((why for names, why in NAMES if names.match(word)), None)
         if why:
             no(line, word, why)
-        elif word in WORDS and after[1] == "(" and word not in own:
+        elif word in WORDS and after[1] == "(" and word not in own and tokens[k - 1][1] not in (".", "->"):
             no(line, word, "it opens or changes files, or other programs")
         elif word[0] in "_$" and word not in UNDERSCORES:
             no(line, word, "such names belong to the compiler and the system")
@@ -283,7 +296,7 @@ class App:
         lines, kept = said.splitlines(), []
         for i, line in enumerate(lines):
             # ninja repeats its command in the line after FAILED
-            if not re.match(r"\[\s*\d+(/\d+|%)\]|FAILED:|ninja:|g?make(\[\d+\])?:|MSBuild version|\s*$", line) and \
+            if not re.match(r"\[\s*\d+(/\d+|%)\]|FAILED:|ninja:|g?make(\[\d+\])?:|MSBuild version|\s*$|.*\.vcxproj -> |\s*main\.c$", line) and \
                     not (i and lines[i - 1].startswith("FAILED:")):
                 kept.append(line)
         return "\n".join(kept) + "\n"
@@ -305,16 +318,17 @@ class App:
 # ---- The models ----
 
 def program_of(answer):
-    """The main.c in an answer: the block that has a main, or the longest."""
-    answer = re.sub(r"<think>.*?</think>", "", answer, flags=re.S)
+    """The main.c in an answer: the last block that has a main, or the longest."""
+    answer = answer.rpartition("</think>")[2]
     blocks = re.findall(r"```[^\n]*\n(.*?)(?:```|\Z)", answer, re.S)
-    blocks = [b for b in blocks if re.search(r"\bmain\s*\(", b)] or blocks or [answer]
-    return max(blocks, key=len).strip() + "\n"
+    programs = [b for b in blocks if re.search(r"\bmain\s*\(", b)]
+    return (programs[-1] if programs else max(blocks or [answer], key=len)).strip() + "\n"
 
 
 def in_short(said):
     lines = [l.strip() for l in said.splitlines() if l.strip()]
-    at = next((i for i, l in enumerate(lines) if re.match(r"FAIL", l) or re.search(r"\berror\b|undefined reference|not allowed", l)), 0)
+    at = next((i for wanted in (r"FAIL", r".*(\berror\b|undefined reference|not allowed)") for i, l in enumerate(lines)
+               if re.match(wanted, l)), 0)
     return " | ".join(lines[at:at + (2 if lines and lines[at].startswith("FAIL") else 1)])[:220]
 
 
@@ -327,26 +341,39 @@ def judge(app, source, script, folder):
     said = re.sub(rf"\b({'|'.join(WORDS)})_\b", r"\1", said)
     if not built:
         return "not built", "The compiler printed this:", said
+    warnings = said if re.search(r"\bwarning\b", said) else ""
     code, said = app.test(script, "myapp", folder)
-    return "solved" if code == 0 else "too slow" if code is None else f"exit {code}", "The program was built. The test of it printed this:", said
+    if code == 0:
+        return "solved", "", said
+    how = "too slow" if code is None else f"exit {code}"
+    if warnings:
+        said = f"{warnings[:WARNED].rstrip()}\n\n{said}"
+        return how, "The program was built. The compiler warned, and then the test of it printed this:", said
+    return how, "The program was built. The test of it printed this:", said
 
 
 def try_model(model, app, page, tasks, folder):
+    """All tasks with one model. False: Ollama stopped answering, and the numbers are those until then."""
     thinks = "thinking" in ask("/api/show", {"model": model}).get("capabilities", [])
     def chat(messages, answer=ANSWER):
         body = {"model": model, "messages": messages, "stream": False, "keep_alive": "5m",
                 "options": {"temperature": 0, "seed": 1, "num_ctx": CONTEXT, "num_predict": answer}}
-        return ask("/api/chat", {**body, "think": False} if thinks else body)
+        return ask("/api/chat", {**body, "think": False} if thinks else body, LONGEST)
     system = {"role": "system", "content": SYSTEM.format(page=page)}
     size = chat([system], 1)["prompt_eval_count"]       # loads it, before the clock starts
     there = next((m for m in ask("/api/ps")["models"] if m["name"].startswith(model)), {"size": 0, "size_vram": 0})
     print(f"\n{model}: the page is {size} tokens, {100 * there['size_vram'] // max(there['size'], 1)} % of the model is on the GPU")
     folder.mkdir(parents=True, exist_ok=True)
-    began, solved, most, wrote, spent = time.time(), [0] * TRIES, 0, 0, 0
+    began, solved, most, wrote, spent, broken_off = time.time(), [0] * TRIES, 0, 0, 0, ""
     for name, text, script, _, _ in tasks:
         messages = [system, {"role": "user", "content": TASK.format(text=text)}]
         for n in range(TRIES):
-            answer = chat(messages)
+            try:
+                answer = chat(messages)
+            except OSError as e:
+                print(f"  {name:<9} try {n + 1}  no answer: run broken off ({e})")
+                broken_off = f", broken off in {name}"
+                break
             most = max(most, answer["prompt_eval_count"] + answer["eval_count"])
             wrote, spent = wrote + answer["eval_count"], spent + answer["eval_duration"] / 1e9
             source = program_of(answer["message"]["content"])
@@ -363,8 +390,11 @@ def try_model(model, app, page, tasks, folder):
                 break
             messages = messages[:2] + [{"role": "assistant", "content": f"```c\n{source}```"},
                                        {"role": "user", "content": AGAIN.format(said=f"{intro}\n\n```\n{said[:SAID].rstrip()}\n```")}]
-    print(f"  solved within {' / '.join(str(i + 1) for i in range(TRIES))} tries: {', '.join(map(str, solved))} of {len(tasks)}")
+        if broken_off:
+            break
+    print(f"  solved within {' / '.join(str(i + 1) for i in range(TRIES))} tries: {', '.join(map(str, solved))} of {len(tasks)}{broken_off}")
     print(f"  {time.time() - began:.0f} s, {wrote / max(spent, 1e-9):.0f} tokens a second, at most {most} of {CONTEXT} tokens", flush=True)
+    return not broken_off
 
 
 # ---- --check ----
@@ -418,6 +448,15 @@ int main(void) { int ShowWindow(void *, int); }
 extern int Beep(unsigned, unsigned), other;
 int a, Beep(unsigned, unsigned);
 int (Beep)(unsigned, unsigned);
+int ((Beep))(unsigned, unsigned);
+void *(Beep)(unsigned, unsigned);
+int (*Beep(unsigned))(int);
+__attribute__((unused)) int Beep(unsigned, unsigned);
+int main(void) { kill(1, 9); }
+int main(void) { daemon(0, 0); }
+int main(void) { mkostemp(name, 0); }
+int main(void) { renamex_np("a", "b", 0); }
+int x __attribute__((unused, constructor));
 char *getlogin(void);
 typedef int F(const char *, int);
 #if 0~int Beep(int a) { return a; }~#endif~int Beep(int a);
@@ -452,6 +491,9 @@ typedef struct { bool open; int read; } Item; typedef void (*Done)(int); static 
 static char line[sizeof(int) * 8], other[strlen("ab")]; static _Alignas(16) char aligned[4];
 void f(int n) { bool a = g(1), b = !g(2); const char *s = a ? "x" : h(3); for (int i = 0, m = g(4); i < m; i++) n *= g(i); }
 static int compare(const void *a, const void *b) { return *(int *)a - *(int *)b; } void sort(int (*f)(const void *, const void *)) { }
+#pragma GCC diagnostic ignored "-Wunused"~static int spare __attribute__((unused)) = 1; const char *f(void) { return __FUNCTION__; }
+bool kill = false; void f(Door *d, Door e) { d->open(1); e.close(2); if (kill) puts("x"); }
+static int (*pick(int n))(int) { return n ? abs : labs2; } int (*(chosen))(int); int main(void) { return pick(1)(2); }
 #ifdef _WIN32~#pragma warning(disable: 4996)~#endif
 char c = '"'; char d = '\''; const char *e = "\\"; int f(void) { return c == '\\'; }
 '''
@@ -473,7 +515,7 @@ def check(app, folder, open_names):
             said = refused(source.replace("~", "\n").replace("\\r", "\r"))
             if bool(said) != wanted:
                 bad.append(f"{'not refused' if wanted else 'refused'}: {source}\n{said}")
-    for source in ("int (*f)(const char *) = remove;", "int (*f)(const char *) = &rem\\\nove;", "#define F rename", "f = open;"):
+    for source in ("int (*f)(const char *) = remove;", "int (*f)(const char *) = &rem\\\nove;", "#define F rename", "f = open;", "(kill)(1, 9);"):
         if any(t[1] in WORDS for t in tokens_of(renamed(source))[0]):
             bad.append(f"not renamed: {source}")
     print(f"refusals: {len(MUST_REFUSE.strip().splitlines())} programs that must be, {len(MAY_BUILD.strip().splitlines())} that must not, "
@@ -485,7 +527,8 @@ def check(app, folder, open_names):
             title = name if shown else f"held back {n + 1}"
             cases = [(f"solution {i + 1}", s, 0) for i, s in enumerate(solutions)] + \
                     [(what if shown else f"broken {i + 1}", other(solutions[0], changes), 1) for i, (what, *changes) in enumerate(broken)]
-            keys = [f"{name}_{i + 1}" for i in range(len(cases))]
+            # what a check leaves in --out doesn't tell about the held-back tasks either
+            keys = [f"{name if tasks is OPEN else f'held_{n + 1}'}_{i + 1}" for i in range(len(cases))]
             programs.update(zip(keys, (source for _, source, _ in cases)))
             rows.append((title, [(key, what, wanted, script) for key, (what, _, wanted) in zip(keys, cases)]))
             for label in re.findall(r'(?:button|slider|edit|checkbox) "([^"]+)"', str(script)):
@@ -503,6 +546,9 @@ def check(app, folder, open_names):
             rights = sum(wanted == 0 for _, _, wanted, _ in cases)
             print(f"{title:<12} {'WRONG' if wrong else f'ok: {rights} solutions pass, {len(cases) - rights} broken ones fail'}")
             bad += [f"{title}: {what}: exit code {code}\n{said}" for what, code, said in wrong]
+    if not bad:
+        for file in [f for part in ("app/check", "app/build/bin", "check") for f in (folder.parent / part).glob("held_*")]:
+            shutil.rmtree(file) if file.is_dir() else file.unlink()
     print("\n".join(bad) if bad else f"all {len(rows)} tasks are sound")
     return 1 if bad else 0
 
@@ -517,7 +563,12 @@ def main():
     p.add_argument("--deps", type=Path, help="a folder with sdl3-src and stb-src (default: those of this copy's build/, if it has them)")
     p.add_argument("--cmake", action="append", default=[], metavar="ARG", help="one more argument for CMake, such as --cmake=-GNinja")
     p.add_argument("--wait", type=float, default=5, help="minutes to wait for a GPU that others use")
+    p.add_argument("--room", type=float, default=ROOM, metavar="GB",
+                   help=f"graphics memory that has to be free beside the model's own size (default: {ROOM}). With less, also below 0, a part "
+                   "of it may run on the processor, slowly")
     a = p.parse_args()
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="replace")    # a console that can't show a letter of a model's
     if a.held_back:
         print("WARNING: these tasks are held back for one measurement of the finished guide. Whoever writes or changes the guide must not "
               "read them or what follows.\n", file=sys.stderr, flush=True)
@@ -535,15 +586,22 @@ def main():
             print(f"{model}: Ollama doesn't have it")
             left_out = 2
             continue
-        if why := wait_for_gpu(need, a.wait):
+        if why := wait_for_gpu(need - ROOM + a.room, a.wait):
             print(f"{model}: not loaded, {why}")
             left_out = 2
             continue
         folder = out / f"{a.page}{'-held-back' if a.held_back else ''}-{re.sub(r'[^A-Za-z0-9.]+', '-', model)}"
         try:
-            try_model(model, app, page, HELD_BACK if a.held_back else OPEN, folder)
+            if not try_model(model, app, page, HELD_BACK if a.held_back else OPEN, folder):
+                left_out = 2
+        except OSError as e:
+            print(f"{model}: no answer: run broken off ({e})")
+            left_out = 2
         finally:
-            ask("/api/generate", {"model": model, "keep_alive": 0})     # unloads it
+            try:
+                ask("/api/generate", {"model": model, "keep_alive": 0})     # unloads it
+            except OSError as e:
+                print(f"{model}: Ollama doesn't answer, so it may still be loaded ({e})")
     return left_out
 
 

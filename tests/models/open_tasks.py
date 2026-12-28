@@ -1,5 +1,8 @@
 """Six small apps for apps.py. The guide for agents may be measured with these as often as its writer likes.
 
+Its programs for a clock and for themes are close to stopwatch and volume, so these numbers favour the guide. Only those of the held-back
+tasks are a fair comparison with README.md.
+
 TASKS: (name, text, script, solutions, broken)
 
 - text: all that a model is told. It names every label and text that the script looks for, and says what each action does.
@@ -83,7 +86,7 @@ expect text "Deleted" absent
 click button "Delete"
 expect text "Are you sure?"
 expect button "Yes"
-expect text "Report.txt"
+expect text "Report.txt" count 1
 click button "No"
 expect text "Are you sure?" gone
 expect button "No" gone
@@ -160,6 +163,30 @@ int main(void) {
     bare_quit();
     return 0;
 }
+''', r'''#include "bare.h"
+
+int main(void) {
+    bool asking = false, there = true;
+
+    bare_window(420, 300, "Files");
+    while (bare_frame()) {
+        bare_stack(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER) {
+            bare_column(.gap = 16, .align = BARE_CENTER) {
+                bare_text(there ? "Report.txt" : "Deleted");
+                if (there && bare_button("Delete").clicked) asking = true;
+            }
+            if (asking) {       /* it covers all of the rest */
+                bare_column(.width = 360, .height = 240, .padding = 24, .gap = 12, .color = BARE_RGB(40, 44, 56)) {
+                    bare_text("Are you sure?");
+                    if (bare_button("Yes").clicked) there = asking = false;
+                    if (bare_button("No").clicked) asking = false;
+                }
+            }
+        }
+    }
+    bare_quit();
+    return 0;
+}
 '''],
 [("Delete doesn't ask", ("asking = true;", "deleted = true;")),
  ("the question is there only in the frame of the click",
@@ -168,10 +195,10 @@ int main(void) {
  ("No deletes too", ('"No").clicked) asking = false;', '"No").clicked) { deleted = true; asking = false; }')),
  ("the question stays after Yes", ("deleted = true; asking = false;", "deleted = true;"))]),
 
-("search", """A list of fruits that can be searched. The five fruits are "Apple", "Banana", "Cherry", "Mango" and "Orange", each a text of its own,
-one below the other. Above them is a text field with the label "Search", which is empty at the start.
-While something is in the field, only the fruits whose name contains it are shown, wherever in the name it is. Capital and small letters
-count as the same. While the field is empty, all five are shown.
+("search", """A list of fruits that can be searched. The five fruits are "Apple", "Banana", "Cherry", "Mango" and "Orange", each a text of
+its own, one below the other. Above them is a text field, empty at the start. "Search" is the field's own label, the name that a screen
+reader says for it. While something is in the field, only the fruits whose name contains it are shown, wherever in the name it is. Capital
+and small letters count as the same. While the field is empty, all five are shown.
 A text says how many are shown: "5 of 5" at the start, "3 of 5" when three are shown, and "0 of 5" when none is.""",
 """expect text "Apple"
 expect text "Orange"
@@ -283,7 +310,7 @@ int main(void) {
  ("what is typed is lost in every frame",
   ('    char search[64] = "";\n', ""), ("    while (bare_frame()) {\n", '    while (bare_frame()) {\n        char search[64] = "";\n'))]),
 
-("counters", """Two counters with a total. One is for apples and one for pears. A single function draws a counter, and the program calls it twice.
+("counters", """Two counters with a total. One is for apples and one for pears.
 The counter for apples is a text, "Apples: 0" at the start, and the buttons "Add Apples" and "Remove Apples".
 The counter for pears is a text, "Pears: 0" at the start, and the buttons "Add Pears" and "Remove Pears".
 Each click on an Add button makes that counter one higher, and each click on a Remove button makes it one lower, but never lower than 0.
@@ -374,10 +401,10 @@ int main(void) {
   ('"Total: %d", apples + pears', '"Total: %d", total')),
  ("a counter goes below 0", (" && *count > 0", ""))]),
 
-("celsius", """A converter from Celsius to Fahrenheit (multiply by 9, divide by 5, add 32). There is a text field with the label "Celsius", empty at
-the start, and a button "Convert". The number in the field can have decimals and can be negative.
-A click on "Convert" shows the result as a text, with one decimal and the letter F: for 100 it is "212.0 F".
-The Enter key in the field does the same as the button. The result changes only then, not while something is typed.
+("celsius", """A converter from Celsius to Fahrenheit (multiply by 9, divide by 5, add 32). There is a text field, empty at the
+start, and a button "Convert". "Celsius" is the field's own label, the name that a screen reader says for it. The number in the field can
+have decimals and can be negative. A click on "Convert" shows the result as a text, with one decimal and the letter F: for 100 it is
+"212.0 F". The Enter key in the field does the same as the button. The result changes only then, not while something is typed.
 Before the first conversion no result is shown.""",
 """expect text "212.0 F" absent
 type "100" in edit "Celsius"
@@ -458,7 +485,8 @@ int main(void) {
 seconds after the click it is "Time: 2 s", and so on. A part of a second isn't shown or rounded up.
 "Stop" holds it: the text stays as it is. "Start" goes on from there.
 "Reset" sets the text to "Time: 0 s" and stops the counting, until "Start" is clicked again.""",
-# nothing touches the app before "1 s" and "2 s": it has to wake by itself. A wait would draw a frame at its end
+# nothing touches the app before "1 s" and "2 s": it has to wake by itself. A wait would draw a frame at its end.
+# After Reset there is such a wait: a clock with bare_wake_in(1) then shows "1 s" up to 0.6 s late, so the wait after that is short
 ("""expect text "Time: 0 s"
 wait 2
 expect text "Time: 0 s"
@@ -472,20 +500,23 @@ wait 3
 expect text "Time: 3 s"
 click button "Start"
 wait 1.2
+expect text "Time: 1 s" absent
 expect text "Time: 4 s"
 click button "Reset"
 expect text "Time: 0 s"
 wait 2
 expect text "Time: 0 s"
 click button "Start"
+wait 0.6
+expect text "Time: 1 s" absent
 expect text "Time: 1 s"
-wait 1.3
+wait 1.1
 expect text "Time: 2 s"
 """, """expect text "Time: 0 s"
 wait 2
 expect text "Time: 0 s"
 click button "Start"
-wait 4.1
+wait 4.7
 expect text "Time: 14 s"
 wait 20
 expect text "Time: 44 s"
@@ -494,7 +525,7 @@ expect text "Time: 49 s"
 wait 3
 expect text "Time: 49 s"
 click button "Start"
-wait 4.3
+wait 4
 expect text "Time: 63 s"
 click button "Reset"
 expect text "Time: 0 s"
@@ -571,5 +602,8 @@ int main(void) {
   ("clicked) running = true;", "clicked) { running = true; since = bare_time() - seconds; }")),
  ("it counts frames", ("running && bare_every(1)", "running")),
  ("it runs from the start", ("bool running = false;", "bool running = true;")),
+ ("it starts over after Stop", ("clicked) running = true;", "clicked) { running = true; seconds = 0; }")),
+ ("it rounds", ("int seconds = 0;", "double seconds = 0;"), ("bare_every(1)) seconds++;", "bare_every(0.1f)) seconds += 0.1;"),
+  ("Time: %d s", "Time: %.0f s")),
  ("Reset doesn't stop it", ("running = false; seconds = 0;", "seconds = 0;"))]),
 ]

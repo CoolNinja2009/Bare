@@ -60,9 +60,9 @@ AGAIN = """`bare test` printed this, with exit code {code}:
 Write the whole corrected script in one code block, and nothing else."""
 
 
-def ask(path, body=None):
+def ask(path, body=None, timeout=600):
     data = json.dumps(body).encode() if body is not None else None
-    with urllib.request.urlopen(urllib.request.Request(OLLAMA + path, data, {"Content-Type": "application/json"}), timeout=600) as r:
+    with urllib.request.urlopen(urllib.request.Request(OLLAMA + path, data, {"Content-Type": "application/json"}), timeout=timeout) as r:
         return json.load(r)
 
 

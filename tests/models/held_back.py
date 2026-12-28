@@ -3,13 +3,16 @@
 They are held back for one measurement, of the finished guide: `python tests/models/apps.py --held-back`. It is worth something only as
 long as nobody who shapes the guide knows what is asked here. For everything before that there is open_tasks.py.
 
+What to say beside the number: the guide's writer hadn't seen these tasks. Whoever repaired it knew their subjects from the plan, but not
+their texts and scripts. The guide's clock is close to the countdown. For a cleaner number, somebody else has to write six new tasks.
+
 TASKS: (name, text, script, solutions, broken), as open_tasks.py describes them."""
 
 TASKS = [
-("tip", """A tip calculator. There is a text field with the label "Bill", empty at the start, for an amount that can have decimals. A slider goes
-from 0 to 30 percent and starts at 10. "Tip" is the slider's own label, the name that a screen reader says for it.
-A text shows the slider's value as a whole number, "Tip: 10%" at the start. Another text shows the bill with the tip added to it, with two
-decimals, "Total: 0.00" at the start. For a bill of 80 and a tip of 10 percent it is "Total: 88.00".
+("tip", """A tip calculator. There is a text field, empty at the start, for an amount that can have decimals. "Bill" is the field's own
+label, the name that a screen reader says for it. A slider goes from 0 to 30 percent and starts at 10. "Tip" is the slider's own label, the
+name that a screen reader says for it. A text shows the slider's value as a whole number, "Tip: 10%" at the start. Another text shows the
+bill with the tip added to it, with two decimals, "Total: 0.00" at the start. For a bill of 80 and a tip of 10 percent it is "Total: 88.00".
 Both texts follow at once when something is typed or the slider moves. The total uses the whole percentage that is shown. An empty field
 counts as 0.""",
 """expect text "Tip: 10%"
@@ -83,9 +86,9 @@ int main(void) {
   ("    int tip = 10;\n", ""), ("    while (bare_frame()) {\n", "    while (bare_frame()) {\n        int tip = 10;\n"))]),
 
 ("quiz", """A quiz with three questions, one after the other. Each is a text, with three buttons to answer it:
-1. "What is 2 + 3?" with "4", "5" and "6". "5" is right.
-2. "What is the capital of France?" with "Rome", "Madrid" and "Paris". "Paris" is right.
-3. "How many legs does a spider have?" with "8", "10" and "12". "8" is right.
+first "What is 2 + 3?" with "4", "5" and "6". "5" is right;
+then "What is the capital of France?" with "Rome", "Madrid" and "Paris". "Paris" is right;
+last "How many legs does a spider have?" with "8", "10" and "12". "8" is right.
 At the start only the first question and its buttons are there. A click on any answer, right or wrong, puts the next question and its
 buttons in place of the old ones. After the third answer no question is there any more. A text says how many answers were right,
 such as "Score: 2 of 3", and there is a button "Again".
@@ -286,11 +289,12 @@ int main(void) {
   ("                total += item->count * item->price;\n", ""), ("clicked) item->count++;", "clicked) { item->count++; total += item->price; }")),
  ("a number goes below 0", (" && item->count > 0", ""))]),
 
-("notes", """Notes with an Undo. There is a text field with the label "Note", empty at the start, and the buttons "Add" and "Undo".
+("notes", """Notes with an Undo. There is a text field, empty at the start, and the buttons "Add" and "Undo". "Note" is the field's own
+label, the name that a screen reader says for it.
 A click on "Add" puts what is in the field into a list of notes below, as a text of its own, and empties the field. If the field is empty,
 "Add" does nothing.
 A click on "Undo" takes the note that was added last out of the list. Several clicks take out several notes, the newest first.
-While there is no note in the list, as at the start, "Undo" is disabled. "Add" is never disabled. There is room for at least 20 notes of 60 letters.""",
+While there is no note in the list, as at the start, "Undo" is disabled. "Add" is never disabled.""",
 """expect button "Undo" disabled
 type "Buy milk" in edit "Note"
 expect button "Undo" disabled
@@ -392,7 +396,8 @@ int main(void) {
  ("every note is the text of the field", ("static char notes[50][64];", "static char *notes[50];"),
   ("strcpy(notes[count++], note);", "notes[count++] = note;"))]),
 
-("countdown", """A countdown. There is a text field with the label "Seconds", empty at the start, for a whole number, and a button "Start".
+("countdown", """A countdown. There is a text field, empty at the start, for a whole number, and a button "Start". "Seconds" is the field's
+own label, the name that a screen reader says for it.
 A click on "Start" begins to count down from the number in the field, without the mouse or the keyboard being touched. With 5 in the field
 a text says "Left: 5" right after the click, "Left: 4" one second after the click, "Left: 3" two seconds after it, and so on.
 Five seconds after the click that text is gone, and the text "Time is up" is there instead, until "Start" is clicked again.
@@ -410,8 +415,8 @@ wait 1.3
 expect text "Left: 2"
 expect text "Time is up" absent
 wait 2
-expect text "Time is up"
 expect text "Left: 0" absent
+expect text "Time is up"
 expect text "Left: 1" absent
 click edit "Seconds"
 key shortcut+a
@@ -433,9 +438,9 @@ expect text "Time is up" absent
 wait 15
 expect text "Left: 16"
 expect text "Time is up" absent
-wait 10
-expect text "Time is up"
+wait 1
 expect text "Left: 0" absent
+expect text "Time is up"
 click edit "Seconds"
 key shortcut+a
 type "30"
@@ -528,18 +533,27 @@ int main(void) {
   ("left = atoi(seconds);", "left = atoi(seconds);\n                end = bare_time() + left;")),
  ("it counts frames", ("left > 0 && bare_every(1)", "left > 0")),
  ("the time is up before the start", ("else if (started) bare_text", "else bare_text")),
+ ("it shows 0 for a second", ("    int left = 0;", "    int left = -1;"), ("if (left > 0 && bare_every(1))", "if (left >= 0 && bare_every(1))"),
+  ("if (left > 0) bare_text", "if (left >= 0) bare_text")),
  ("it stops at 1", ("left > 0 && bare_every(1)", "left > 1 && bare_every(1)"))]),
 
-("profile", """A form for a profile. There are two text fields, one with the label "Name" and one with the label "City". At the start "Name" holds Ada
-and "City" holds London, and that counts as saved. A text shows what was saved last, "Saved: Ada, London" at the start.
-There are two buttons. "Save" is disabled while both fields hold what was saved last, and it is enabled as soon as something else is in
-one of them. A click on "Save" saves both fields, so that the text shows the new values, and "Save" is disabled again.
-A click on "Reset" puts what was saved last back into both fields, and "Save" is disabled again. "Reset" is never disabled.""",
+("profile", """A form for a profile. There are two text fields. "Name" and "City" are the fields' own labels, the names that a screen reader
+says for them. At the start "Name" holds Ada and "City" holds London, and that counts as saved. A text shows what was saved last,
+"Saved: Ada, London" at the start.
+There are two buttons. "Save" is disabled while both fields hold what was saved last, and it is enabled as soon
+as something else is in one of them. A click on "Save" saves both fields, so that the text shows the new values, and "Save" is disabled
+again. A click on "Reset" puts what was saved last back into both fields, and "Save" is disabled again. "Reset" is never disabled.""",
 """expect edit "Name" value "Ada"
 expect edit "City" value "London"
 expect text "Saved: Ada, London"
 expect button "Save" disabled
 click edit "Name"
+key shortcut+a
+type "Grace"
+expect button "Save" enabled
+key shortcut+a
+type "Ada"
+expect button "Save" disabled
 key shortcut+a
 type "Grace"
 expect button "Save" enabled
@@ -551,9 +565,13 @@ click edit "City"
 key shortcut+a
 type "Paris"
 expect button "Save" enabled
+click edit "Name"
+key shortcut+a
+type "Alan"
 click button "Save"
-expect text "Saved: Ada, Paris"
+expect text "Saved: Alan, Paris"
 expect button "Save" disabled
+expect edit "Name" value "Alan"
 expect edit "City" value "Paris"
 click edit "Name"
 key shortcut+a
@@ -563,9 +581,9 @@ key shortcut+a
 type "Helsinki"
 expect button "Save" enabled
 click button "Reset"
-expect edit "Name" value "Ada"
+expect edit "Name" value "Alan"
 expect edit "City" value "Paris"
-expect text "Saved: Ada, Paris"
+expect text "Saved: Alan, Paris"
 expect button "Save" disabled
 """,
 [r'''#include "bare.h"
@@ -598,15 +616,15 @@ int main(void) {
     return 0;
 }
 ''', r'''#include "bare.h"
+#include <string.h>
 
 typedef struct { char name[80], city[80]; } Profile;
 static Profile saved = { "Ada", "London" }, now = { "Ada", "London" };
-static bool dirty;
 
 static void field(const char *label, char *text, int size) {
     bare_row(.gap = 12, .align = BARE_CENTER) {
         bare_text(label);
-        if (bare_input(text, size, .label = label, .width = 260).changed) dirty = true;
+        bare_input(text, size, .label = label, .width = 260);
     }
 }
 
@@ -618,8 +636,9 @@ int main(void) {
             field("City", now.city, sizeof now.city);
             field("Name", now.name, sizeof now.name);
             bare_row(.gap = 8) {
-                if (bare_button("Reset").clicked) { now = saved; dirty = false; }
-                if (bare_button("Save", .disabled = !dirty, .style = &bare_theme()->primary).clicked) { saved = now; dirty = false; }
+                if (bare_button("Reset").clicked) now = saved;
+                bool dirty = strcmp(now.name, saved.name) || strcmp(now.city, saved.city);
+                if (bare_button("Save", .disabled = !dirty, .style = &bare_theme()->primary).clicked) saved = now;
             }
         }
     }
@@ -631,5 +650,6 @@ int main(void) {
  ("Reset goes back to the start", ("strcpy(name, saved_name);", 'strcpy(name, "Ada");'), ("strcpy(city, saved_city);", 'strcpy(city, "London");')),
  ("the text follows the typing", ('"Saved: %s, %s", saved_name, saved_city', '"Saved: %s, %s", name, city')),
  ("only the name counts", ("!strcmp(name, saved_name) && !strcmp(city, saved_city)", "!strcmp(name, saved_name)")),
+ ("Save keeps only the city", ("                    strcpy(saved_name, name);\n", "")),
  ("Save compares pointers", ("!strcmp(name, saved_name) && !strcmp(city, saved_city)", "(void *)name == (void *)saved_name"))]),
 ]
