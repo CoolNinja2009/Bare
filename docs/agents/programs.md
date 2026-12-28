@@ -60,7 +60,7 @@ click button "Count"
 expect text "9592 primes"
 expect button "Count" enabled
 ```
-**Opening and saving a file.** The dialog doesn't stop the app: its answer comes in a later frame, from `bare_file_chosen`. `BareDoc` is a text that `bare_editor` edits, with undo and search. Change the document before `bare_editor` is called, as here.
+**Opening and saving a file.** The dialog doesn't stop the app: its answer comes in a later frame, from `bare_file_chosen`. `BareDoc` is a text that `bare_editor` edits, with undo and search. Change the document before `bare_editor` is called, as here. Open throws the old text away: in your app, ask first if `bare_doc_modified(doc)`.
 ```c
 /* files.c */
 #include "bare.h"

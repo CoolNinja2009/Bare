@@ -7,20 +7,20 @@ Bare is a C11 library for desktop apps on Windows, Linux and macOS. An app is on
 2. Write `main.c`: put the [program](#5-eight-programs-to-copy) that is most like your app in place of what is there, then change it.
 3. Build again. Repair every error and every warning, the first one first.
 4. Run `bare tree`. It prints the names of everything in the window.
-5. Write `app.test` with those names, and run `bare test`. Test each thing that the app can do, with clicks and typing.
+5. Write `app.test` with those names, and run `bare test`. Test each thing that the app can do, with clicks and typing. For the names of what appears after a click, put the line `tree` after that click.
 6. If it prints `FAIL`, repair `main.c` or the test, build, and run it again, until it prints `passed`.
 
 Never start the app itself to check it. It would open a window and wait for a user. `bare tree` and `bare test` run it without a window.
 
 ## 2. Build and test
-`C:/Bare` and `~/Bare` stand for your copy of Bare. **Windows with Visual Studio:**
+`C:/Bare` and `~/Bare` stand for your copy of Bare. **Windows with Visual Studio** (if `cmake` isn't found, use the Developer PowerShell for VS):
 ```powershell
 Copy-Item -Recurse C:/Bare/starter C:/myapp
 cd C:/myapp
 cmake -S . -B build -DBARE_DIR=C:/Bare
 cmake --build build --parallel 8
 ```
-**Windows with MinGW and Ninja:** the same, but the third line is `cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=gcc -DBARE_DIR=C:/Bare`
+**Windows with MinGW and Ninja** (`gcc` and `ninja` must be on PATH): the same, but the third line is `cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=gcc -DBARE_DIR=C:/Bare`
 
 **Linux and macOS** (Linux needs [these packages](.github/workflows/examples.yml) for SDL):
 ```bash
@@ -50,8 +50,9 @@ expect slider "Volume" value "40"
 shot "a.png"
 ```
 - A name is the full text in the control, or its `.label`. A field's name is its `.label` or `.placeholder`. The text in a button isn't a `text`. `#list` is the element with `.id = BARE_ID("list")`, `#task[2]` the one with `BARE_IDI("task", 2)`.
-- `expect` with nothing after the name: it is visible. After the name can stand `gone`, `checked`, `unchecked`, `selected`, `disabled`, `enabled` or `value "40"`.
+- `expect` with nothing after the name: it is visible. After the name can stand `gone`, `absent`, `checked`, `unchecked`, `selected`, `disabled`, `enabled` or `value "40"`.
 - `scroll #list to 50` goes to row 50 of a list with `bare_visible`; the first row is 0. Do this before you click or expect a row that isn't in view.
+- `gone` is for what was there before. For what was never there, use `absent`.
 - `expect` waits by itself. `wait 2` is only for an app with a clock: two seconds go by for it.
 - `type` adds to the text in the field. To replace it: `key shortcut+a`, then `type`. `shortcut` is Ctrl, on macOS Cmd.
 - `shot` saves a picture. Look at it if you can see pictures. If you can't, `./build/bin/bare tree build/bin/myapp --all` marks what is cut off, covered or has no size.
@@ -102,8 +103,8 @@ expect text "Count: 0"
 3. **Never leave the `{ }` of a row, column or stack with `return`, `break`, `continue` or `goto`.** Set a variable, and use it after the `}`.
 4. **A text with a number in it is `bare_text(bare_fmt("Total: %d", n), .size = 20)`.** Without `bare_fmt` the window shows the characters `%d`. It works for labels too. Its text is gone in the next frame: what you want to keep, `snprintf` into a `char` array declared before the loop.
 5. **Know what each call returns.** `.clicked` is a field of what a button or a list item returns, `.submitted` and `.changed` of what an input returns. `bare_checkbox` and `bare_slider` return a `bool` themselves: `if (bare_checkbox("Wrap", &wrap))`. They already changed the variable.
-6. **Enter in a field is `.submitted`.** A button beside the field needs the same action: let both set one `bool`, and act on that. Give each of them a statement of its own. After `||` or `&&` a call can be skipped, and its element disappears.
-7. **The app sleeps. What changes with time needs `bare_every(1)`,** called in each frame. `time()` alone doesn't wake it.
+6. **Enter in a field is `.submitted`.** (With `.multiline` it is a new line, and `.submitted` stays false.) A button beside the field needs the same action: let both set one `bool`, and act on that. Give each of them a statement of its own. After `||` or `&&` a call can be skipped, and its element disappears.
+7. **The app sleeps. What changes with time needs `bare_every(1)`,** called in each frame. More often: `bare_every(0.1f)`. `time()` alone doesn't wake it.
 8. **0 means "the default".** For a real zero write `BARE_ZERO`: `.opacity = BARE_ZERO`.
 9. **An item of a list that can change needs an id with a number of its own:** `.id = BARE_IDI("task", task.id)`. Not its place in the list: that changes when another item is deleted.
 10. **Give every control a name of its own.** A slider needs `.label = "Volume"`. Buttons with the same text need different labels: `bare_button("Delete", .label = bare_fmt("Delete %s", name))`.
@@ -357,7 +358,7 @@ expect list-item "Banana 2" selected
 scroll #list to 1999
 expect list-item "Banana 9997"
 ```
-**A dialog.** It comes after everything else, so it is on top. The dark box under it covers the window and takes the clicks beside the dialog.
+**A dialog.** It comes after everything else, so it is on top. The dark box under it covers the window and takes the clicks beside the dialog. Keep that box: the test doesn't notice if it is gone.
 ```c
 /* dialog.c */
 #include "bare.h"
@@ -511,10 +512,11 @@ In the loop, after `int removed = -1;`: `for (int i = 0; i < count; i++) if (tas
 |---|---|
 | `useState(0)` | `int count = 0;` before the loop. A function that changes it gets `&count` |
 | `onClick`, `onChange` | `if (bare_button("Save").clicked)`, `if (bare_input(name, sizeof name).changed)`. `name` itself is changed already |
-| `useEffect(f, [])`, `useMemo` | code before the loop; compute it in each frame |
+| `useEffect(f, [])` | code before the loop |
 | `setInterval`, `fetch` | `if (bare_every(1))`; a thread that calls `bare_wake()`, in [programs.md](docs/agents/programs.md) |
 | `flex: 1`, `width: 100%` | `.width = BARE_GROW`, `.height = BARE_GROW` |
 | `align-items`, `justify-content` | `.align`, `.justify` |
+| `text-align: center` | `.align = BARE_CENTER, .width = BARE_GROW` on the column around the text. On the text it only moves the lines of a wrapped text |
 | `padding: 8px 16px` | `.pad = { 8, 16, 8, 16 }`: top, right, bottom, left. `.padding = 8` is all four |
 | `margin` | doesn't exist. `.gap` and `.padding` of the parent. To push to the right, an empty `bare_box(.width = BARE_GROW)` before it |
 | `z-index` | doesn't exist. What is called later is on top |
@@ -529,7 +531,7 @@ In the loop, after `int removed = -1;`: `for (int i = 0; i < count; i++) if (tas
 ## 7. Calls, fields and values
 | Call | What it returns | Fields |
 |---|---|---|
-| `bare_row(...) { }`, `bare_column(...) { }`, `bare_stack(...) { }` | nothing. In its `{ }`: `bare_this().clicked` | box |
+| `bare_row(...) { }`, `bare_column(...) { }`, `bare_stack(...) { }` | nothing. In its `{ }`: `bare_this().clicked`. A click on a button in it counts too. If that button sets a `bool deleted`, write after it `if (bare_this().clicked && !deleted)` | box |
 | `bare_box(...);` | `.clicked`, `.hovered`, `.pressed` | box |
 | `bare_text("Hi", ...);` | | text |
 | `bare_button("Save", ...)`, `bare_list_item("Inbox", i == selected, ...)` | `.clicked` | box |
@@ -542,27 +544,27 @@ In the loop, after `int removed = -1;`: `for (int i = 0; i < count; i++) if (tas
 
 - **box:** `.id .style .label .width .height .min_width .max_width .min_height .max_height .gap .padding .pad .align .justify .scroll .clip .position .anchor .x .y .color .text_color .border .border_color .radius .shadow .opacity .scale .offset .image .glass .hover .press .cursor .disabled .animate .animate_layout`
 - **text:** `.id .style .size .weight .italic .color .background .align .font .line_height .nowrap .ellipsis .max_lines .underline .strike .opacity .animate`
-- **input:** `.id .width .height .placeholder .label .multiline .lines .password .read_only .disabled .size`
-- **Sizes** are pixels, `BARE_GROW` (the free space) or `BARE_PERCENT(50)`. Left out: as large as the content. A `BARE_GROW` in a parent that is as large as its content gets nothing: give the parent a size too, up to the outermost column.
+- **input:** `.id .width .height .placeholder .label .multiline .lines .password .read_only .disabled .size`. Give each a `.width`, such as `BARE_GROW`: without it, it is only as wide as its text.
+- **Sizes** are pixels, `BARE_GROW` (the free space) or `BARE_PERCENT(50)`. Left out: as large as the content. A `BARE_GROW` in a parent that is as large as its content gets no room beyond that content: give the parent a size too, up to the outermost column.
 - **`.align`** is across, **`.justify`** along the row or column: `BARE_START`, `BARE_CENTER`, `BARE_END`. Only `.justify`: `BARE_SPACE_BETWEEN`.
 - **Colors:** `BARE_HEX(0x2878FF)`, `BARE_RGB(40, 120, 255)`, `BARE_RGBA(0, 0, 0, 150)`, `bare_theme()->accent` (also `background surface text muted border`). In a `static` write `{ 40, 120, 255, 255 }`.
 - **Theme styles:** `panel card button primary row input` for boxes, `title heading body caption` for texts: `.style = &bare_theme()->card`.
 - **Text:** `.weight = BARE_BOLD`, `.font = BARE_MONO`. **Shadow:** `.shadow = BARE_SHADOW_SOFT`. **Mouse:** `.cursor = BARE_CURSOR_HAND`.
 
 ## 8. When it goes wrong
-Read the first message only, repair it, and build again. A warning is a mistake too. GCC and Visual Studio say:
+Read the first message only, repair it, and build again. A warning is a mistake too. GCC, Visual Studio and Clang say, in this order:
 
 | Message, or what you see | Repair |
 |---|---|
-| `'BareTextStyle' has no member named 'padding'`; `'padding': is not a member of 'BareTextStyle'` <!-- CLANG: bare_text("Name", .padding = 8); --> | that call has no such field: see section 7. For a text, put a row around it |
-| `request for member 'clicked' in something not a structure or union`; `left of '.clicked' must have struct/union type` <!-- CLANG: if (bare_checkbox("On", &on).clicked) count++; --> | a checkbox and a slider return a `bool`: leave out `.clicked` |
-| `incompatible types when initializing type '_Bool' using type 'BareState'`; `Internal compiler error` <!-- CLANG: bool c = bare_button("a"); --> | add `.clicked` to the button |
-| `expected expression before 'for'`; `syntax error: 'for'` <!-- CLANG: if (bare_row(.gap = 8).clicked) count++; --> | a row returns nothing: use `bare_this().clicked` in its `{ }` |
-| `expected ';' before '{' token`; `missing ';' before '{'` <!-- CLANG: bare_box(.gap = 8) { bare_text("a"); } --> | a box, button or text has no `{ }`: use `bare_row` or `bare_column` |
-| `implicit declaration of function 'EndDrawing'`; `'EndDrawing' undefined` <!-- CLANG: EndDrawing(); --> | there is no such call: leave it out, or find the right one in section 7 |
-| `unsigned conversion from 'int' to 'unsigned char'`; `truncation from 'int' to 'uint8_t'` <!-- CLANG: bare_box(.color = 0xFF0000); --> | `.color = BARE_HEX(0xFF0000)` |
-| `braces around scalar initializer`; `too many initializers` <!-- CLANG: bare_column(.padding = {8, 16}) { } --> | `.pad = { 8, 16, 8, 16 }` |
-| `makes integer from pointer without a cast`; `'BareId' differs in levels of indirection` <!-- CLANG: bare_button("Add %s", name); --> | `.id = BARE_ID("save")`; `bare_button(bare_fmt("Add %s", name))` |
+| `'BareTextStyle' has no member named 'padding'`; `'padding': is not a member of 'BareTextStyle'`; `field designator 'padding' does not refer to any field in type 'BareTextStyle'` | that call has no such field: see section 7. For a text, put a row around it |
+| `request for member 'clicked' in something not a structure or union`; `left of '.clicked' must have struct/union type`; `member reference base type 'bool' is not a structure or union` | a checkbox and a slider return a `bool`: leave out `.clicked` |
+| `used struct type value where scalar is required`; `struct comparison illegal`; `statement requires expression of scalar type`; or `incompatible types when initializing type '_Bool' using type 'BareState'`; `Internal compiler error`; `initializing 'bool' with an expression of incompatible type 'BareState'` | add `.clicked` to the button, `.submitted` or `.changed` to the input |
+| `expected expression before 'for'`; `syntax error: 'for'`; `expected expression` | a row returns nothing: use `bare_this().clicked` in its `{ }` |
+| `expected ';' before '{' token`; `missing ';' before '{'`; `expected ';' after expression` | a box, button or text has no `{ }`: use `bare_row` or `bare_column` |
+| `implicit declaration of function 'EndDrawing'`; `'EndDrawing' undefined`; `call to undeclared function 'EndDrawing'` | there is no such call: leave it out, or find the right one in section 7 |
+| `unsigned conversion from 'int' to 'unsigned char'`; `truncation from 'int' to 'uint8_t'`; `implicit conversion from 'int' to 'uint8_t'` | `.color = BARE_HEX(0xFF0000)` |
+| `braces around scalar initializer`; `too many initializers`; `excess elements in scalar initializer` | `.pad = { 8, 16, 8, 16 }` |
+| `makes integer from pointer without a cast`; `'BareId' differs in levels of indirection`; `incompatible pointer to integer conversion initializing 'BareId'` | `.id = BARE_ID("save")`; `bare_button(bare_fmt("Add %s", name))` |
 | `'strcpy': This function or variable may be unsafe` (Visual Studio) | nothing: this warning is no mistake |
 | the window shows `%d`; or a text becomes nonsense | rule 4: `bare_fmt`, and an array for what is kept |
 | a value never changes, or is always 0 | rule 1: it is declared in the loop |
@@ -573,14 +575,14 @@ Read the first message only, repair it, and build again. A warning is a mistake 
 | `! no name: give it .label` | rule 10 |
 | `no element matches`, with `near` or `instead` below it | use the name that stands there. If it is `text`, but in a button: `button "Save"` |
 | `it has no size`; a list doesn't scroll | give it, and each parent, a size: see Sizes above |
-| the first Escape does nothing | a clicked button has the focus and takes it: `bare_focus(0)` after the click, as in `dialog.c` |
+| the first Escape does nothing; Enter or Space presses a button again | a clicked button keeps the focus and takes these keys: `bare_focus(0)` after the click, as in `dialog.c` |
 
 ## 9. What you may not expect
 - **Movement is one field.** `.animate = BARE_SPRING_SNAPPY` lets size, color, opacity and place glide to each new value. Items with an id glide to their new place when a list is sorted: `.animate_layout = BARE_SPRING_SMOOTH`.
 - **Glass:** `.glass = BARE_GLASS` or `BARE_GLASS_FROSTED` on a box bends what is behind it. Put it after a picture, in a `bare_stack`.
 - **Pictures of a gallery:** `.image = bare_picture(path, .width = 480, .height = 270)`, called in each frame. It loads in the background.
-- **Text fields** have undo, copy, paste, selection and all the usual keys already. Don't write any of that.
-- **An idle app needs no CPU.** `bare_wake()` from a thread asks for a frame. `./build/bin/bare time build/bin/myapp` measures the start.
+- **Text fields** have undo, copy, paste, selection and all the usual keys already.
+- **An idle app needs no CPU.** `./build/bin/bare time build/bin/myapp` measures the start.
 
 ## 10. More pages
 - [docs/agents/programs.md](docs/agents/programs.md): four more programs. Data from a thread, opening and saving a file, dragging to sort, a dashboard.
