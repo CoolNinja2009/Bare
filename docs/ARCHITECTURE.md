@@ -759,6 +759,8 @@ bare (tools/bare)                          the app
   and checks that the mouse would really hit it, and `act.c` sends ordinary events. The screen reader's click isn't used: it
   would reach a covered button.
 - The tool starts the app on a desktop that is never shown (Windows) or without a display (Linux), with a new home folder.
+  On Windows all runs share that desktop, `bare-test`. Windows' own `waitfor.exe` keeps it for 5 minutes, then the next run makes it
+  again: every new desktop costs Windows' compositor work, and part of that load stays for minutes at least.
 
 **Capture.** With `BARE_CAPTURE=out.bmp` (and optionally `BARE_CAPTURE_FRAMES=N`, default 2) the SDL3 backend never
 sleeps, saves frame N to the file and quits. It is how rendering is checked without screenshots, and the basis of the

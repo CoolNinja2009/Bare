@@ -1,5 +1,5 @@
 /* Opens windows behind Bare's back: one of its own and a message box, which blocks. Windows only.
- * On a desktop that isn't one of the tool's private ones it opens nothing and ends with 77: a broken tool, or someone who starts it by
+ * On a desktop that isn't the tool's hidden one it opens nothing and ends with 77: a broken tool, or someone who starts it by
  * hand, must never put these windows on the screen. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -20,7 +20,7 @@ static bool is_private(void) {
     bool known = name_of(input, shown, sizeof shown);
     if (input) CloseDesktop(input);
     if (!name_of(GetThreadDesktop(GetCurrentThreadId()), mine, sizeof mine)) return false;
-    return !strncmp(mine, "bare-test-", 10) && !(known && !strcmp(mine, shown));
+    return !strncmp(mine, "bare-test", 9) && !(known && !strcmp(mine, shown));
 }
 
 int main(void) {

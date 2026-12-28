@@ -11,6 +11,8 @@
 #include <wctype.h>
 
 #define END_S  5.0          /* the app's time to end once the script is done */
+#define DESKTOP L"bare-test"   /* tests/test_unseen_win32.c, test_desktop_win32.c and apps/rude.c know this name */
+#define KEEP_S  300         /* how long the hidden desktop stays, from when it was made */
 #define KILLED 0x62617265u  /* the exit code of what we kill, to tell it from an app that ended at that very moment */
 
 /* ---- text ------------------------------------------------------------------- */
@@ -219,6 +221,63 @@ static bool start(const BareSpawn *s, HANDLE job, HANDLE in, HANDLE out, wchar_t
     return ok;
 }
 
+/* Something that has the desktop open for KEEP_S, or the next run would have to make another. A program of Windows' own, as bare.exe
+ * couldn't be built again while a copy of it runs. A second one ends at once: the name it waits for is taken. If it can't start, the
+ * desktop goes with the last run that uses it, so there is nothing to report. */
+static void keep(HDESK desktop) {
+    wchar_t folder[MAX_PATH], exe[MAX_PATH + 16], line[80], name[] = DESKTOP;
+    DWORD session = 0;
+    UINT n = GetSystemDirectoryW(folder, MAX_PATH);
+    HANDLE nul = open_inherited(L"NUL", GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING);
+    if (!nul || !n || n >= MAX_PATH) { close(nul); return; }
+    ProcessIdToSessionId(GetCurrentProcessId(), &session);   /* the name is the whole computer's, a desktop only this user's */
+    swprintf(exe, MAX_PATH + 16, L"%ls\\waitfor.exe", folder);
+    STARTUPINFOEXW si = { 0 };
+    si.StartupInfo.cb = sizeof si;
+    si.StartupInfo.lpDesktop = name;
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_FORCEOFFFEEDBACK;
+    si.StartupInfo.hStdInput = si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = nul;
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &size);
+    si.lpAttributeList = need(malloc(size));
+    HANDLE given[] = { nul, (HANDLE)desktop };   /* not the pipe of whoever reads our output: they would wait for it to close */
+    if (InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size)) {
+        bool ok = UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, given, sizeof given, NULL, NULL);
+        /* Out of a job that ends with this run, where that is allowed. In Windows' folder: a current folder can't be deleted. */
+        for (DWORD out = CREATE_BREAKAWAY_FROM_JOB; ok; out = 0) {
+            PROCESS_INFORMATION p;
+            swprintf(line, 80, L"waitfor.exe /t %d BareTestDesktop%lu", KEEP_S, session);   /* the call may write to it */
+            if (CreateProcessW(exe, line, NULL, NULL, TRUE, out | DETACHED_PROCESS | EXTENDED_STARTUPINFO_PRESENT, NULL, folder, &si.StartupInfo, &p)) {
+                close(p.hThread), close(p.hProcess);
+                break;
+            }
+            if (!out) break;
+        }
+        DeleteProcThreadAttributeList(si.lpAttributeList);
+    }
+    free(si.lpAttributeList);
+    close(nul);
+}
+
+/* The desktop for the app's windows. It is never shown: nobody switches to it. All runs share one, because Windows' compositor (dwm.exe)
+ * works for every new desktop, and not all of that load ends with it: after 1,800 runs with one each, moving a window cost it about
+ * twice as much for minutes. `name` gets its name. */
+static HDESK open_desktop(wchar_t *name, size_t cap) {
+    SECURITY_ATTRIBUTES inherit = { sizeof inherit, NULL, TRUE };
+    swprintf(name, cap, L"%ls", DESKTOP);
+    HDESK desktop = OpenDesktopW(name, 0, FALSE, GENERIC_ALL);
+    if (desktop) return desktop;
+    if (GetLastError() == ERROR_ACCESS_DENIED) {   /* made by a run with administrator rights: one of our own, this once */
+        swprintf(name, cap, L"%ls-%lu", DESKTOP, GetCurrentProcessId());
+        return CreateDesktopW(name, NULL, NULL, 0, GENERIC_ALL, NULL);
+    }
+    desktop = CreateDesktopW(name, NULL, NULL, 0, GENERIC_ALL, &inherit);   /* opens it if another run was faster */
+    DWORD error = GetLastError();
+    if (desktop) keep(desktop);
+    SetLastError(error);
+    return desktop;
+}
+
 /* Until it ends or may not go on. */
 static void watch(const BareSpawn *s, HANDLE process, BareSpawnResult *r) {
     double end = r->started_at + s->timeout;
@@ -282,8 +341,7 @@ BareSpawnResult bare_spawn(const BareSpawn *s) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);   /* the app inherits it: no crash dialogs */
     if (stop && WaitForSingleObject(stop, 0) == WAIT_OBJECT_0) { r.interrupted = true; return r; }
     wchar_t name[64], *path = wide(s->output);
-    swprintf(name, 64, L"bare-test-%lu", GetCurrentProcessId());
-    HDESK desktop = CreateDesktopW(name, NULL, NULL, 0, GENERIC_ALL, NULL);   /* never shown: nobody switches to it */
+    HDESK desktop = open_desktop(name, 64);
     if (!desktop) explain(r.note, sizeof r.note, "no private desktop, a window of the app's own could show: ", GetLastError());
     HANDLE job = make_job(), in = open_inherited(L"NUL", GENERIC_READ, OPEN_EXISTING);
     HANDLE out = open_inherited(path, GENERIC_WRITE, CREATE_ALWAYS);

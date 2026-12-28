@@ -595,6 +595,14 @@ expect #rows contains "Row 3"
         endif()
         add_test(NAME unseen_rude COMMAND test_unseen_win32 2 2 $<TARGET_FILE:bare_cli> test $<TARGET_FILE:app_rude>)
         set_tests_properties(unseen_rude ${unseen} PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy" TIMEOUT 60)
+        add_executable(test_desktop_win32 test_desktop_win32.c)
+        target_compile_options(test_desktop_win32 PRIVATE ${BARE_WARNINGS})
+        target_link_libraries(test_desktop_win32 PRIVATE user32)
+        if(MSVC)
+            target_compile_definitions(test_desktop_win32 PRIVATE _CRT_SECURE_NO_WARNINGS)
+        endif()
+        add_test(NAME one_hidden_desktop COMMAND test_desktop_win32 $<TARGET_FILE:bare_cli> test $<TARGET_FILE:app_form> -c "expect #save")
+        set_tests_properties(one_hidden_desktop PROPERTIES TIMEOUT 60)
     endif()
 
     # bare tree
