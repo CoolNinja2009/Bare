@@ -367,7 +367,7 @@ if(TARGET bare_cli AND BARE_TESTABLE)
         "MATCH=${asked} Enter key, but edit[^\n]*A field keeps the keys" NOT_MATCH=submitted)
 
     # A clock that stands still, seen by an expect alone.
-    set(clock "\n  hint     the app is asleep, so a clock stands still: if time should change this text, call bare_every.1. in each frame\n")
+    set(clock "\n  hint     only the numbers differ, and the app slept while this waited. If time should change them, call bare_every.1. in each frame. if not, the number itself is wrong\n")
     set(later "expect text \"Time: 30 s\"")
     cli_test(clock_asleep 1 ${hints} "ARGS=--\;timer" "DO=click button \"Start\"\; ${later}" "MATCH=no element matches.*${clock}"
         "NOT_MATCH=  hint     .*  hint     ")
@@ -376,9 +376,9 @@ if(TARGET bare_cli AND BARE_TESTABLE)
         "${no_hint}")
     cli_test(clock_not_a_text 1 ${hints} "ARGS=--\;timer" "DO=expect button \"Start 2\"" "MATCH=no element matches" "${no_hint}")
     cli_test(clock_after_wait 1 ${hints} "ARGS=--\;timer" "DO=click button \"Start\"\; wait 2\; ${later}" "MATCH=nothing asked for a frame"
-        "NOT_MATCH=a clock stands still")
+        "NOT_MATCH=only the numbers differ")
     cli_test(clock_beside_another 1 ${hints} "ARGS=--\;timer" "DO=click slider \"Volume\"\; ${later}" "MATCH=only 18 wide"
-        "NOT_MATCH=a clock stands still")
+        "NOT_MATCH=only the numbers differ")
 
     # What commands do to an app.
     set(form APP=$<TARGET_FILE:app_form>)

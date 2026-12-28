@@ -127,8 +127,8 @@ sleeps until there is input, so a clock of its own stands still. `bare_every(1)`
 `hint     the app asked for the Enter key, but edit "Name" took it`: a focused field or button gets some keys before the app
 does, so `bare_key_pressed` said false. For Enter in a one-line field use its `.submitted`; a field keeps what it types with; else `bare_focus(0)` after the click.
 
-`hint     the app is asleep, so a clock stands still`: an `expect text` found the same text with other numbers, and the app
-drew no frame while it waited. If time should change it, call `bare_every(1)` in each frame.
+`hint     only the numbers differ, and the app slept while this waited`: a clock that stands still looks like this, and so does a
+wrong sum. If time should change the number, call `bare_every(1)` in each frame; if not, look at how it is worked out.
 
 `BARE_CAPTURE`, `BARE_RECORD`, `BARE_EVENTS` and the variables that go with them don't reach the app. A note says so. Use `shot`.
 

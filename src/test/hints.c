@@ -150,6 +150,6 @@ void bare__hints_tell(const BareCommand *c) {
                         h.field ? ". A field keeps the keys it types with: use another key or a button"
                                 : ": call bare_focus(0) after the click");
     if (h.clock && !told && !key)
-        bare__test_line("  hint     the app is asleep, so a clock stands still: if time should change this text, call bare_every(1) "
-                        "in each frame");
+        bare__test_line("  hint     only the numbers differ, and the app slept while this waited. If time should change them, call "
+                        "bare_every(1) in each frame; if not, the number itself is wrong");
 }
