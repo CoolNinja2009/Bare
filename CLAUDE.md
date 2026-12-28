@@ -37,7 +37,8 @@ int main(void) {
 
 ## Decisions (don't change without asking the user)
 
-- C11, no C++. Shaders are the only non-C code.
+- C11, no C++. Shaders are the only non-C code, and `bindings/`: each language's layer is written in that language.
+- After a change to `include/bare.h`, run `python bindings/generate.py` (needs pycparser) and commit what it writes.
 - Prefixes: `bare_` functions, `Bare` types, `BARE_` macros and enum values.
 - Layers: **core** (layout, styles, animation, interaction → flat draw commands: rect, text, image, clip push/pop)
   never includes SDL/sokol/GPU headers; **renderer** (`BareRenderer`) turns draw commands into GPU calls;
@@ -77,6 +78,8 @@ cmake/compile_shaders.cmake  the bare_shaders target's script (glslc + shadercro
 cmake/BareShaders.cmake   bare_add_shaders(): apps' own GLSL -> a header of BareShaderCode (canvas passes)
 assets/fonts/             default font (Inter Latin subset, OFL)
 assets/icon/              the logo (logo.png master), bare.ico (every example exe embeds it on Windows), bare-512.png
+bindings/                 Bare for other languages: generate.py + generator/ (bare.h -> raw modules, export lists, abi.c), shared.c
+                          (the bare_shared library, -DBARE_BUILD_SHARED=ON), tests/ (parity with C), python/ (the layer)
 tests/                    headless tests; bare_test.h is the runner; apps/ + scripts/ + cli.cmake test the bare tool;
                           models/trial.py = weak local models writing scripts (by hand, not in ctest)
 examples/                 one small program per feature; fluid/ = canvas showcase with its own shaders
@@ -147,7 +150,7 @@ ctest --test-dir build-msvc -C Debug --output-on-failure
 ```
 
 Options: `-DBARE_BACKEND=SDL3|SOKOL`, `-DBARE_BUILD_TESTS=ON`, `-DBARE_BUILD_EXAMPLES=ON`,
-`-DBARE_DEFAULT_FONT=ON`, `-DBARE_TESTABLE=ON` (OFF: no `bare test` in the library), `-DBARE_BUILD_BENCH=ON` (Release; see `bench/README.md`). Regenerate shader blobs: `cmake --build build --target bare_shaders`.
+`-DBARE_DEFAULT_FONT=ON`, `-DBARE_TESTABLE=ON` (OFF: no `bare test` in the library), `-DBARE_BUILD_BENCH=ON` (Release; see `bench/README.md`), `-DBARE_BUILD_SHARED=ON` (`bare_shared` and the bindings' tests). Regenerate shader blobs: `cmake --build build --target bare_shaders`.
 CI: `.github/workflows/examples.yml` builds and tests on Windows (MSVC, static CRT), Linux (Ubuntu) and macOS (Apple
 silicon) on every push to main that touches source (not README, licence or docs), then publishes every example as a
 release `build-N`. Packaged builds set `-DBARE_EXAMPLE_ASSETS=assets/` (files beside the exe, relative to the working directory).
@@ -173,6 +176,16 @@ then update `bench/README.md` and the **Optimizations** list below. Keep `docs/G
 - GCC and MSVC Debug builds and headless suites passed before the final document regression; see current audit validation for the final run. MSVC reports existing CRT deprecation and Singularity C4701 warnings.
 
 ## Current status
+
+**2026-12-28: Bare for other languages, Python first (branch `language-bindings`, bindings/python/README.md).** One shared library,
+`bare_shared`, that exports exactly `bare.h`; `bindings/generate.py` writes the raw module and export lists from the header, and a
+handwritten layer per language sits on top. Python (ctypes, 3.10+): everything but the GPU programming calls, which stay raw.
+`bare.h` gained `bare_free`. Automatic ids hash the *address* of the file name, so a layer keeps one C string per file for ever.
+Tests (`python_*`, `bindings_*`): layout of every struct against the C compiler, apps driven by `bare test`, and `python_parity`: the
+widgets example has the same `bare tree` in C and Python. 1,000 boxes: ~3.5 ms of Python. All 531
+tests pass with GCC and MSVC, all 514 on Arch (Ctrl+C there on SDL's offscreen driver); on macOS 26 (Intel) the Python tests ran by hand
+with its Python 3.9, as ctest wants 3.10, and Ctrl+C and the generator weren't checked. Not done: C++, Rust, Go, packages
+for download, a run by hand with a real mouse and keyboard.
 
 **2026-12-27: invisible testing (branch `invisible-testing`, TESTING.md, ARCHITECTURE §14).** `bare test APP script` runs an unchanged
 app with nothing on the desktop: `BARE_TEST` makes `bare.c` take `src/backend/headless/` (no SDL video, virtual clock, `soft.c`

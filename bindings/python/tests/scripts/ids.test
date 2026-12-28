@@ -1,0 +1,14 @@
+click button "second"
+expect text "second=1"
+click button "loop 1"
+expect text "loop 1=1 second=1"
+expect button "loop 1" focused
+key f2
+expect text "a row above"
+expect button "loop 1" focused
+click button "first"
+expect text "first=1 loop 1=1 second=1"
+expect text "row 0"
+expect text "row 900" absent
+expect text "rich text"
+expect text "list is 60 high"

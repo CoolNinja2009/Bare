@@ -799,7 +799,8 @@ TEST(fallback_font_loads_on_the_first_missing_character) {
     int n = 0;
     unsigned char *px = bare_text_pixels("\xE4\xB8\xAD", fake, 10, &n, NULL, NULL, NULL, NULL);
     CHECK(px != NULL && n > 0);
-    free(px);
+    bare_free(px);
+    bare_free(NULL);
     bare_ctx_destroy(ctx);
     ctx = NULL;
     CHECK(unmapped == 1);

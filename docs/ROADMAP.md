@@ -214,6 +214,18 @@ Done 2026-12-24. [ARCHITECTURE.md](ARCHITECTURE.md) §15 has the design.
 (`atspi_linux.c` serves one); see-through windows on Linux, and a check of them on a Mac; one desktop capture per
 monitor instead of one per window.
 
+## [~] Bare for other languages (added by the user)
+
+`bindings/`: one shared library, raw modules generated from `bare.h`, a handwritten layer per language.
+Design: `docs/superpowers/specs/2026-12-28-language-bindings-design.md`.
+
+- [x] The shared library, the generator, the check of every struct against C, `widgets.c` as the parity test.
+- [x] Python.
+- [ ] C++.
+- [ ] Rust.
+- [ ] Go, and `docs/BINDINGS.md`: how to add a language.
+- [ ] Packages for download (PyPI, crates.io, ...): the user hasn't asked for these yet.
+
 ## [~] Invisible testing: `bare test`, `bare tree`, `bare time` (added by the user)
 
 Built 2026-12-27, checked on Windows. [TESTING.md](TESTING.md) is how to use it, [ARCHITECTURE.md](ARCHITECTURE.md) §14 how it works.
