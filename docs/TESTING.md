@@ -244,14 +244,13 @@ though its users never wait for the GPU.
 
 | | Windows | Linux | macOS |
 |---|---|---|---|
-| `bare test`, `bare tree` | works | works | see below |
-| `--gpu` | works, D3D12 and Vulkan | works, needs Vulkan: run only on Mesa's software driver | not expected to work: SDL needs a real window for Metal |
-| `bare time` | works | works | only the CPU number expected |
+| `bare test`, `bare tree` | works | works | works |
+| `--gpu` | works, D3D12 and Vulkan | works, needs Vulkan: run only on Mesa's software driver | not supported yet: exit code 2 |
+| `bare time` | works | works | only the CPU number |
 | A window that the app makes itself, without Bare | can't appear: hidden desktop | can't appear: no display | **could appear** |
 
-**Not checked on macOS yet.** Its last CI run had only the start of this: an app that starts, draws, and ends or crashes. The
-commands, `expect`, `bare tree`, file dialogs, `--gpu` and `bare time` haven't been built there since. Linux: every test passes on
-Arch, with GCC and with clang (2026-12-28).
+Every test passes on Windows 11 (GCC, MSVC), Arch Linux (GCC, clang) and macOS 26 on an Intel processor, where those of `--gpu` are
+skipped (2026-12-28). Not run yet on Apple silicon, on a Mac's or a Linux computer's own graphics card, or on Ubuntu.
 
 ## How weak models do with it
 

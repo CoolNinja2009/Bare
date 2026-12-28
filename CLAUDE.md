@@ -180,8 +180,8 @@ draws), `src/test/` runs the script's commands between frames as real mouse and 
 hidden desktop with an empty home folder and judges the report. `bare tree` (`--all`: source lines, layout mistakes), `--gpu`,
 `bare time`. New for apps: `.disabled` on boxes and `bare_input`; one more frame after input that reached an element. Tests: `cli_*`,
 `docs_*` (the examples of TESTING.md). Weak models (`tests/models/trial.py`, within three tries): `qwen3:14b`
-solves 5 of 6 tasks, `llama3.2:3b` 2 of 6; most first misses are `visible` or `present` after a target. Limits: the actions, `expect`, the tree,
-dialogs, `--gpu` and `time` were not built on macOS (CI last ran on 1714da6; Linux: 497/497 on the Arch VM, GCC and clang); `--cold` never ran with administrator rights;
+solves 5 of 6 tasks, `llama3.2:3b` 2 of 6; most first misses are `visible` or `present` after a target. Linux (Arch VM, GCC and clang) and macOS 26
+(Intel VM): all 497 tests pass, `--gpu` skipped on macOS. Limits: not run on Apple silicon (CI last ran on 1714da6); `--cold` never ran with administrator rights;
 `bare_rt` apps can't be tested; see TESTING.md for what counts as visible.
 
 **2026-12-26: a window that the CPU draws (branch `cpu-window`).** `bare_window_cpu(true)` draws with `soft.c` and closes the GPU
