@@ -299,6 +299,128 @@ TEST(disabled_widgets_keep_their_values) {
     reset();
 }
 
+/* ---- a slider for whole numbers ----------------------------------------------- */
+
+static int whole = 40;
+static float low = 0, high = 100;
+
+static bool int_ui(void) {
+    begin();
+    bool moved = bare_slider(&whole, low, high, .id = BARE_ID("whole"), .width = 220, .height = 24);
+    end();
+    return moved;
+}
+
+static void int_start(int v, float lo, float hi) {
+    whole = v; low = lo; high = hi;
+    int_ui();
+}
+
+/* Presses k with the slider focused; returns whether it moved. */
+static bool int_key(BareKey k) {
+    bare_focus(bare_id("whole"));
+    int_ui();
+    key(k);
+    return int_ui();
+}
+
+TEST(slider_takes_an_int) {
+    int_start(40, 0, 100);
+    button(true, 110, 12);
+    CHECK(int_ui() && whole == 50);
+    button(false, 110, 12);
+    CHECK(!int_ui() && whole == 50);
+    button(true, 9 + 202 * 0.254f, 12);   /* 25.4: the nearest whole number */
+    CHECK(int_ui() && whole == 25);
+    move(9 + 202 * 0.256f, 12);
+    CHECK(int_ui() && whole == 26);
+    move(9 + 202 * 0.257f, 12);           /* the same number: it didn't move */
+    CHECK(!int_ui() && whole == 26);
+    move(900, 12);
+    CHECK(int_ui() && whole == 100);
+    button(false, 900, 12);
+    begin();
+    CHECK(!bare_slider((int *)NULL, 5, 100));   /* no value: it only shows */
+    CHECK(!bare_slider((int *)NULL, 100, 5));
+    end();
+    reset();
+}
+
+TEST(int_slider_moves_by_at_least_one) {
+    int_start(5, 0, 10);
+    CHECK(int_key(BARE_KEY_RIGHT) && whole == 6);
+    CHECK(int_key(BARE_KEY_LEFT) && whole == 5);
+    CHECK(int_key(BARE_KEY_PAGE_UP) && whole == 6);
+    CHECK(int_key(BARE_KEY_END) && whole == 10);
+    CHECK(!int_key(BARE_KEY_RIGHT) && whole == 10);
+    CHECK(int_key(BARE_KEY_HOME) && whole == 0);
+    int_start(5, 10, 0);                  /* a range that runs down: right goes to its end, as with a float */
+    CHECK(int_key(BARE_KEY_RIGHT) && whole == 4);
+    int_start(100, 0, 1000);              /* a hundredth of the range, where that is more than 1 */
+    CHECK(int_key(BARE_KEY_RIGHT) && whole == 110);
+    CHECK(int_key(BARE_KEY_PAGE_DOWN) && whole == 10);
+    reset();
+}
+
+TEST(int_slider_leaves_a_large_value_alone) {   /* a float has no 16777217 */
+    int_start(16777217, 0, 20000000);
+    CHECK(!int_ui() && whole == 16777217);
+    int_start(16777217, 16777200, 16777300);
+    CHECK(int_key(BARE_KEY_RIGHT) && whole == 16777218);
+    CHECK(int_key(BARE_KEY_RIGHT) && whole == 16777219);
+    int_start(2147483647, 0, 2147483648.0f);    /* as a float, the end of this range is no int any more */
+    CHECK(!int_ui() && whole == 2147483647);
+    CHECK(!int_key(BARE_KEY_END) && whole == 2147483647);
+    reset();
+}
+
+TEST(int_slider_comes_into_its_range) {
+    whole = 500; low = 0; high = 100;
+    CHECK(int_ui() && whole == 100);
+    whole = -3;
+    CHECK(int_ui() && whole == 0);
+    whole = 9; high = 5.5f;                     /* never past an end that isn't whole */
+    CHECK(int_ui() && whole == 5);
+    value = 500;                                /* the float one, as ever */
+    begin();
+    CHECK(bare_slider(&value, 0, 100) && value == 100);
+    end();
+    reset();
+}
+
+/* A control for either kind: each call takes the slider for its own type. */
+TEST(slider_still_takes_float_pointers) {
+    struct { float f; int n; } both = { 0.25f, 3 }, *s = &both;
+    float f = 0.5f, *p = &f, many[2] = { 0.1f, 0.2f };
+    const BareBox look = { .height = 24 };
+    int *const n = &s->n;
+    for (int frame = 0; frame < 2; frame++) {
+        begin();
+        bool moved = false;
+        bare_column(.width = 220) {
+            moved |= bare_slider(&f, 0, 1);
+            moved |= bare_slider(p, 0, 1, .id = BARE_ID("p"), .width = 220, .height = 24);
+            moved |= bare_slider(&s->f, 0, 1, .style = &look);
+            moved |= bare_slider(many + 1, 0, 1);
+            moved |= bare_slider(many, 0, 1);
+            moved |= bare_slider(n, 0, 10);
+        }
+        end();
+        CHECK(!moved && f == 0.5f && both.f == 0.25f && both.n == 3 && many[0] == 0.1f && many[1] == 0.2f);
+    }
+    BareRect r;
+    CHECK(bare_ctx_rect(ctx, bare_id("p"), &r));
+    button(true, r.x + 9 + 202 * 0.254f, r.y + 12);   /* and it isn't rounded */
+    begin();
+    bare_column(.width = 220) {
+        bare_slider(&f, 0, 1);
+        CHECK(bare_slider(p, 0, 1, .id = BARE_ID("p"), .width = 220, .height = 24));
+    }
+    end();
+    CHECK_NEAR(f, 0.254f, 1e-4f);
+    reset();
+}
+
 int main(void) {
     RUN(button_click_returns_true_once);
     RUN(button_is_pressed_by_enter_and_space_when_focused);
@@ -311,5 +433,10 @@ int main(void) {
     RUN(input_option_disabled);
     RUN(disabled_widgets_are_dimmed_once);
     RUN(disabled_widgets_keep_their_values);
+    RUN(slider_takes_an_int);
+    RUN(int_slider_moves_by_at_least_one);
+    RUN(int_slider_leaves_a_large_value_alone);
+    RUN(int_slider_comes_into_its_range);
+    RUN(slider_still_takes_float_pointers);
     return test_report();
 }

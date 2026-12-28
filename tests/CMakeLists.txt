@@ -8,6 +8,12 @@ endforeach()
 if(MSVC)
     target_compile_definitions(test_handy PRIVATE _CRT_SECURE_NO_WARNINGS)   # freopen, fopen
 endif()
+# An app outside C11 mode (a Visual Studio project without /std:c11) has bare.h too, without _Generic.
+add_executable(test_old_c test_old_c.c)
+target_link_libraries(test_old_c PRIVATE bare_core)
+target_compile_options(test_old_c PRIVATE ${BARE_WARNINGS})
+set_target_properties(test_old_c PROPERTIES C_STANDARD 99)
+add_test(NAME old_c COMMAND test_old_c)
 target_compile_definitions(test_text PRIVATE BARE_TEST_ASSETS="${PROJECT_SOURCE_DIR}/examples/assets/")
 
 # The backend's DXBC edits are plain C, tested on the shader blobs FXC made.

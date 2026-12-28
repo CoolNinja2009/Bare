@@ -84,6 +84,11 @@ int bare__tree_push(BareContext *ctx, const BareBox *in, const char *file, int l
     BareElem *e = &ctx->elems[index];
     memset(e, 0, sizeof *e);
     bare__style_box(ctx, in, &e->box, file, line);   /* its style chain under it */
+    if (e->box.label) {   /* .label = "Back" says all of .a11y that most elements need; what .a11y has itself stays */
+        if (!e->box.a11y.label) e->box.a11y.label = e->box.label;
+        if (!e->box.a11y.role) e->box.a11y.role = bare__reacts(e) ? BARE_ROLE_BUTTON : BARE_ROLE_GROUP;
+        e->box.label = NULL;   /* the app's string, which may be gone when the frame ends: a11y.label is the one that is kept */
+    }
     if (e->box.a11y.role) {
         if (ctx->a11y_listening || ctx->shared->id_names) bare__a11y_keep(ctx, &e->box.a11y);
         else ctx->names_kept = false;   /* also when it's switched off in the middle of a frame */

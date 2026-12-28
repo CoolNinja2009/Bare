@@ -140,7 +140,7 @@ It adds every other box as `(box)`, with the line of the source it comes from, a
 | `covered by ...`, `out of sight`, `only a 2 px strip in view`, `has no size`, `fully transparent` | nobody can see it, or hardly |
 
 `bare tree` without `--all` prints the last row's marks too, and `no name`, `no role` and `.a11y.disabled doesn't stop clicks`: what a
-script or a screen reader can't find or use.
+script or a screen reader can't find or use. `! no name: give it .label` is for controls: `bare_slider(&volume, 0, 100, .label = "Volume")`.
 
 A mark is a hint. Bare can't know that an ellipsis is meant, or that a wallpaper is larger than the window on purpose.
 

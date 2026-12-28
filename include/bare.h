@@ -249,8 +249,14 @@ typedef enum BareCursor {
  * Bare's widgets set this themselves; boxes an app builds into a control say
  * what they are:
  *
+ *     bare_row(.label = "Back", .hover = { .scale = 1.1f }) { icon }   // a name is often all it needs
  *     bare_row(.id = BARE_ID("back"), .a11y = { .role = BARE_ROLE_BUTTON, .label = "Back" }) { icon }
  *     bare_row(.a11y = { .role = BARE_ROLE_LIST_ITEM, .selected = sel, .index = i + 1, .count = n }) { name }
+ *
+ * .label on any element is its name, for tests (docs/TESTING.md) too. A box
+ * with a .label and no role is a button when it reacts to the mouse (a hover
+ * or press look, a cursor, .focusable), and a group otherwise. What .a11y says
+ * wins, and .a11y.label without a role does nothing.
  *
  * With no .label the name is the text inside it (a dialog's: its first
  * text, as a title names a window). Text that isn't inside a
@@ -909,6 +915,9 @@ typedef struct BareBox {
     BareAnim animate_layout;    /* overrides .animate for position and size */
 
     BareA11y a11y;              /* what a screen reader sees (see BareA11y); not taken from .style */
+    const char *label;          /* its name for tests and screen readers, where the text in it doesn't say it: a slider, an
+                                   icon button. A box without a role becomes a button or a group (see BareA11y). Not
+                                   taken from .style */
 } BareBox;
 
 typedef enum BareTransform { BARE_TRANSFORM_NONE = 0, BARE_UPPERCASE, BARE_LOWERCASE } BareTransform;
@@ -1376,7 +1385,7 @@ const BareTheme *bare_theme_light(void);
  *
  *     if (bare_button("Save", .style = &bare_theme()->primary).clicked) save();
  *     bare_checkbox("Wrap lines", &wrap);                // true when toggled
- *     bare_slider(&volume, 0, 100, .width = 240);        // true when moved; drag, or arrows
+ *     bare_slider(&volume, 0, 100, .label = "Volume");   // true when moved; drag, or arrows
  *     for (int i = 0; i < n; i++)
  *         if (bare_list_item(names[i], i == sel, .id = BARE_IDI("item", i)).clicked) sel = i;
  */
@@ -1384,8 +1393,14 @@ const BareTheme *bare_theme_light(void);
 #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
 /* (label, bool *value, ...) */
 #define bare_checkbox(...)     bare_checkbox_(BARE__ARG1(__VA_ARGS__), BARE__ARG2(__VA_ARGS__), &(BareBox){ BARE__AFTER2(__VA_ARGS__) .dir = 0 },                    __FILE__, __LINE__)
-/* (float *value, lo, hi, ...) */
-#define bare_slider(...)     bare_slider_(BARE__ARG1(__VA_ARGS__), BARE__ARG2(__VA_ARGS__), BARE__ARG3(__VA_ARGS__),                  &(BareBox){ BARE__AFTER3(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+/* (float *value, lo, hi, ...), or (int *value, lo, hi, ...), which moves in whole numbers. The int needs a compiler in C11 mode
+ * (Visual Studio: /std:c11). Without it, sliders take a float. */
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+#  define BARE__SLIDER(v) _Generic((v), int *: bare_slider_int_, default: bare_slider_)
+#else
+#  define BARE__SLIDER(v) bare_slider_
+#endif
+#define bare_slider(...)     BARE__SLIDER(BARE__ARG1(__VA_ARGS__))(BARE__ARG1(__VA_ARGS__), BARE__ARG2(__VA_ARGS__), BARE__ARG3(__VA_ARGS__),                  &(BareBox){ BARE__AFTER3(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
 /* Lists: a bare_column(.scroll = BARE_SCROLL_Y) of items with BARE_IDI ids
  * (bare_visible for long ones); bare_list_item gives the hover and selected
  * looks and fills the list's width. */
@@ -1813,6 +1828,7 @@ BareState bare_textf_(const char *file, int line, const char *fmt, ...);
 BareState bare_button_(const char *label, const BareBox *box, const char *file, int line);
 bool      bare_checkbox_(const char *label, bool *value, const BareBox *box, const char *file, int line);
 bool      bare_slider_(float *value, float lo, float hi, const BareBox *box, const char *file, int line);
+bool      bare_slider_int_(int *value, float lo, float hi, const BareBox *box, const char *file, int line);
 BareState bare_list_item_(const char *label, bool selected, const BareBox *box, const char *file, int line);
 
 #ifdef __cplusplus

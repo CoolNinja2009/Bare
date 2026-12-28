@@ -620,21 +620,36 @@ One call each, themed, focusable (Tab, then Space or Enter):
 ```c
 if (bare_button("Save", .style = &bare_theme()->primary).clicked) save();
 bare_checkbox("Wrap lines", &wrap);                          /* true when toggled */
-bare_slider(&volume, 0, 100, .width = 240);                  /* drag it, or the arrow keys */
+bare_slider(&volume, 0, 100, .label = "Volume");             /* drag it, or the arrow keys */
 for (int i = 0; i < n; i++)
     if (bare_list_item(names[i], i == sel, .id = BARE_IDI("item", i)).clicked) sel = i;
 ```
 
-They take any box option (`.width`, `.style`, `.hover`...), and they're built only from the elements above, so
+The value of a slider is a `float` or an `int`. With an `int` it moves in whole numbers, at least 1 for each key press. (That needs a
+compiler in C11 mode: with Visual Studio, `/std:c11`. Without it, a slider takes a `float`.)
+
+All of them take any box option (`.width`, `.style`, `.hover`...), and they're built only from the elements above, so
 copying one into your app to change it is fine. `examples/widgets.c` has them all.
 
 ### Screen readers
 
 Narrator and other screen readers see a Bare window through Windows UI Automation. Bare's widgets describe
-themselves; a control you build from boxes says what it is with `.a11y`:
+themselves; a slider, which shows no text, needs a `.label`. So does a control you build from boxes, when the text in
+it isn't its name:
 
 ```c
-if (bare_row(.id = BARE_ID("back"), .a11y = { .role = BARE_ROLE_BUTTON, .label = "Back" }) { icon(); }
+bare_row(.label = "Back", .hover = { .scale = 1.1f }) {
+    icon();
+    if (bare_this().clicked) back();
+}
+```
+
+With a `.label` and no role, a box that reacts to the mouse (a hover or press look, a cursor, `.focusable`) is a button, and any
+other a group. The name is the one that tests use too ([TESTING.md](TESTING.md)). `.a11y` says more, and wins where both say
+something:
+
+```c
+bare_row(.id = BARE_ID("back"), .a11y = { .role = BARE_ROLE_BUTTON, .label = "Back" }) { icon(); }
 bare_row(.id = BARE_IDI("row", i), .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = name, .value = "Folder",
                                             .selected = sel, .focused = i == current, .index = i + 1, .count = n }) { ... }
 bare_announce("Copied 3 items", false);   /* read out without moving focus */
@@ -644,7 +659,7 @@ With no `.label` a control is named by the text inside it (icon-font glyphs are 
 control is read as text of its own. A screen reader pressing a control is a click on it in the next frame
 (`BareState.clicked`, `.double_clicked` for opening a list item), typing into a `bare_input` changes its text, and
 `.focused` tells it where your own keyboard focus is (a list's current row). Nothing is built until a screen reader
-asks. `.a11y` is never taken from a `.style`.
+asks. `.a11y` and `.label` are never taken from a `.style`.
 
 A table is a `BARE_ROLE_TABLE` of `BARE_ROLE_ROW`s whose columns are `BARE_ROLE_CELL`s, with a `BARE_ROLE_HEADER`
 of `BARE_ROLE_HEADER_ITEM`s just before it (`.status = "Sorted ascending"` on the sorted one). A long list or table

@@ -178,7 +178,7 @@ static void print(Out *o, const BareSeen *s) {
     if (hint) putf(o, " clickable?");
     putf(o, " [%.0f,%.0f %.0fx%.0f]", whole(s->rect.x), whole(s->rect.y), whole(s->rect.w), whole(s->rect.h));
 
-    if (is_nameless(s)) putf(o, "   ! no name: give it %s", s->field ? ".label" : ".a11y.label");
+    if (is_nameless(s)) putf(o, "   ! no name: give it .label");
     if (hint) putf(o, "   ! no role");
     if (s->only_a11y_disabled) putf(o, "   ! .a11y.disabled doesn't stop clicks: use .disabled");
 }

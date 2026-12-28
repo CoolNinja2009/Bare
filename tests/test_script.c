@@ -411,6 +411,8 @@ TEST(pasted_lines) {
     WRONG("click button \"Save\" #save disabled [384,467 73x41]", "only expect takes a state", "leave out disabled");
     WRONG("click slider \"\" 40 (0..100) [382,217 240x24]   ! no name: give it .a11y.label", "leave out 40 (0..100)");
     CHECK(means("click slider \"\" [382,217 240x24]   ! no name: give it .a11y.label", "click slider \"\""));
+    WRONG("click slider \"\" 40 (0..100) [382,217 240x24]   ! no name: give it .label", "leave out 40 (0..100)");
+    CHECK(means("click slider \"\" [382,217 240x24]   ! no name: give it .label", "click slider \"\""));
     WRONG("expect button \"Old\" disabled? [1,2 3x4]   ! .a11y.disabled doesn't stop clicks: use .disabled", "leave out disabled?");
     WRONG("click box #card \"Open\" clickable? [500,300 200x50]   ! no role", "Did you mean: click box #card \"Open\"?");
     WRONG("expect button \"x\" ! no role", "leave out ! no role");

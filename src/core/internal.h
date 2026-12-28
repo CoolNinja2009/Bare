@@ -277,7 +277,6 @@ typedef struct BareElem {
     uint8_t     focus;              /* BARE__FOCUS_* */
     bool        disabled;           /* it or an ancestor is .disabled: no mouse, keys or focus */
     bool        a11y_password;      /* a password field: its text is never read out */
-    bool        field;              /* a bare_input, or a bare_editor's text: .label names it, not .a11y.label */
     bool        own;                /* a part Bare made (scrollbar, minimap, a field's text): its id isn't the app's */
     int32_t     area;               /* bare_editor's frame: the element of its text, 0 = none */
     /* What a widget's state became after it was pushed, by this frame's input. Only a test reads it (inspect.c): a screen
