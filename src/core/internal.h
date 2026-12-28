@@ -283,6 +283,7 @@ typedef struct BareElem {
     bool        disabled;           /* it or an ancestor is .disabled: no mouse, keys or focus */
     bool        a11y_password;      /* a password field: its text is never read out */
     bool        own;                /* a part Bare made (scrollbar, minimap, a field's text): its id isn't the app's */
+    bool        slider;             /* a bare_slider: the mouse moves it only when it is wider than its knob (sight.c) */
     int32_t     area;               /* bare_editor's frame: the element of its text, 0 = none */
     /* What a widget's state became after it was pushed, by this frame's input. Only a test reads it (inspect.c): a screen
      * reader's tree has what was pushed, and the rest with the next frame. */
@@ -299,6 +300,10 @@ typedef struct BareElem {
     int         virt_count, virt_last;
     float       virt_stride;
 } BareElem;
+
+enum { BARE__WATCH_TAKEN = 1,      /* the focused element has it */
+       BARE__WATCH_DENIED = 2,     /* the app asked and got false */
+       BARE__WATCH_GIVEN = 4 };    /* the app asked and got true */
 
 enum { BARE__LATE_CHECKED = 1, BARE__LATE_NOW = 2, BARE__LATE_VALUE = 4 };
 
@@ -587,6 +592,9 @@ struct BareContext {
     BareId        focus_wish;        /* bare_focus of one that was disabled when it was last declared: it counts if it is enabled the next time */
     bool          focus_wish_late;   /* it was declared before the call: the wish is for the next frame */
     uint8_t       focus_kind;        /* BARE__FOCUS_* of the focused element, as last declared */
+    /* `bare test` sends a key and wants to know why the app didn't get it: BARE__WATCH_* of that key. 0: nobody watches. */
+    int           watch_key;
+    uint8_t       watch;
     uint8_t       focus_how;         /* 1 = mouse, 2 = keyboard (Tab), 3 = bare_focus */
     bool          focus_declared;    /* the focused element was declared this frame */
     BareKeyEv    *in;      int in_count, in_cap;       /* the keyboard queue */
@@ -679,6 +687,10 @@ BareState bare__state_of(BareContext *ctx, int index);
 bool bare__disabled_here(const BareContext *ctx);   /* the open container is disabled, by itself or an ancestor */
 BareElem *bare__open_elem(BareContext *ctx);        /* the open container; NULL: none, or nested too deep */
 void bare__dim_disabled(BareContext *ctx);          /* Bare's widgets, just opened: half opacity when disabled */
+/* bare_key_pressed / bare_key_down for Bare's own widgets: what they ask isn't what the app asked (BareContext.watch_key). */
+bool bare__key_pressed(const BareContext *ctx, BareKey key);
+bool bare__key_down(const BareContext *ctx, BareKey key);
+#define BARE__KNOB 18.0f                            /* bare_slider's */
 void bare__tree_begin(BareContext *ctx);
 void bare__tree_end(BareContext *ctx);
 

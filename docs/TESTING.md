@@ -124,6 +124,9 @@ A check that fails right after `wait` can come with a `hint`: nothing asked for 
 sleeps until there is input, so a clock of its own stands still. `bare_every(1)` or `bare_wake_in(1)` wakes it, and
 `bare_time()` is its clock, not `time()`.
 
+`hint     the app asked for the Enter key, but edit "Name" took it`: a focused field or button gets some keys before the app
+does, so `bare_key_pressed` said false. For Enter in a one-line field use its `.submitted`, else `bare_focus(0)` after the click.
+
 `BARE_CAPTURE`, `BARE_RECORD`, `BARE_EVENTS` and the variables that go with them don't reach the app. A note says so. Use `shot`.
 
 **What a user can't do fails.** A click goes to the middle of the element as real mouse input. It is refused if the element is
@@ -147,6 +150,9 @@ It adds every other box as `(box)`, with the line of the source it comes from, a
 
 `bare tree` without `--all` prints the last row's marks too, and `no name`, `no role` and `.a11y.disabled doesn't stop clicks`: what a
 script or a screen reader can't find or use. `! no name: give it .label` is for controls: `bare_slider(&volume, 0, 100, .label = "Volume")`.
+`! only 18 wide, can't be moved` (a slider) or `only 24 wide while empty` (an input) is often `.width = BARE_GROW` in a row
+that has no `.width`: a row is as large as its content, so there is nothing to grow into. A failure that has to do with the
+control says it too, as a `hint`.
 
 A mark is a hint. Bare can't know that an ellipsis is meant, or that a wallpaper is larger than the window on purpose.
 

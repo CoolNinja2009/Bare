@@ -152,7 +152,7 @@ add_test(NAME place COMMAND test_place)
 # The bare tool on small apps of its own (tests/apps). They go beside the tests, not into bin, which CI packs. The dummy driver is
 # there in case an app ever got past BARE_TEST.
 if(TARGET bare_cli AND BARE_TESTABLE)
-    set(apps plain crash hang early noisy launch form tricky lively loader mistake reload seen rows desk home shaders)
+    set(apps plain crash hang early noisy launch form tricky lively loader mistake reload hints seen rows desk home shaders)
     if(WIN32)
         list(APPEND apps rude)
     endif()
@@ -277,25 +277,74 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     cli_test(sleep_hint_value 1 ${sleeper} "DO=wait 3\; expect slider \"Volume\" value \"60\"" "MATCH=found    slider.*${hint}")
     cli_test(sleep_hint_contains 1 ${sleeper} "DO=wait 3\; expect slider \"Volume\" contains \"60\"" "MATCH=found    slider.*${hint}")
     cli_test(sleep_hint_too_few 1 ${sleeper} "DO=wait 3\; expect button \"Delete\" count 4" "MATCH=3 elements match.*${hint}")
-    cli_test(sleep_hint_not_for_too_many 1 ${sleeper} "DO=wait 3\; expect button \"Delete\" count 2" "MATCH=3 elements match" NOT_MATCH=hint)
-    cli_test(sleep_hint_without_wait 1 ${sleeper} "DO=expect text \"Never\"" "MATCH=no element matches" NOT_MATCH=hint)
-    cli_test(sleep_hint_wait_not_last 1 ${sleeper} "DO=wait 3\; hover #plus\; expect text \"Never\"" "MATCH=no element matches" NOT_MATCH=hint)
-    cli_test(sleep_hint_awake 1 ${sleeper} "DO=click button \"Later\"\; wait 3\; expect text \"Never\"" "MATCH=no element matches" NOT_MATCH=hint)
-    cli_test(sleep_hint_drawing 1 APP=$<TARGET_FILE:app_tricky> "ARGS=--\;endless" "DO=wait 3\; expect text \"Never\"" SAW= "MATCH=no element matches" NOT_MATCH=hint)
+    cli_test(sleep_hint_not_for_too_many 1 ${sleeper} "DO=wait 3\; expect button \"Delete\" count 2" "MATCH=3 elements match" "NOT_MATCH=  hint     ")
+    cli_test(sleep_hint_without_wait 1 ${sleeper} "DO=expect text \"Never\"" "MATCH=no element matches" "NOT_MATCH=  hint     ")
+    cli_test(sleep_hint_wait_not_last 1 ${sleeper} "DO=wait 3\; hover #plus\; expect text \"Never\"" "MATCH=no element matches" "NOT_MATCH=  hint     ")
+    cli_test(sleep_hint_awake 1 ${sleeper} "DO=click button \"Later\"\; wait 3\; expect text \"Never\"" "MATCH=no element matches" "NOT_MATCH=  hint     ")
+    cli_test(sleep_hint_drawing 1 APP=$<TARGET_FILE:app_tricky> "ARGS=--\;endless" "DO=wait 3\; expect text \"Never\"" SAW= "MATCH=no element matches" "NOT_MATCH=  hint     ")
     # A frame that the app asks for only during the wait counts too.
     foreach(how wake_in every)
         cli_test(sleep_hint_late_${how} 1 APP=$<TARGET_FILE:app_tricky> "ARGS=--\;late-${how}" "DO=wait 3\; expect text \"Never\"" SAW=
-            "MATCH=no element matches" NOT_MATCH=hint)
+            "MATCH=no element matches" "NOT_MATCH=  hint     ")
     endforeach()
-    cli_test(sleep_hint_woken 1 APP=$<TARGET_FILE:app_loader> "ARGS=--\;after-wait" "DO=wait 3\; expect text \"Never\"" "MATCH=no element matches" NOT_MATCH=hint)
+    cli_test(sleep_hint_woken 1 APP=$<TARGET_FILE:app_loader> "ARGS=--\;after-wait" "DO=wait 3\; expect text \"Never\"" "MATCH=no element matches" "NOT_MATCH=  hint     ")
     # What says that the script is wrong.
-    cli_test(sleep_hint_not_for_a_wrong_role 1 ${sleeper} "DO=wait 3\; expect text \"Plus\"" "MATCH=the text in a control is its name" NOT_MATCH=hint)
-    cli_test(sleep_hint_not_for_elsewhere 1 ${sleeper} "DO=wait 3\; expect text \"Todo 0\" in #rows" "MATCH=only elsewhere" NOT_MATCH=hint)
-    cli_test(sleep_hint_not_for_a_wrong_in 1 ${sleeper} "DO=wait 3\; expect text \"Never\" in #nowhere" "MATCH=what follows in" NOT_MATCH=hint)
+    cli_test(sleep_hint_not_for_a_wrong_role 1 ${sleeper} "DO=wait 3\; expect text \"Plus\"" "MATCH=the text in a control is its name" "NOT_MATCH=  hint     ")
+    cli_test(sleep_hint_not_for_elsewhere 1 ${sleeper} "DO=wait 3\; expect text \"Todo 0\" in #rows" "MATCH=only elsewhere" "NOT_MATCH=  hint     ")
+    cli_test(sleep_hint_not_for_a_wrong_in 1 ${sleeper} "DO=wait 3\; expect text \"Never\" in #nowhere" "MATCH=what follows in" "NOT_MATCH=  hint     ")
     # What no frame would change.
-    cli_test(sleep_hint_not_for_states 1 ${sleeper} "DO=wait 3\; expect checkbox \"News\" selected" "MATCH=it isn't selected" NOT_MATCH=hint)
-    cli_test(sleep_hint_not_for_gone 1 ${sleeper} "DO=wait 3\; expect button \"Plus\" gone" "MATCH=it is still there" NOT_MATCH=hint)
-    cli_test(sleep_hint_not_for_two 1 ${sleeper} "DO=wait 3\; expect button \"Delete\"" "MATCH=3 elements match" NOT_MATCH=hint)
+    cli_test(sleep_hint_not_for_states 1 ${sleeper} "DO=wait 3\; expect checkbox \"News\" selected" "MATCH=it isn't selected" "NOT_MATCH=  hint     ")
+    cli_test(sleep_hint_not_for_gone 1 ${sleeper} "DO=wait 3\; expect button \"Plus\" gone" "MATCH=it is still there" "NOT_MATCH=  hint     ")
+    cli_test(sleep_hint_not_for_two 1 ${sleeper} "DO=wait 3\; expect button \"Delete\"" "MATCH=3 elements match" "NOT_MATCH=  hint     ")
+
+    # A control that got no room: said in bare tree, and in a failure that has to do with it.
+    set(hints APP=$<TARGET_FILE:app_hints>)
+    set(no_room "needs a row with a .width too .hints.c:[0-9]+.")
+    set(slider_hint "\n  hint     slider \"Volume\" is only 18 wide, so it can't be moved: its .width = BARE_GROW ${no_room}\n")
+    set(slider_mark "slider \"Volume\"[^\n]*! only 18 wide, can't be moved: .width = BARE_GROW ${no_room}")
+    set(input_mark "edit \"Note\"[^\n]*! only 24 wide while empty: .width = BARE_GROW ${no_room}")
+    cli_test(cramped_tree 0 ${hints} "ARGS=--\;cramped" WORD=tree "DO=wait 0" "MATCH=${slider_mark}\;${input_mark}")
+    cli_test(cramped_tree_all 0 ${hints} WORD=tree "ARGS=--all\;--\;cramped" "DO=wait 0" "MATCH=${slider_mark}\;${input_mark}")
+    cli_test(cramped_clicked 1 ${hints} "ARGS=--\;cramped" "DO=click slider \"Volume\"\; expect text \"Volume 60\"" "MATCH=no element matches.*${slider_hint}"
+        "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(cramped_dragged 1 ${hints} "ARGS=--\;cramped" "DO=drag slider \"Volume\" by 50 0\; expect slider \"Volume\" value \"80\"" "MATCH=${slider_hint}")
+    cli_test(cramped_input 1 ${hints} "ARGS=--\;cramped" "DO=click edit \"Note\"\; expect text \"never\""
+        "MATCH=hint     edit \"Note\" is only 24 wide while it is empty: its .width = BARE_GROW ${no_room}")
+    # It has grown with its text, so it isn't certain any more.
+    cli_test(cramped_input_typed 1 ${hints} "ARGS=--\;cramped" "DO=type \"hi\" in edit \"Note\"\; expect text \"never\"" "NOT_MATCH=  hint     ")
+    cli_test(cramped_is_the_target 1 ${hints} "ARGS=--\;cramped" "DO=expect slider \"Volume\" value \"60\"" "MATCH=${slider_hint}")
+    cli_test(cramped_not_used 1 ${hints} "ARGS=--\;cramped" "DO=click button \"Mute\"\; expect text \"never\"" "MATCH=no element matches" "NOT_MATCH=  hint     ")
+    cli_test(cramped_used_before 1 ${hints} "ARGS=--\;cramped" "DO=click slider \"Volume\"\; click button \"never\"" "MATCH=${slider_hint}")
+    cli_test(cramped_passes 0 ${hints} "ARGS=--\;cramped" "DO=click slider \"Volume\"\; expect text \"Playing\"" MATCH=passed "NOT_MATCH=  hint     \;only")
+    cli_test(cramped_tree_roomy 0 ${hints} "ARGS=--\;roomy" WORD=tree "DO=wait 0"
+        "MATCH=slider \"Tiny\"[^\n]*! only 10 wide, can't be moved\n\;slider \"Column\"[^\n]*! only 18 wide[^\n]*needs a column with a .width too"
+        "NOT_MATCH=(Balance|Wide|Hinted|Tall)\"[^\n]*only\;box[^\n]*only")
+    cli_test(cramped_for_its_size 1 ${hints} "ARGS=--\;roomy" "DO=click slider \"Tiny\"\; expect text \"never\""
+        "MATCH=hint     slider \"Tiny\" is only 10 wide, so it can't be moved\n" NOT_MATCH=BARE_GROW)
+
+    # A key that the script pressed, the app asked for, and a focused element took.
+    set(field "type \"37\" in edit \"Celsius\"")
+    set(want "expect text \"converted\"")
+    set(asked "\n  hint     the app asked for the")
+    cli_test(key_enter_in_a_field 1 ${hints} "ARGS=--\;enter" "DO=${field}\; key enter\; ${want}"
+        "MATCH=${asked} Enter key, but edit \"Celsius\" took it: use .submitted of that bare_input\n" "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(key_letter_in_a_field 1 ${hints} "ARGS=--\;letter" "DO=${field}\; key s\; ${want}"
+        "MATCH=${asked} S key, but edit \"Celsius\" has the focus and took it: call bare_focus.0. after the click\n")
+    cli_test(key_escape_after_a_click 1 ${hints} "ARGS=--\;escape" "DO=click button \"Delete all\"\; key escape\; expect text \"closed\""
+        "MATCH=${asked} Escape key, but button \"Delete all\" has the focus and took it: call bare_focus.0. after the click\n")
+    cli_test(key_still_there_after_a_wait 1 ${hints} "ARGS=--\;enter" "DO=${field}\; key enter\; wait 1\; ${want}" "MATCH=${asked} Enter key")
+    # When not all of it is true.
+    cli_test(key_not_asked 1 ${hints} "ARGS=--\;submitted" "DO=${field}\; key escape\; ${want}" "NOT_MATCH=  hint     ")
+    cli_test(key_not_taken 1 ${hints} "ARGS=--\;enter" "DO=key enter\; expect text \"never\"" "NOT_MATCH=  hint     ")
+    cli_test(key_not_taken_by_a_button 1 ${hints} "ARGS=--\;enter" "DO=click button \"Delete all\"\; key enter\; expect text \"never\"" "NOT_MATCH=  hint     ")
+    cli_test(key_answered_another_way 1 ${hints} "ARGS=--\;both" "DO=${field}\; key enter\; expect text \"never\"" "NOT_MATCH=  hint     ")
+    cli_test(key_another_key 1 ${hints} "ARGS=--\;escape" "DO=${field}\; key enter\; ${want}" "NOT_MATCH=  hint     ")
+    cli_test(key_a_click_since 1 ${hints} "ARGS=--\;enter" "DO=${field}\; key enter\; click button \"Delete all\"\; ${want}" "NOT_MATCH=  hint     ")
+    cli_test(key_not_for_a_click 1 ${hints} "ARGS=--\;enter" "DO=${field}\; key enter\; click button \"never\"" "NOT_MATCH=  hint     ")
+    # Bare's own widgets ask for keys too, and that is not the app.
+    cli_test(key_a_widget_asked 1 ${hints} "ARGS=--\;enter" "DO=hover slider \"Level\"\; click edit \"Celsius\"\; hover slider \"Level\"\; key left\; ${want}"
+        "NOT_MATCH=  hint     ")
+    cli_test(key_passes 0 ${hints} "ARGS=--\;submitted" "DO=${field}\; key enter\; ${want}" MATCH=passed "NOT_MATCH=  hint     ")
 
     # What commands do to an app.
     set(form APP=$<TARGET_FILE:app_form>)

@@ -170,6 +170,7 @@ if(BARE_BACKEND STREQUAL "SDL3")
                 src/test/events.c
                 src/test/faults.c
                 src/test/guard.c
+                src/test/hints.c
                 src/test/paths.c
                 src/test/picture.c
                 src/test/sight.c

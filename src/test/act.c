@@ -7,6 +7,7 @@
 #include "check.h"
 #include "desk.h"
 #include "events.h"
+#include "hints.h"
 #include "run.h"
 #include "../backend/headless/headless.h"
 #include "../core/internal.h"
@@ -41,6 +42,7 @@ static struct {
 void bare__act_begin(const BareCommand *c) {
     memset(&a, 0, sizeof a);
     a.c = c;
+    bare__hints_begin(c);
     bool presses = c->kind != BARE_CMD_HOVER && c->kind != BARE_CMD_SCROLL_BY && c->kind != BARE_CMD_SCROLL_TO;
     a.from = (BareSpot){ .target = &c->target, .presses = presses };
     a.to = (BareSpot){ .target = &c->to, .loose = true };
@@ -150,7 +152,10 @@ static BareActResult point(void) {
         return one_frame();
     }
     BareHold hold = bare__aim_holds(&a.from, true);
-    if (hold == BARE_HOLDS) return BARE_ACT_DONE;
+    if (hold == BARE_HOLDS) {
+        bare__hints_used(a.window, a.from.id);
+        return BARE_ACT_DONE;
+    }
     a.from = (BareSpot){ .target = a.from.target, .presses = a.from.presses, .lost = hold, .window = a.from.window,
                            .id = a.from.id, .role = a.from.role, .sure = a.from.sure };
     if (++a.tries == TRIES) { bare__aim_lost(&a.from); return BARE_ACT_FAILED; }
@@ -333,6 +338,7 @@ static BareActResult type_text(void) {
     }
     if (field->box.a11y.read_only) { no_focus("the text field is read-only"); return BARE_ACT_FAILED; }
     a.waited = false;
+    bare__hints_used(a.window, field->id);
     int len = (int)strlen(a.text), n = 0;
     uint32_t c = bare__utf8_decode(a.text, len, &n);
     if (c == '\r' && a.text[1] == '\n') n = 2;
@@ -364,6 +370,7 @@ static BareActResult type(void) {
 static BareActResult press_key(void) {
     if (a.step == UP) return BARE_ACT_DONE;
     if (a.step == DOWN) {
+        bare__hints_key_ran();
         keys_up();
         a.step = UP;
         return BARE_ACT_FRAME;
@@ -374,6 +381,7 @@ static BareActResult press_key(void) {
     BareActResult r = take_keyboard();
     if (r != BARE_ACT_DONE) return r;
     a.sent = true;
+    bare__hints_key_sends(a.window, a.c->key, bare__edit_mods(ctx_of(), a.c->mods));
     keys_down(a.c->key, bare__edit_mods(ctx_of(), a.c->mods));
     a.step = DOWN;
     return BARE_ACT_FRAME;

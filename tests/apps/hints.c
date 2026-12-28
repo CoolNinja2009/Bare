@@ -1,0 +1,72 @@
+/* What `bare test` explains: controls that got no room, and keys that a focused element took. The first argument says which. */
+#include "bare.h"
+#include <string.h>
+
+static float volume = 50;
+static char celsius[32], note[64];
+
+static void box(void) { bare_box(.width = 20, .height = 20, .color = BARE_RGB(60, 90, 60)); }
+
+/* The row is as large as its content, so BARE_GROW adds nothing to the slider or the field in it. */
+static void cramped(void) {
+    static bool muted;
+    bare_row(.gap = 16) {
+        if (bare_button("Mute").clicked) muted = !muted;
+        bare_slider(&volume, 0, 100, .label = "Volume", .width = BARE_GROW);
+    }
+    bare_row(.gap = 16) {
+        box();
+        bare_input(note, sizeof note, .label = "Note", .width = BARE_GROW);
+    }
+    bare_text(muted ? "Muted" : "Playing", .size = 14);
+}
+
+/* Controls that are small for other reasons, or not at all, and things that may well be. */
+static void roomy(void) {
+    static float balance = 50, tiny = 50, column = 50;
+    static char wide[32], hinted[32], tall[64];
+    bare_row(.width = BARE_GROW) { bare_slider(&balance, 0, 100, .label = "Balance", .width = BARE_GROW); }
+    bare_row(.width = 300) { bare_input(wide, sizeof wide, .label = "Wide", .width = BARE_GROW); }
+    bare_row() { bare_input(hinted, sizeof hinted, .label = "Hinted", .width = BARE_GROW, .placeholder = "something long enough"); }
+    bare_row() {
+        box();
+        bare_box(.width = BARE_GROW, .height = 20);   /* a spacer */
+    }
+    bare_column() { bare_input(tall, sizeof tall, .label = "Tall", .multiline = true, .width = 200, .height = BARE_GROW); }
+    bare_slider(&tiny, 0, 100, .label = "Tiny", .width = 10);
+    bare_column() { bare_slider(&column, 0, 100, .label = "Column", .width = BARE_GROW); }
+}
+
+/* A converter, as a model writes it: Enter, or the button. */
+static void keys(const char *how) {
+    static char answer[64] = "nothing";
+    static int deleted;
+    BareState in = bare_input(celsius, sizeof celsius, .label = "Celsius", .width = 200);
+    bare_input(note, sizeof note, .label = "Note", .multiline = true, .width = 200);
+    bool go = bare_button("Convert").clicked;
+    if (!strcmp(how, "enter") && bare_key_pressed(BARE_KEY_ENTER)) go = true;
+    if (!strcmp(how, "letter") && bare_key_down(BARE_KEY_S)) go = true;
+    /* asks both ways: the second one gets it */
+    if (!strcmp(how, "both") && (bare_key_pressed(BARE_KEY_ENTER) || bare_key_down(BARE_KEY_ENTER))) go = true;
+    if (in.submitted && !strcmp(how, "submitted")) go = true;
+    if (go) strcpy(answer, "converted");
+    if (bare_button("Delete all").clicked) deleted++;
+    if (!strcmp(how, "escape") && bare_key_pressed(BARE_KEY_ESCAPE)) strcpy(answer, "closed");
+    bare_slider(&volume, 0, 100, .label = "Level", .width = 200);
+    bare_text(answer, .size = 14);
+    bare_text(bare_fmt("deleted %d", deleted), .size = 14);
+}
+
+int main(int argc, char **argv) {
+    const char *how = argc > 1 ? argv[1] : "";
+    if (!bare_window(600, 700, "Hints")) return 1;
+    while (bare_frame()) {
+        bare_column(.padding = 20, .gap = 10) {
+            if (!strcmp(how, "cramped")) cramped();
+            else if (!strcmp(how, "roomy")) roomy();
+            else keys(how);
+        }
+    }
+    bare_quit();
+    return 0;
+}

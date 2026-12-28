@@ -178,10 +178,45 @@ static void layout_marks(const BareContext *ctx, const BareSeenList *l, int i, c
     if (s->overflow > 0) snprintf(out + n, size - (size_t)n, "   ! overflows by %.0f px", (double)s->overflow);
 }
 
+/* A row or column that is as large as its content has nothing to give to a .width = BARE_GROW in it. Only said when that is
+ * what happened: the parent has no .width, and nothing around it made it wider than the content. */
+static const BareElem *gave_no_room(const BareContext *ctx, const BareElem *e) {
+    if (e->box.width != BARE_GROW || e->parent < 0) return NULL;
+    const BareElem *p = &ctx->elems[e->parent];
+    return p->box.width == 0 && !p->box.scroll && fabsf(p->target.w - p->fit[0]) < 0.5f ? p : NULL;
+}
+
+bool bare__cramped(const BareContext *ctx, const BareSeenList *l, int i, bool mark, char *out, size_t size) {
+    out[0] = 0;
+    const BareElem *e = &ctx->elems[l->at[i].hit];
+    if (e->rect.w <= 0 || e->rect.h <= 0) return false;
+    bool slider = e->slider && e->rect.w <= BARE__KNOB;
+    /* A field grows with what is typed into it: only an empty one is certain to be no larger than its padding. */
+    bool field = (e->focus & BARE__FOCUS_FIELD) && !(e->focus & BARE__FOCUS_EDITOR) &&
+                 e->rect.w - e->box.pad.left - e->box.pad.right < 1;
+    const BareElem *p = slider || field ? gave_no_room(ctx, e) : NULL;
+    if (!slider && !p) return false;
+    int n = snprintf(out, size, "%sonly %.0f wide%s", mark ? "" : "is ", (double)e->rect.w,
+                     slider ? (mark ? ", can't be moved" : ", so it can't be moved")
+                            : (mark ? " while empty" : " while it is empty"));
+    if (!p || n < 0 || (size_t)n >= size) return true;
+    const char *file = p->file ? p->file : "?";
+    for (const char *c = file; *c; c++) if (*c == '/' || *c == '\\') file = c + 1;
+    const char *kind = p->box.dir == BARE_ROW ? "row" : p->box.dir == BARE_COLUMN ? "column" : "box";
+    snprintf(out + n, size - (size_t)n, ": %s.width = BARE_GROW needs a %s with a .width too (%s:%d)", mark ? "" : "its ",
+             kind, file, p->line);
+    return true;
+}
+
 void bare__tree_line(const BareContext *ctx, const BareSeenList *l, int i, bool all, char *out, size_t size) {
     static char line[BARE_SEEN_LINE], more[BARE_SEEN_LINE], hidden[BARE_SEEN_LINE + 100];
     const BareSeen *s = &l->at[i];
     (all ? layout_marks : bare__sight_mark)(ctx, l, i, hidden, sizeof hidden);
+    static char room[256];
+    if (bare__cramped(ctx, l, i, true, room, sizeof room)) {
+        size_t at = strlen(hidden);
+        snprintf(hidden + at, sizeof hidden - at, "   ! %s", room);
+    }
     if (bare__seen_listed(s)) {
         bare__seen_print(l, i, true, line, sizeof line);
         bare__seen_hint(l, i, more, sizeof more);

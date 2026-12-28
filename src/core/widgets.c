@@ -36,7 +36,8 @@ static void late_state(bool checked, float now, uint8_t which) {
 }
 
 static bool activated(BareState s, bool enter) {
-    return s.focused && (bare_key_pressed(BARE_KEY_SPACE) || (enter && bare_key_pressed(BARE_KEY_ENTER)));
+    const BareContext *ctx = bare_ctx_current();
+    return s.focused && (bare__key_pressed(ctx, BARE_KEY_SPACE) || (enter && bare__key_pressed(ctx, BARE_KEY_ENTER)));
 }
 
 /* ---- button ------------------------------------------------------------------- */
@@ -98,7 +99,7 @@ bool bare_checkbox_(const char *label, bool *value, const BareBox *box, const ch
 
 /* ---- slider ---------------------------------------------------------------------- */
 
-#define KNOB 18.0f
+#define KNOB BARE__KNOB
 
 /* What this frame's input does to a slider. The float and the int one share it, and each does its own sums: a float has no
  * 16777217, so an int that went through one could change with nobody touching it. */
@@ -117,19 +118,20 @@ static SliderInput slider_input(BareState s, bool range) {
     /* Pressed: the knob follows the mouse, even outside the slider (the
      * press stays with it until the button comes up). */
     float w = s.rect.w - KNOB;
+    const BareContext *ctx = bare_ctx_current();
     if (s.pressed && w > 0 && range) {
         float f = (bare_mouse().x - s.rect.x - KNOB * 0.5f) / w;
         in.held = true;
         in.at = f < 0 ? 0 : f > 1 ? 1 : f;
     }
     if ((s.focused || s.hovered) && range) {
-        in.coarse = bare_key_down(BARE_KEY_SHIFT);
-        in.less = bare_key_pressed(BARE_KEY_LEFT) || bare_key_pressed(BARE_KEY_DOWN);
-        in.more = bare_key_pressed(BARE_KEY_RIGHT) || bare_key_pressed(BARE_KEY_UP);
-        in.page_less = bare_key_pressed(BARE_KEY_PAGE_DOWN);
-        in.page_more = bare_key_pressed(BARE_KEY_PAGE_UP);
-        in.home = bare_key_pressed(BARE_KEY_HOME);
-        in.end = bare_key_pressed(BARE_KEY_END);
+        in.coarse = bare__key_down(ctx, BARE_KEY_SHIFT);
+        in.less = bare__key_pressed(ctx, BARE_KEY_LEFT) || bare__key_pressed(ctx, BARE_KEY_DOWN);
+        in.more = bare__key_pressed(ctx, BARE_KEY_RIGHT) || bare__key_pressed(ctx, BARE_KEY_UP);
+        in.page_less = bare__key_pressed(ctx, BARE_KEY_PAGE_DOWN);
+        in.page_more = bare__key_pressed(ctx, BARE_KEY_PAGE_UP);
+        in.home = bare__key_pressed(ctx, BARE_KEY_HOME);
+        in.end = bare__key_pressed(ctx, BARE_KEY_END);
     }
     return in;
 }
@@ -144,6 +146,8 @@ static void slider_open(const BareBox *box, float v, float lo, float hi, const c
     b.a11y.min = lo;
     b.a11y.max = hi;
     open_widget(&b, file, line);
+    BareElem *e = bare__open_elem(bare_ctx_current());
+    if (e) e->slider = true;
 }
 
 /* The track, its filled part (f, 0..1), then the knob between two growing spacers. */

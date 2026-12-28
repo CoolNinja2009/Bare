@@ -6,6 +6,9 @@ struct BareContext;
 
 /* Why a user can't see element i of the list, NULL: he can. Valid until the next call. mark: short, to go after its line. */
 const char *bare__unseen(const struct BareContext *ctx, const BareSeenList *l, int i, bool mark);
+/* A bare_slider or bare_input that got no room to be used in: why, with the .width = BARE_GROW that did it if that is certain.
+ * mark: as it goes after a line of the tree, else after the element's name in a sentence. false: it is fine, out is "". */
+bool        bare__cramped(const struct BareContext *ctx, const BareSeenList *l, int i, bool mark, char *out, size_t size);
 /* "   ! covered by box #sheet [...]", or "". */
 void        bare__sight_mark(const struct BareContext *ctx, const BareSeenList *l, int i, char *out, size_t size);
 /* The line of element i in `bare tree`, indented, with all its marks. all: the list is of all elements, and mistakes in the layout

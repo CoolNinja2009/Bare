@@ -114,6 +114,7 @@ void bare__focus_event(BareContext *ctx, const BareEvent *e) {
         k->repeat = e->as.key.repeat;
     }
     ctx->key_pressed[key] = 0;   /* input.c set it; the field (or focus) has it instead */
+    if (ctx->focus_id && ctx->watch_key == key) ctx->watch |= BARE__WATCH_TAKEN;
 }
 
 /* bare_edit(id, action) from the app: queued like a key, for the field to run. */

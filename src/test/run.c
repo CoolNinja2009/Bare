@@ -12,6 +12,7 @@
 #include "desk.h"
 #include "events.h"
 #include "faults.h"
+#include "hints.h"
 #include "guard.h"
 #include "paths.h"
 #include "picture.h"
@@ -266,6 +267,7 @@ static void explain(void) {
     }
     if (w) say_elsewhere(t.near_to);
     t.near_to = NULL;
+    if (t.running) bare__hints_tell(&t.script.at[t.at]);
     tell_mistakes(false);
 }
 
