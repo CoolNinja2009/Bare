@@ -20,7 +20,7 @@ int main(void) {
     char name[64] = "", row[16];
     long long big = 5000000000;
     const char *names[1] = { "a" };
-    char *first = names[0];   /* no bug for certain: MSVC and Clang only warn */
+    char *first = names[0];   /* no bug for certain: a warning */
     unsigned char *bytes = name;
     bare_window(200, 100, "Slips");
     while (bare_frame()) {

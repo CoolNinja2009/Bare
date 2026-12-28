@@ -329,7 +329,7 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     set(want "expect text \"converted\"")
     set(asked "\n  hint     the app asked for the")
     cli_test(key_enter_in_a_field 1 ${hints} "ARGS=--\;enter" "DO=${field}\; key enter\; ${want}"
-        "MATCH=${asked} Enter key, but edit \"Celsius\" took it: use .submitted of that bare_input\n" "NOT_MATCH=  hint     .*  hint     ")
+        "MATCH=${asked} Enter key, but edit \"Celsius\" took it. Use .submitted of that bare_input, and call it only once in a frame: bool enter = " "NOT_MATCH=  hint     .*  hint     ")
     cli_test(key_letter_in_a_field 1 ${hints} "ARGS=--\;letter" "DO=${field}\; key s\; ${want}"
         "MATCH=${asked} S key, but edit \"Celsius\" had the focus and took it. A field keeps the keys it types with: use another key or a button\n" NOT_MATCH=bare_focus)
     cli_test(key_escape_after_a_click 1 ${hints} "ARGS=--\;escape" "DO=click button \"Delete all\"\; key escape\; expect text \"closed\""
@@ -361,7 +361,7 @@ if(TARGET bare_cli AND BARE_TESTABLE)
         "MATCH=${asked} Enter key, but edit \"Note\" had the focus and took it. A field keeps the keys it types with: use another key or a button\n"
         NOT_MATCH=bare_focus)
     cli_test(key_read_only 1 ${hints} "ARGS=--\;readonly" "DO=click edit \"Celsius\"\; key enter\; ${want}"
-        "MATCH=${asked} Enter key, but edit \"Celsius\" took it: use .submitted of that bare_input\n")
+        "MATCH=${asked} Enter key, but edit \"Celsius\" took it. Use .submitted of that bare_input, and call it only once in a frame: bool enter = ")
     cli_test(key_comma 1 ${hints} "ARGS=--\;comma" "DO=${field}\; key comma\; ${want}" "MATCH=${asked} comma key, but edit")
     cli_test(key_find_bar 1 ${hints} "ARGS=--\;editor" "DO=click edit\; key shortcut+f\; key enter\; expect text \"never\""
         "MATCH=${asked} Enter key, but edit[^\n]*A field keeps the keys" NOT_MATCH=submitted)

@@ -144,7 +144,8 @@ void bare__hints_tell(const BareCommand *c) {
     for (int i = 0; !told && i < h.count && i < USED; i++) told = tell_cramped(h.used[i].window, h.used[i].id);
     bool key = h.swallowed && (c->kind == BARE_CMD_EXPECT || c->kind == BARE_CMD_EXPECT_EXIT);
     if (key && h.submits)
-        bare__test_line("  hint     the app asked for the Enter key, but %s took it: use .submitted of that bare_input", h.who);
+        bare__test_line("  hint     the app asked for the Enter key, but %s took it. Use .submitted of that bare_input, and "
+                        "call it only once in a frame: bool enter = bare_input(...).submitted;", h.who);
     else if (key)
         bare__test_line("  hint     the app asked for the %s key, but %s had the focus and took it%s", key_name(h.key), h.who,
                         h.field ? ". A field keeps the keys it types with: use another key or a button"

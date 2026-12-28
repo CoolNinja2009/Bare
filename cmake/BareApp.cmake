@@ -28,6 +28,11 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
     if(BARE_KNOWS_format_security)
         list(APPEND BARE_APP_ERRORS -Wno-error=format-security)
     endif()
+    # A part of incompatible-pointer-types: char *s = names[i] with const names, which is no bug for certain.
+    check_c_compiler_flag(-Wincompatible-pointer-types-discards-qualifiers BARE_KNOWS_discards_qualifiers)
+    if(BARE_KNOWS_discards_qualifiers)
+        list(APPEND BARE_APP_ERRORS -Wno-error=incompatible-pointer-types-discards-qualifiers)
+    endif()
 endif()
 set(BARE_APP_ERRORS "${BARE_APP_ERRORS}" CACHE INTERNAL "")   # for a bare_add_app outside of the folder that added Bare
 
