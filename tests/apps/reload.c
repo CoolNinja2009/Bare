@@ -15,7 +15,7 @@ int main(int argc, char **argv) {
             if (!strcmp(what, "image")) bare_box(.width = 20, .height = 20, .image = bare_image_load(PICTURE));
             if (!strcmp(what, "font")) bare_text("In a font", .font = bare_font_load(BARE_TEST_ROOT "/assets/fonts/" BARE_TEST_FONT));
             if (!strcmp(what, "doc")) bare_doc_free(bare_doc_load(BARE_TEST_ROOT "/tests/apps/reload.c"));
-            if (!strcmp(what, "sound")) bare_sound_load("no/such.wav");   /* no file needed: it isn't told either way */
+            if (!strcmp(what, "sound")) bare_sound_load("no/such.wav");   /* a missing file counts like one that exists */
         }
     }
     bare_quit();

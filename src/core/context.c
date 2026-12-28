@@ -1,5 +1,6 @@
 /* context.c: BareContext and the frame begin/end pair (ARCHITECTURE §3). */
 #include "internal.h"
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -152,6 +153,8 @@ void bare_ctx_begin(BareContext *ctx, float width, float height, float scale, do
     ctx->scale = scale > 0 ? scale : 1.0f;
     ctx->time = time;
     ctx->in_frame = true;
+    /* Written only when it changes, as other threads read it (bare__loading). */
+    if (ctx->thread != &errno) ctx->thread = &errno;
     bare__scroll_begin(ctx);  /* this frame's scroll offsets, before anyone reads them */
     bare__input_begin(ctx);   /* before any element asks whether it's hovered */
     bare__focus_begin(ctx);   /* Tab and Escape; what the focused field gets this frame */

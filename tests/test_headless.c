@@ -562,6 +562,21 @@ TEST(the_test_driver_settles_and_ends_the_app) {
     CHECK(reports("begin\nover\nnote still animating after 5 seconds\ndone\n", true));
 }
 
+/* The root context never has a frame. What bare_fmt makes on it, after bare_use said no, must go with the turn: the next
+ * turn's text then lies where the last one's did. */
+TEST(fmt_on_the_root_does_not_pile_up) {
+    CHECK(open_app((BareHeadlessOptions){ 0 }, 64, 64));
+    const char *first = NULL;
+    for (int i = 0; i < 5; i++) {
+        CHECK(frame());
+        CHECK(!bare_use(9999));
+        const char *s = bare_fmt("%1000d", i);
+        CHECK(strlen(s) == 1000);
+        if (!first) first = s;
+        CHECK(s == first);
+    }
+}
+
 int main(void) {
     set_env("BARE_TEST", "x");
     set_env("BARE_TEST_REPORT", "-");       /* nobody reads one */
@@ -589,6 +604,7 @@ int main(void) {
     RUN(many_uploads_do_not_fill_it);
     RUN(clipboard_is_its_own);
     RUN(loaders_say_when_they_are_busy);
+    RUN(fmt_on_the_root_does_not_pile_up);
     RUN(the_test_driver_settles_and_ends_the_app);   /* last: the driver stays */
     bare_quit();
     return test_report();

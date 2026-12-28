@@ -1079,9 +1079,11 @@ static void begin_app_frame(void) {
     app.monitors_event = false;
     if (app.monitors_changed)
         for (int i = 0; i < MAX_WINDOWS; i++) if (app.wins[i]) settle(app.wins[i]);
+    /* The root never has a frame: each turn empties what bare_fmt made on it (also after a bare_use that said no), and
+     * bare_wake_in before any window's frame counts from now. */
+    bare_ctx_tick(app.root, app.time);
     if (app.main) { begin(app.main); return; }
     app.cur = NULL;
-    bare_ctx_tick(app.root, app.time);   /* bare_wake_in before any window's frame */
     bare_ctx_make_current(app.root);
 }
 

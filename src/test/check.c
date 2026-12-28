@@ -377,8 +377,8 @@ static BareActResult fail(void) {
         return r;
     }
     if (!bare__aim_find(&c->target, true, BARE_HOLDS, &window, &l, &i)) {
-        /* Two that match are a matter of the target, not of time. */
-        if (c->want != BARE_WANT_ABSENT && look(&ctx, &l) && count_there(ctx, &l, &c->target) == 0) say_slept();
+        /* Beside a word about what is wrong in the script it would lead away from that. */
+        if (c->want != BARE_WANT_ABSENT && bare__aim_plain_miss()) say_slept();
         return r;
     }
     const char *why = not_so(ctx, &l, i, c);

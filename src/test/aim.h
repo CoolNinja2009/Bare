@@ -62,4 +62,6 @@ bool          bare__aim_lost(const BareSpot *s);        /* fails: tried often en
 
 /* The one element of the window that t means. false: failed. The list is that of bare__inspect. */
 bool          bare__aim_find(const BareTarget *t, bool seen, BareHold lost, void **window, BareSeenList *l, int *found);
+/* The last bare__aim_find failed with "no element matches" and nothing that shows the target to be written wrongly. */
+bool          bare__aim_plain_miss(void);
 const char   *bare__aim_focused(BareContext *ctx);      /* the element with the focus, printed; NULL: none */

@@ -5,6 +5,12 @@
 #include "internal.h"
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
 
 static BareContext *ctx;
 static double clock_now;
@@ -458,6 +464,34 @@ TEST(a_file_that_two_windows_load_is_told_once) {
     reset();
 }
 
+/* A worker may read a document while the main thread is in a frame: it is not the frame that loads. */
+static void load_one(void) { bare_doc_free(bare_doc_load("worker.txt")); }
+#ifdef _WIN32
+static DWORD WINAPI worker(LPVOID arg) { (void)arg; load_one(); return 0; }
+static void on_a_thread(void) {
+    HANDLE t = CreateThread(NULL, 0, worker, NULL, 0, NULL);
+    if (!t) return;
+    WaitForSingleObject(t, INFINITE);
+    CloseHandle(t);
+}
+#else
+static void *worker(void *arg) { (void)arg; load_one(); return NULL; }
+static void on_a_thread(void) {
+    pthread_t t;
+    if (!pthread_create(&t, NULL, worker, NULL)) pthread_join(t, NULL);
+}
+#endif
+
+TEST(loading_on_another_thread_is_not_counted) {
+    for (int i = 0; i < 5; i++) {
+        begin(i);
+        on_a_thread();
+        end();
+    }
+    CHECK(logs == 0 && ctx->shared->load_count == 0);
+    reset();
+}
+
 int main(void) {
     RUN(fmt_makes_text_that_lives_for_the_frame);
     RUN(fmt_takes_long_text);
@@ -489,6 +523,7 @@ int main(void) {
     RUN(more_files_than_are_counted_are_still_told);
     RUN(files_of_the_past_make_room);
     RUN(a_file_that_two_windows_load_is_told_once);
+    RUN(loading_on_another_thread_is_not_counted);
     RUN(fmt_without_a_window);   /* last: it takes stderr */
     return test_report();
 }

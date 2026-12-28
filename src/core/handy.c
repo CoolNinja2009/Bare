@@ -5,6 +5,7 @@
  * bare__loading: the loaders tell it, so that an app which loads a file in every frame hears of it. */
 #include "internal.h"
 #include "bare.h"
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -89,7 +90,9 @@ bool bare_every_(float seconds, const char *file, int line) {
 
 void bare__loading(const char *function, const char *path) {
     BareContext *ctx = bare_ctx_current();
-    if (!ctx || !ctx->in_frame || !path) return;   /* loading before the loop is the right way */
+    /* A worker may load while a frame is open. It is not the frame that loads, and must not touch the list: the thread is
+     * asked first. errno is one per thread in plain C, with no platform header and no thread-local of our own. */
+    if (!ctx || ctx->thread != &errno || !ctx->in_frame || !path) return;   /* before the loop is the right way */
     BareShared *s = ctx->shared;
     BareLoad load = { bare__hash_str(bare__hash_str(0, function), path), ctx, ctx->frame_index, 1, false };
     int i = 0;

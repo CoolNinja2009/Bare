@@ -1012,6 +1012,8 @@ BareState bare_this(void);
 
 /* printf into a string, for any call that takes one: a size, a colour, a button's
  * label. No buffer and nothing to free: it lives until the next frame begins.
+ * It is for use in a frame: what is made while bare_use has refused a window
+ * stays until that window draws again.
  *
  *     bare_text(bare_fmt("Total: %d", n), .size = 20); */
 BARE__FORMAT(1, 2)

@@ -95,6 +95,10 @@ static bool refuse(const BareSeenList *l, int i, const char *why) {
     return false;
 }
 
+static bool plain_miss;   /* bare__aim_plain_miss */
+
+bool bare__aim_plain_miss(void) { return plain_miss; }
+
 static bool no_match(const BareContext *ctx, const BareSeenList *l, const BareTarget *t, BareHold lost) {
     if (lost == BARE_GONE) { bare__test_fail("it went away when the mouse was over it"); return false; }
     int at[MATCHES], n;
@@ -124,12 +128,14 @@ static bool no_match(const BareContext *ctx, const BareSeenList *l, const BareTa
         return false;
     }
     bare__say_rows(ctx, l, t);
+    plain_miss = true;
     return false;
 }
 
 bool bare__aim_find(const BareTarget *t, bool seen, BareHold lost, void **window, BareSeenList *l, int *found) {
     int at[MATCHES];
     char mark[BARE_SEEN_LINE + 100];
+    plain_miss = false;
     *window = bare__aim_window();
     if (!*window) return bare__aim_no_window();
     BareContext *ctx = bare__window_ctx(*window);

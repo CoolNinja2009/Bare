@@ -575,6 +575,7 @@ struct BareContext {
     double        time;
     uint64_t      frame_index;
     bool          in_frame;
+    const void   *thread;           /* &errno of the thread that began the last frame: each has its own (handy.c) */
     BareColor     clear;
     bool          clear_set;        /* the app chose a background; else the theme's */
     const void   *style_warned[8];  /* broken style chains already reported */
