@@ -685,18 +685,34 @@ expect #rows contains "Row 3"
     # The pages for agents. guide.cmake says how one is written. The file, and how many lines and bytes it may have.
     include(${CMAKE_CURRENT_SOURCE_DIR}/guide.cmake)
     bare_check_page("agents please read this file and do what it tells.md" 600 32768)
+    file(GLOB_RECURSE topics CONFIGURE_DEPENDS RELATIVE ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/docs/agents/*.md)
+    foreach(page IN LISTS topics)
+        bare_check_page("${page}" 200 0)
+    endforeach()
     bare_check_page(tests/guide/sample.md 200 0)
 
-    foreach(name no_script another_script script_alone name_of_a_program program_not_c same_name_twice same_name_on_two_pages unclosed
+    # What must fail, and what has to be said, with the page's line.
+    bare_check_page(tests/guide/refused.md 200 0)
+    set_tests_properties(guide_fails PROPERTIES PASS_REGULAR_EXPRESSION "FAIL refused\\.md:21  expect text .Ho..*refused\\.md: its script fails")
+    set_tests_properties(guide_notes PROPERTIES PASS_REGULAR_EXPRESSION "refused\\.md: it passes with a note")
+    bare_check_page(tests/guide/broken.md 200 0 BROKEN)
+    set_tests_properties(guide_broken PROPERTIES PASS_REGULAR_EXPRESSION "broken\\.md[:(]12[^\n]*error")
+    set_tests_properties(guide_broken_pieces PROPERTIES PASS_REGULAR_EXPRESSION "broken\\.md[:(]40[^\n]*error")
+
+    foreach(name no_script another_script script_alone misspelt_script misspelt_script_name misspelt_after_one checks_nothing
+            main_without_a_name main_outside unknown_word unknown_word_script c_with_an_include c_with_a_call c_within_a_line
+            unknown_wildcard code_and_a_comment code_and_a_link name_of_a_program program_not_c same_name_twice same_name_on_two_pages unclosed
             unclosed_comment fence_not_at_start unknown_name unknown_name_in_code unknown_option dead_link dead_link_reference dead_link_of_a_name
             link_outside link_with_a_space link_other_case dead_anchor dead_anchor_there a_line_too_many a_byte_too_many just_fits)
         list(APPEND guide_cases text_${name})
     endforeach()
-    foreach(name IN LISTS guide_cases ITEMS extracts_exactly)
+    foreach(name IN LISTS guide_cases ITEMS extracts_exactly runs_in_an_empty_folder)
         string(REGEX REPLACE "^text_" "" case ${name})
         add_test(NAME guide_${name} COMMAND ${CMAKE_COMMAND} -DCASE=${case} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/guide/cases/${case}
-                 -DBUILT=${CMAKE_CURRENT_BINARY_DIR}/guide/sample.c -P ${CMAKE_CURRENT_SOURCE_DIR}/guide_bad.cmake)
-        set_tests_properties(guide_${name} PROPERTIES TIMEOUT 60)
+                 -DBUILT=${CMAKE_CURRENT_BINARY_DIR}/guide/sample.c -DBARE=$<TARGET_FILE:bare_cli>
+                 -DSAVER=$<TARGET_FILE:guide_saver>
+                 -DSCRIPT=${CMAKE_CURRENT_BINARY_DIR}/guide/saver/sample.md -P ${CMAKE_CURRENT_SOURCE_DIR}/guide_bad.cmake)
+        set_tests_properties(guide_${name} PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy" TIMEOUT 60)
     endforeach()
 
     # bare_add_app: what must not build, and what must. They are built in this folder, so one after the other. A failed build alone would
