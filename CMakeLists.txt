@@ -290,6 +290,8 @@ endif()
 
 # Apps' own shaders for canvas passes: bare_add_shaders() (cmake/BareShaders.cmake).
 include(${PROJECT_SOURCE_DIR}/cmake/BareShaders.cmake)
+# An app that must not build with a wrong colour or padding: bare_add_app() (cmake/BareApp.cmake).
+include(${PROJECT_SOURCE_DIR}/cmake/BareApp.cmake)
 
 # Install the public C API and the libraries needed to link it. Keep the
 # advanced headers under bare/ so both <bare.h> and <bare/bare_core.h> work.

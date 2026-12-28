@@ -256,7 +256,9 @@ typedef enum BareCursor {
  * .label on any element is its name, for tests (docs/TESTING.md) too. A box
  * with a .label and no role is a button when it reacts to the mouse (a hover
  * or press look, a cursor, .focusable), and a group otherwise. What .a11y says
- * wins, and .a11y.label without a role does nothing.
+ * wins, and .a11y.label without a role does nothing. .label goes on the
+ * control itself, not on something inside it: what has a name of its own is
+ * left out of the name of the control around it.
  *
  * With no .label the name is the text inside it (a dialog's: its first
  * text, as a title names a window). Text that isn't inside a
@@ -999,13 +1001,20 @@ BareState bare_this(void);
 #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
 #define bare_textf(...)      bare_textf_(__FILE__, __LINE__, __VA_ARGS__)   /* printf-style, default style */
 
+/* The compiler checks the format. MinGW's GCC has to be told that %zu and %lld are right: Bare prints them. */
+#if defined(__MINGW32__) && !defined(__clang__)
+#define BARE__FORMAT(fmt, first) __attribute__((format(gnu_printf, fmt, first)))
+#elif defined(__GNUC__)
+#define BARE__FORMAT(fmt, first) __attribute__((format(printf, fmt, first)))
+#else
+#define BARE__FORMAT(fmt, first)
+#endif
+
 /* printf into a string, for any call that takes one: a size, a colour, a button's
  * label. No buffer and nothing to free: it lives until the next frame begins.
  *
  *     bare_text(bare_fmt("Total: %d", n), .size = 20); */
-#if defined(__GNUC__)
-__attribute__((format(printf, 1, 2)))
-#endif
+BARE__FORMAT(1, 2)
 const char *bare_fmt(const char *fmt, ...);
 
 /* Rich text: spans with their own font, size, weight, colour, background,
@@ -1822,9 +1831,7 @@ int       bare_visible_(int count, float size, const char *file, int line);   /*
 int       bare_visible_more_(int i);
 BareState bare_input_(char *buf, int cap, const BareInput *input, const char *file, int line);
 BareState bare_editor_(BareDoc *doc, const BareEditor *editor, const char *file, int line);
-#if defined(__GNUC__)
-__attribute__((format(printf, 3, 4)))
-#endif
+BARE__FORMAT(3, 4)
 BareState bare_textf_(const char *file, int line, const char *fmt, ...);
 BareState bare_button_(const char *label, const BareBox *box, const char *file, int line);
 bool      bare_checkbox_(const char *label, bool *value, const BareBox *box, const char *file, int line);

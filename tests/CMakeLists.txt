@@ -665,6 +665,48 @@ expect #rows contains "Row 3"
         endforeach()
     endif()
 
+    # bare_add_app: what must not build, and what must. They are built in this folder, so one after the other. A failed build alone would
+    # prove little: the error has to be in that file.
+    set(wrong wrong_padding)
+    if(NOT MSVC)   # there a wrong colour is a warning: the option that makes it an error stops .opacity = 0.5 too
+        list(APPEND wrong wrong_color)
+    endif()
+    foreach(name IN LISTS wrong ITEMS slips)
+        bare_add_app(app_${name} apps/${name}.c)
+        set_target_properties(app_${name} PROPERTIES EXCLUDE_FROM_ALL ON RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/apps)
+        add_test(NAME app_${name} COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --config $<CONFIG> --target app_${name})
+        set_tests_properties(app_${name} PROPERTIES RESOURCE_LOCK build ENVIRONMENT "LC_ALL=C" TIMEOUT 300)
+    endforeach()
+    foreach(name IN LISTS wrong)
+        set_tests_properties(app_${name} PROPERTIES PASS_REGULAR_EXPRESSION "${name}\\.c[^\n]*error")
+    endforeach()
+
+    # starter/, copied and built as an agent does it, with this build's compiler and its sources of SDL and stb.
+    set(same -G ${CMAKE_GENERATOR} -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DFETCHCONTENT_SOURCE_DIR_STB=${stb_SOURCE_DIR})
+    if(BARE_SDL3_SYSTEM)
+        list(APPEND same -DBARE_SDL3_SYSTEM=ON)
+    else()
+        list(APPEND same -DFETCHCONTENT_SOURCE_DIR_SDL3=${sdl3_SOURCE_DIR})
+    endif()
+    if(CMAKE_GENERATOR_PLATFORM)
+        list(APPEND same -A ${CMAKE_GENERATOR_PLATFORM})
+    endif()
+    if(CMAKE_GENERATOR_TOOLSET)
+        list(APPEND same -T ${CMAKE_GENERATOR_TOOLSET})
+    endif()
+    if(NOT CMAKE_GENERATOR MATCHES "Visual Studio|Xcode")   # these find their own
+        list(APPEND same -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM} -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE})
+    endif()
+    string(REPLACE ";" "\\;" same "${same}")
+    set(starter ${CMAKE_COMMAND} -DSTARTER=${PROJECT_SOURCE_DIR}/starter "-DOPTIONS=${same}")
+    add_test(NAME starter COMMAND ${starter} -DBARE_DIR=${PROJECT_SOURCE_DIR} -DCONFIG=$<CONFIG>
+             "-DWORK=${PROJECT_BINARY_DIR}/starter test/my app" -P ${CMAKE_CURRENT_SOURCE_DIR}/starter.cmake)
+    set_tests_properties(starter PROPERTIES LABELS slow PROCESSORS 4 TIMEOUT 900
+                         ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;UseMultiToolTask=true")   # the last one is MSBuild's: SDL's files at the same time
+    add_test(NAME starter_without_bare COMMAND ${starter} -DLOST=ON "-DWORK=${PROJECT_BINARY_DIR}/starter test/lost"
+             -P ${CMAKE_CURRENT_SOURCE_DIR}/starter.cmake)
+    set_tests_properties(starter_without_bare PROPERTIES TIMEOUT 60)
+
     include(${CMAKE_CURRENT_SOURCE_DIR}/desk.cmake)
     include(${CMAKE_CURRENT_SOURCE_DIR}/gpu.cmake)
     include(${CMAKE_CURRENT_SOURCE_DIR}/time.cmake)

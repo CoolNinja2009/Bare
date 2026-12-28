@@ -27,19 +27,43 @@ How to build UIs with Bare, for people who know HTML and CSS. Everything here wo
 
 ## 1. Your first app
 
-Make a folder with two files next to your copy of Bare:
+Copy the folder [`starter/`](../starter) of Bare to where your app should live. It is a whole small app:
 
-```cmake
-# CMakeLists.txt
-cmake_minimum_required(VERSION 3.24)
-project(MyApp C)
-add_subdirectory(../Bare bare)          # path to Bare
-add_executable(myapp main.c)
-target_link_libraries(myapp PRIVATE bare)
+- `CMakeLists.txt`: how it is built;
+- `main.c`: a window with a counter and two buttons;
+- `app.test`: a test that clicks them.
+
+Then, in that folder, build it, test it and start it. `BARE_DIR` is your copy of Bare. It is needed only the first time, and
+can be an environment variable too.
+
+Windows, with MinGW and Ninja (with Visual Studio leave out `-G Ninja`):
+
+```powershell
+cmake -S . -B build -G Ninja -DBARE_DIR=C:/path/to/Bare
+cmake --build build
+.\build\bin\bare.exe test build\bin\myapp app.test
+.\build\bin\myapp.exe
 ```
 
+Linux and macOS:
+
+```bash
+cmake -S . -B build -DBARE_DIR=/path/to/Bare
+cmake --build build --parallel 8
+./build/bin/bare test build/bin/myapp app.test
+./build/bin/myapp
+```
+
+The first configure downloads SDL3 (about 2 minutes), and the first build compiles it. After that only your own files are built.
+On Linux, SDL3 needs the headers of X11 or Wayland: [the list for Ubuntu](../.github/workflows/examples.yml). For the build you
+give to others add `-DCMAKE_BUILD_TYPE=Release` to the first line, or with Visual Studio `--config Release` to the second.
+
+`bare test` runs the app without a window, so nothing appears on the screen: [TESTING.md](TESTING.md) says how to write such a test.
+Your app is one program, with no DLLs next to it.
+
+This is the smallest app. Change `main.c` to it if you like:
+
 ```c
-/* main.c */
 #include "bare.h"
 
 int main(void) {
@@ -51,15 +75,18 @@ int main(void) {
 }
 ```
 
-Build and run (MinGW shown; with Visual Studio leave out `-G Ninja` and run `build\Debug\myapp.exe`):
+**Your own CMakeLists.txt.** `bare_add_app(myapp main.c other.c)` makes the app and links Bare. It also stops the build where
+the compiler sees a mistake that would only look wrong on the screen, such as `.color = 0xFF0000` in place of
+`BARE_HEX(0xFF0000)`, or `.padding = {8, 16}` in place of `.pad = {8, 16, 8, 16}`. (Visual Studio only warns about the colour.)
+The plain CMake way does the same without those checks:
 
-```powershell
-cmake -S . -B build -G Ninja
-cmake --build build
-.\build\myapp.exe
+```cmake
+cmake_minimum_required(VERSION 3.24)
+project(MyApp C)
+add_subdirectory(../Bare bare)          # path to Bare
+add_executable(myapp main.c)
+target_link_libraries(myapp PRIVATE bare)
 ```
-
-The first configure downloads SDL3 (about 2 minutes). Your app is one .exe with no DLLs next to it.
 
 ## 2. How Bare thinks
 
@@ -646,7 +673,8 @@ bare_row(.label = "Back", .hover = { .scale = 1.1f }) {
 ```
 
 With a `.label` and no role, a box that reacts to the mouse (a hover or press look, a cursor, `.focusable`) is a button, and any
-other a group. The name is the one that tests use too ([TESTING.md](TESTING.md)). `.a11y` says more, and wins where both say
+other a group. `.label` goes on the control itself, not on something inside it: what has a name of its own is left out of the name
+of the control around it. The name is the one that tests use too ([TESTING.md](TESTING.md)). `.a11y` says more, and wins where both say
 something:
 
 ```c
@@ -1413,7 +1441,7 @@ window only: there a second `bare_window_new` logs and returns 0. On Linux the s
   picks which frame (default 2).
 
   ```powershell
-  $env:BARE_CAPTURE = "C:\temp\shot.bmp"; .\build\myapp.exe; Remove-Item Env:BARE_CAPTURE
+  $env:BARE_CAPTURE = "C:\temp\shot.bmp"; .\build\bin\myapp.exe; Remove-Item Env:BARE_CAPTURE
   ```
 
 - **Record a video:** set `BARE_RECORD` to an .mp4 path and the app records itself and quits: H.264, every frame,
