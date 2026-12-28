@@ -224,7 +224,8 @@ Built 2026-12-27, checked on Windows. [TESTING.md](TESTING.md) is how to use it,
 - [x] `--gpu`: the app's own shaders, without a window. `bare time`: startup to the first finished frame.
 - [x] `.disabled` on boxes and fields.
 - [x] The start of an app without a window passes in CI on Windows, Linux and macOS.
-- [ ] The commands, `bare tree`, `--gpu` and `bare time` on Linux and macOS: not built there yet.
+- [x] The commands, `bare tree`, `--gpu` (Mesa's software Vulkan) and `bare time` on Linux.
+- [ ] The same on macOS: not built there yet.
 - [ ] `bare time --cold` with administrator rights: never run.
 - [x] The trial with two weak local models, with the finished tool: `qwen3:14b` solves 5 of 6 tasks, `llama3.2:3b` 2 of 6 (TESTING.md).
 - [ ] Next: the guide for agents, whose examples this tests. Then agents that operate a running app.

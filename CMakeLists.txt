@@ -31,6 +31,12 @@ if(MSVC)
 else()
     set(BARE_WARNINGS -Wall -Wextra -Wpedantic)
     set(BARE_STRICT -Wall -Wextra -Wpedantic -Werror)
+    include(CheckCCompilerFlag)
+    check_c_compiler_flag(-Wc2y-extensions BARE_KNOWS_C2Y)   # clang 22 and later: bare.h uses __COUNTER__ where there is one
+    if(BARE_KNOWS_C2Y AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+        list(APPEND BARE_WARNINGS -Wno-c2y-extensions)
+        list(APPEND BARE_STRICT -Wno-c2y-extensions)
+    endif()
 endif()
 
 include(FetchContent)

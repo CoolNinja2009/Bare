@@ -22,7 +22,7 @@ set(state "   (warm|warm .[0-9.]+ disk reads?.|partly cached .[0-9.]+ disk reads
 
 cli_test(time 0 APP=$<TARGET_FILE:app_plain> WORD=time "ARGS=--runs\;3\;--cpu"
          "MATCH=^startup  plain  (debug|release)  (windows|linux|macos)  3 runs\n  bare_window called +[0-9]+ ms\;${cpu}${state}\n\;${left_out}\;${build}\;\ncold start: not measured"
-         "NOT_MATCH=GPU\;passed\;time to visible")
+         "NOT_MATCH=frame .GPU\;passed\;time to visible")   # elsewhere than on Windows a line does name the GPU
 cli_test(time_max 0 APP=$<TARGET_FILE:app_plain> WORD=time "ARGS=--runs\;1\;--cpu\;--max\;100000" "MATCH=\npassed  first finished frame .CPU.")
 cli_test(time_over_max 1 APP=$<TARGET_FILE:app_plain> WORD=time "ARGS=--runs\;1\;--cpu\;--max\;0.001" "MATCH=\nfailed  first finished frame .CPU.")
 cli_test(time_cold 2 APP=$<TARGET_FILE:app_plain> WORD=time "ARGS=--cold\;--cpu" UNPRIVILEGED=ON "MATCH=cold start: not measured" "NOT_MATCH=[0-9] ms")
