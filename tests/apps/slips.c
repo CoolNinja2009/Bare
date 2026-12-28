@@ -1,5 +1,6 @@
 /* What is untidy but works, and formats that are right everywhere. bare_add_app must build it. */
 #include "bare.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -9,6 +10,9 @@ __attribute__((warn_unused_result))   /* as fgets and system have it on Linux in
 static int answer(void) { return 42; }
 
 typedef enum Page { PAGE_HOME, PAGE_NEWS, PAGE_HELP } Page;
+
+/* The file is read as UTF-8, whatever the computer's language is. */
+_Static_assert(sizeof L"é" == 2 * sizeof(wchar_t), "é is one letter");
 
 int main(void) {
     Page page = PAGE_HOME;

@@ -37,8 +37,9 @@ function(bare_add_app name)
     set_target_properties(${name} PROPERTIES C_STANDARD 11)
     target_compile_definitions(${name} PRIVATE BARE__GNU_FORMATS)   # bare.h: %zu is right in bare_textf with MinGW too
     if(MSVC)
+        # /utf-8: without it a source with "é" is read in the computer's own code page, and on a Japanese one it may not compile.
         # {8, 16} is an error there anyway. A wrong colour stays a warning: /we4305 would stop .opacity = 0.5 too
-        set(options /W3 /we4133 /we4477 /we4013 /we4715)
+        set(options /utf-8 /W3 /we4133 /we4477 /we4013 /we4715)
     elseif(CMAKE_C_COMPILER_ID MATCHES "Clang")
         set(options ${BARE_APP_ERRORS})
         if(BARE_KNOWS_C2Y)
