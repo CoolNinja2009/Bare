@@ -1,6 +1,6 @@
 # The guide for agents: design
 
-Status: waiting for the owner's approval. Nothing in it is built.
+Status: approved by the owner on 2026-12-28. Nothing in it is built.
 
 ## Why
 
