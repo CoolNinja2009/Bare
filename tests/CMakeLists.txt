@@ -287,7 +287,7 @@ if(TARGET bare_cli AND BARE_TESTABLE)
         cli_test(sleep_hint_late_${how} 1 APP=$<TARGET_FILE:app_tricky> "ARGS=--\;late-${how}" "DO=wait 3\; expect text \"Never\"" SAW=
             "MATCH=no element matches" NOT_MATCH=hint)
     endforeach()
-    cli_test(sleep_hint_woken 1 APP=$<TARGET_FILE:app_loader> "ARGS=--\;still" "DO=wait 3\; expect text \"Never\"" "MATCH=no element matches" NOT_MATCH=hint)
+    cli_test(sleep_hint_woken 1 APP=$<TARGET_FILE:app_loader> "ARGS=--\;after-wait" "DO=wait 3\; expect text \"Never\"" "MATCH=no element matches" NOT_MATCH=hint)
     # What says that the script is wrong.
     cli_test(sleep_hint_not_for_a_wrong_role 1 ${sleeper} "DO=wait 3\; expect text \"Plus\"" "MATCH=the text in a control is its name" NOT_MATCH=hint)
     cli_test(sleep_hint_not_for_elsewhere 1 ${sleeper} "DO=wait 3\; expect text \"Todo 0\" in #rows" "MATCH=only elsewhere" NOT_MATCH=hint)
