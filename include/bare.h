@@ -1647,7 +1647,8 @@ void  bare_wake_in(float seconds);      /* a frame this many seconds from now (a
  * `if (bare_every(1)) seconds++;` with no bare_continuous. Call it every frame:
  * a frame without the call starts it over. One more frame follows a true one, so
  * what was declared before the call shows the change too. After a long sleep it
- * is true once, not once for each period missed. */
+ * is true once, not once for each period missed. In a loop, give each row a
+ * container with .id = BARE_IDI(...), so that each has its own timer. */
 #define bare_every(seconds)  bare_every_((seconds), __FILE__, __LINE__)
 
 double bare_time(void);                 /* seconds since bare_window */

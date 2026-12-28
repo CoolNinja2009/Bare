@@ -517,7 +517,8 @@ if (running && bare_every(1)) seconds++;
 ```
 
 One more frame follows a true one, so text declared before the call shows the new value at once. A frame without the
-call starts it over (here: pausing), and after a long sleep it is true once, not once for each period missed.
+call starts it over (here: pausing), and after a long sleep it is true once, not once for each period missed. In a
+loop, give each row a container with `.id = BARE_IDI(...)`, so that each has its own timer.
 
 ### Text fields and keyboard focus
 

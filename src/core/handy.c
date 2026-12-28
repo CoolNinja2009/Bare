@@ -46,8 +46,10 @@ static BareEvery *every_state(BareContext *ctx, const char *file, int line) {
         if (!unused && e->frame_index + 1 < ctx->frame_index) unused = e;
     }
     if (!unused) {
-        if (!bare__grow(&ctx->alloc, (void **)&ctx->every, &ctx->every_cap, ctx->every_count + 1, sizeof *ctx->every))
+        if (!bare__grow(&ctx->alloc, (void **)&ctx->every, &ctx->every_cap, ctx->every_count + 1, sizeof *ctx->every)) {
+            bare__log(ctx, "out of memory adding a timer (bare_every) at %s:%d", file, line);
             return NULL;
+        }
         unused = &ctx->every[ctx->every_count++];
     }
     memset(unused, 0, sizeof *unused);

@@ -10,12 +10,13 @@ static double clock_now;
 static size_t heap_calls;
 static int logs;
 static char logged[512];
+static bool out_of_memory;
 
 static void *count_alloc(void *user, size_t size) { (void)user; heap_calls++; return malloc(size); }
 static void *count_realloc(void *user, void *p, size_t old_size, size_t size) {
     (void)user; (void)old_size;
     heap_calls++;
-    return realloc(p, size);
+    return out_of_memory ? NULL : realloc(p, size);
 }
 static void count_free(void *user, void *p, size_t size) { (void)user; (void)size; heap_calls++; free(p); }
 
@@ -25,7 +26,7 @@ static void capture(void *user, const char *message) {
     snprintf(logged, sizeof logged, "%s", message);
 }
 
-static void begin(double time) {
+static void create(void) {
     if (!ctx) {
         BareConfig config;
         memset(&config, 0, sizeof config);
@@ -36,6 +37,9 @@ static void begin(double time) {
         logs = 0;
         logged[0] = 0;
     }
+}
+static void begin(double time) {
+    create();
     clock_now = time;
     bare_ctx_begin(ctx, 800, 600, 1.0f, clock_now);
 }
@@ -261,6 +265,86 @@ TEST(wake_in_and_every_the_earlier_wins) {
     reset();
 }
 
+/* A context that is only ticked, as bare.c's own without a main window: no frame ever empties its arena. */
+TEST(fmt_without_frames_does_not_grow) {
+    create();
+    size_t before = 0;
+    for (int i = 0; i < 1000; i++) {
+        bare_ctx_tick(ctx, i * 0.1);
+        CHECK(strlen(bare_fmt("%1000d", i)) == 1000);
+        if (i == 9) before = heap_calls;
+    }
+    CHECK(heap_calls == before);
+    reset();
+}
+
+/* The draw list of a context with frames is in the arena: a tick must leave it alone. */
+TEST(fmt_between_frames_survives_a_tick) {
+    frame(0, false);
+    const char *a = bare_fmt("%s", "kept");
+    bare_ctx_tick(ctx, 1);
+    const char *b = bare_fmt("%s", "next");
+    CHECK(!strcmp(a, "kept") && !strcmp(b, "next"));
+    reset();
+}
+
+TEST(every_without_memory_is_logged) {
+    begin(0);
+    out_of_memory = true;
+    CHECK(!bare_every(1));
+    out_of_memory = false;
+    end();
+    CHECK(logs == 1);
+    CHECK(strstr(logged, "out of memory") && strstr(logged, "test_handy.c:"));
+    reset();
+}
+
+/* A list whose rows get new IDs all the time must not collect their timers. */
+TEST(every_of_parents_that_go_is_given_back) {
+    for (int i = 0; i < 100; i++) {
+        begin(i * 0.1);
+        bare_column(.id = BARE_IDI("parent", i)) { bare_every(1); }
+        end();
+    }
+    CHECK(ctx->every_count <= 2);
+    reset();
+}
+
+static void turns(double time, int n, bool *due) {
+    due[0] = due[1] = false;
+    begin(time);
+    bare_column() {
+        for (int i = 0; i < n; i++) due[i] = bare_every(1);
+    }
+    end();
+}
+
+TEST(every_of_two_turns_of_a_line_are_apart) {
+    bool due[2];
+    turns(0.0, 1, due); CHECK(!due[0]);
+    turns(0.5, 2, due); CHECK(!due[0] && !due[1]);
+    turns(1.0, 2, due); CHECK(due[0] && !due[1]);
+    turns(1.5, 2, due); CHECK(!due[0] && due[1]);
+    reset();
+}
+
+static bool period(double time, float seconds) {
+    begin(time);
+    bool due = bare_every(seconds);
+    end();
+    return due;
+}
+
+TEST(every_with_a_new_period_counts_from_the_last_beat) {
+    CHECK(!period(0, 10));
+    CHECK(period(3, 2));       /* 2 after the start: the beat of 2 */
+    CHECK(!period(3.9, 2));
+    CHECK(period(4, 2));
+    CHECK(!period(8.9, 5));
+    CHECK(period(9, 5));
+    reset();
+}
+
 int main(void) {
     RUN(fmt_makes_text_that_lives_for_the_frame);
     RUN(fmt_takes_long_text);
@@ -277,6 +361,12 @@ int main(void) {
     RUN(every_steady_frame_allocates_nothing);
     RUN(textf_still_shows_its_text);
     RUN(wake_in_and_every_the_earlier_wins);
+    RUN(fmt_without_frames_does_not_grow);
+    RUN(fmt_between_frames_survives_a_tick);
+    RUN(every_without_memory_is_logged);
+    RUN(every_of_parents_that_go_is_given_back);
+    RUN(every_of_two_turns_of_a_line_are_apart);
+    RUN(every_with_a_new_period_counts_from_the_last_beat);
     RUN(fmt_without_a_window);   /* last: it takes stderr */
     return test_report();
 }

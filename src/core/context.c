@@ -202,6 +202,9 @@ const BareDrawList *bare_ctx_end(BareContext *ctx, bool *still_animating) {
 
 void bare_ctx_tick(BareContext *ctx, double time) {
     if (!ctx || ctx->in_frame) return;
+    /* Without a frame nothing else empties the arena, and bare_fmt's texts would pile up turn after turn. With one, the
+     * draw list is in it until the next begins. */
+    if (ctx->frame_index == 0) bare__arena_reset(&ctx->frame);
     ctx->time = time;
     ctx->wake_at = -1;
 }
