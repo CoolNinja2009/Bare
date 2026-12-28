@@ -1001,13 +1001,20 @@ BareState bare_this(void);
 #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
 #define bare_textf(...)      bare_textf_(__FILE__, __LINE__, __VA_ARGS__)   /* printf-style, default style */
 
-/* The compiler checks the format. MinGW's GCC has to be told that %zu and %lld are right: Bare prints them. */
+/* The compiler checks the formats. In MinGW's GCC "printf" means Microsoft's old one, which has %I64d and no %zu. Bare prints %zu
+ * everywhere, so bare_fmt is checked as gnu_printf. bare_textf stays as it was, so that no older app gets a new warning, except in
+ * apps made with bare_add_app (CMake), which defines BARE__GNU_FORMATS. */
 #if defined(__MINGW32__) && !defined(__clang__)
 #define BARE__FORMAT(fmt, first) __attribute__((format(gnu_printf, fmt, first)))
 #elif defined(__GNUC__)
 #define BARE__FORMAT(fmt, first) __attribute__((format(printf, fmt, first)))
 #else
 #define BARE__FORMAT(fmt, first)
+#endif
+#if defined(__GNUC__) && !defined(BARE__GNU_FORMATS)
+#define BARE__FORMAT_TEXTF __attribute__((format(printf, 3, 4)))
+#else
+#define BARE__FORMAT_TEXTF BARE__FORMAT(3, 4)
 #endif
 
 /* printf into a string, for any call that takes one: a size, a colour, a button's
@@ -1833,7 +1840,7 @@ int       bare_visible_(int count, float size, const char *file, int line);   /*
 int       bare_visible_more_(int i);
 BareState bare_input_(char *buf, int cap, const BareInput *input, const char *file, int line);
 BareState bare_editor_(BareDoc *doc, const BareEditor *editor, const char *file, int line);
-BARE__FORMAT(3, 4)
+BARE__FORMAT_TEXTF
 BareState bare_textf_(const char *file, int line, const char *fmt, ...);
 BareState bare_button_(const char *label, const BareBox *box, const char *file, int line);
 bool      bare_checkbox_(const char *label, bool *value, const BareBox *box, const char *file, int line);

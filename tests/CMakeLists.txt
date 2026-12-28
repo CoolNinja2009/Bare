@@ -698,6 +698,16 @@ expect #rows contains "Row 3"
         set_tests_properties(app_${name} PROPERTIES PASS_REGULAR_EXPRESSION "${name}\\.c[^\n]*error")
     endforeach()
 
+    # An app that isn't made with bare_add_app gets no warning that it didn't get before.
+    if(MINGW AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        add_executable(app_old_formats EXCLUDE_FROM_ALL apps/old_formats.c)
+        set_target_properties(app_old_formats PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/apps)
+        target_link_libraries(app_old_formats PRIVATE bare)
+        target_compile_options(app_old_formats PRIVATE -Wall -Wextra -Werror=format)
+        add_test(NAME app_old_formats COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --config $<CONFIG> --target app_old_formats)
+        set_tests_properties(app_old_formats PROPERTIES RESOURCE_LOCK build TIMEOUT 300)
+    endif()
+
     # starter/, copied and built as an agent does it, with this build's compiler and its sources of SDL and stb.
     set(same -G ${CMAKE_GENERATOR} -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DFETCHCONTENT_SOURCE_DIR_STB=${stb_SOURCE_DIR})
     if(BARE_SDL3_SYSTEM)

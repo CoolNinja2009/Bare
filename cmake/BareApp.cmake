@@ -12,6 +12,7 @@ function(bare_add_app name)
     add_executable(${name} ${ARGN})
     target_link_libraries(${name} PRIVATE bare)
     set_target_properties(${name} PROPERTIES C_STANDARD 11)
+    target_compile_definitions(${name} PRIVATE BARE__GNU_FORMATS)   # bare.h: %zu is right in bare_textf with MinGW too
     if(MSVC)
         # {8, 16} is an error there anyway. A wrong colour stays a warning: /we4305 would stop .opacity = 0.5 too
         set(options /W3 /we4133 /we4477 /we4013 /we4715)
