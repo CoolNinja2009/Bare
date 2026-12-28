@@ -1,0 +1,12 @@
+expect text "image True (2, 1)"
+expect text "update True"
+expect text "short data True True"
+expect text "no file True True"
+expect text "decode True True"
+expect text "text True True None"
+expect text "font True"
+expect text "sound 0.5 0.5 (2, 8000) 8000"
+expect text "closed True"
+expect text "mono"
+close
+expect exit

@@ -7,7 +7,7 @@ from ctypes import byref, c_int
 from typing import Callable, NamedTuple
 
 from . import _raw
-from ._call import callback, check, check_thread, utf8
+from ._call import callback, check, check_thread, release, utf8
 from ._raw import lib
 
 __all__ = ["Doc", "TextPos", "DocChange"]
@@ -47,7 +47,7 @@ class Doc:
         self._ptr = lib.bare_doc_create()
         if not self._ptr:
             raise MemoryError("no room for a document")
-        self._free = weakref.finalize(self, lib.bare_doc_free, self._ptr)
+        self._free = weakref.finalize(self, release, lib.bare_doc_free, self._ptr)
         self._callbacks = {}          # what editor() and watch() gave to C; it must live as long as C can call it
         if text:
             self._set(utf8(text))

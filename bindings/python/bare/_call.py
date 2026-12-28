@@ -2,6 +2,7 @@
 import ctypes
 import difflib
 import sys
+from collections import deque
 from threading import get_ident
 
 from . import _raw
@@ -110,15 +111,42 @@ _files = {}          # Bare tells call sites apart by the address of the file's 
 _owner = None        # the thread of the window
 
 
-def own_thread() -> None:
+_run = 0             # counts the calls of quit(), which frees all images and sounds
+_waiting = deque()   # what another thread let go of
+
+
+def begin() -> None:
     """The thread that calls this is the window's from now on."""
     global _owner
     _owner = get_ident()
 
 
-def no_thread() -> None:
-    global _owner
+def end() -> None:
+    global _owner, _run
+    release_waiting()
     _owner = None
+    _run += 1
+    _raised.clear()
+
+
+def run_number() -> int:
+    return _run
+
+
+def release(function, handle, run=None) -> None:
+    """Frees something of C: now, or in the next frame if this is another thread, as Python may collect an object on any.
+    `run`: what quit() has freed already is left alone."""
+    if run is not None and run != _run:
+        return
+    if _owner is None or get_ident() == _owner:
+        function(handle)
+    else:
+        _waiting.append((function, handle, run))
+
+
+def release_waiting() -> None:
+    while _waiting:
+        release(*_waiting.popleft())
 
 
 def check_thread() -> None:
