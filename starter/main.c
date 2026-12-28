@@ -9,7 +9,7 @@ int main(void) {
                     .align = BARE_CENTER, .justify = BARE_CENTER) {
             bare_text("My App", .size = 28, .weight = BARE_BOLD);
             bare_text(bare_fmt("Count: %d", count), .size = 20);
-            bare_row(.gap = 8) {
+            bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_CENTER) {
                 if (bare_button("Add", .style = &bare_theme()->primary).clicked) count++;
                 if (bare_button("Reset").clicked) count = 0;
             }

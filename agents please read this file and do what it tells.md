@@ -71,7 +71,7 @@ int main(void) {
     while (bare_frame()) {
         bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 16, .align = BARE_CENTER, .justify = BARE_CENTER) {
             bare_text(bare_fmt("Count: %d", count), .size = 28);
-            bare_row(.gap = 8) {
+            bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_CENTER) {
                 if (bare_button("Add", .style = &bare_theme()->primary).clicked) count++;
                 if (bare_button("Reset").clicked) count = 0;
             }
@@ -420,7 +420,7 @@ int main(void) {
 
         bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 16, .align = BARE_CENTER, .justify = BARE_CENTER) {
             bare_text(bare_fmt("%02d:%02d", seconds / 60, seconds % 60), .size = 56, .weight = BARE_BOLD);
-            bare_row(.gap = 8) {
+            bare_row(.width = BARE_GROW, .gap = 8, .justify = BARE_CENTER) {
                 if (bare_button("Start", .disabled = running).clicked) running = true;
                 if (bare_button("Stop", .disabled = !running).clicked) running = false;
             }
@@ -497,7 +497,7 @@ function Task({ task, onDelete }) {
 static bool task_row(int id, const char *name, bool done) {
     bool clicked = false;
 
-    bare_row(.id = BARE_IDI("task", id), .gap = 8) {
+    bare_row(.id = BARE_IDI("task", id), .width = BARE_GROW, .gap = 8) {
         bare_text(name);
         if (done) bare_text("Done", .weight = BARE_BOLD);
         clicked = bare_button("Delete", .label = bare_fmt("Delete %s", name)).clicked;
