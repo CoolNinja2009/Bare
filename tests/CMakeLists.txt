@@ -299,17 +299,19 @@ if(TARGET bare_cli AND BARE_TESTABLE)
 
     # A control that got no room: said in bare tree, and in a failure that has to do with it.
     set(hints APP=$<TARGET_FILE:app_hints>)
-    set(no_room "needs a row with a .width too .hints.c:[0-9]+.")
+    # The line of the source that says bare_row. One that goes over several lines gets the compiler's choice of them.
+    set(no_room "needs a row with a .width too .hints.c:14.")
+    set(note_room "needs a row with a .width too .hints.c:(18|19).")
     set(slider_hint "\n  hint     slider \"Volume\" is only 18 wide, so it can't be moved: its .width = BARE_GROW ${no_room}\n")
     set(slider_mark "slider \"Volume\"[^\n]*! only 18 wide, can't be moved: .width = BARE_GROW ${no_room}")
-    set(input_mark "edit \"Note\"[^\n]*! only 24 wide while empty: .width = BARE_GROW ${no_room}")
+    set(input_mark "edit \"Note\"[^\n]*! only 24 wide while empty: .width = BARE_GROW ${note_room}")
     cli_test(cramped_tree 0 ${hints} "ARGS=--\;cramped" WORD=tree "DO=wait 0" "MATCH=${slider_mark}\;${input_mark}")
     cli_test(cramped_tree_all 0 ${hints} WORD=tree "ARGS=--all\;--\;cramped" "DO=wait 0" "MATCH=${slider_mark}\;${input_mark}")
     cli_test(cramped_clicked 1 ${hints} "ARGS=--\;cramped" "DO=click slider \"Volume\"\; expect text \"Volume 60\"" "MATCH=no element matches.*${slider_hint}"
         "NOT_MATCH=  hint     .*  hint     ")
-    cli_test(cramped_dragged 1 ${hints} "ARGS=--\;cramped" "DO=drag slider \"Volume\" by 50 0\; expect slider \"Volume\" value \"80\"" "MATCH=${slider_hint}")
+    cli_test(cramped_dragged 1 ${hints} "ARGS=--\;cramped" "DO=drag slider \"Volume\" by 50 0\; expect text \"Volume 80\"" "MATCH=${slider_hint}")
     cli_test(cramped_input 1 ${hints} "ARGS=--\;cramped" "DO=click edit \"Note\"\; expect text \"never\""
-        "MATCH=hint     edit \"Note\" is only 24 wide while it is empty: its .width = BARE_GROW ${no_room}")
+        "MATCH=hint     edit \"Note\" is only 24 wide while it is empty: its .width = BARE_GROW ${note_room}")
     # It has grown with its text, so it isn't certain any more.
     cli_test(cramped_input_typed 1 ${hints} "ARGS=--\;cramped" "DO=type \"hi\" in edit \"Note\"\; expect text \"never\"" "NOT_MATCH=  hint     ")
     cli_test(cramped_is_the_target 1 ${hints} "ARGS=--\;cramped" "DO=expect slider \"Volume\" value \"60\"" "MATCH=${slider_hint}")
@@ -329,9 +331,9 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     cli_test(key_enter_in_a_field 1 ${hints} "ARGS=--\;enter" "DO=${field}\; key enter\; ${want}"
         "MATCH=${asked} Enter key, but edit \"Celsius\" took it: use .submitted of that bare_input\n" "NOT_MATCH=  hint     .*  hint     ")
     cli_test(key_letter_in_a_field 1 ${hints} "ARGS=--\;letter" "DO=${field}\; key s\; ${want}"
-        "MATCH=${asked} S key, but edit \"Celsius\" has the focus and took it: call bare_focus.0. after the click\n")
+        "MATCH=${asked} S key, but edit \"Celsius\" had the focus and took it. A field keeps the keys it types with: use another key or a button\n" NOT_MATCH=bare_focus)
     cli_test(key_escape_after_a_click 1 ${hints} "ARGS=--\;escape" "DO=click button \"Delete all\"\; key escape\; expect text \"closed\""
-        "MATCH=${asked} Escape key, but button \"Delete all\" has the focus and took it: call bare_focus.0. after the click\n")
+        "MATCH=${asked} Escape key, but button \"Delete all\" had the focus and took it: call bare_focus.0. after the click\n")
     cli_test(key_still_there_after_a_wait 1 ${hints} "ARGS=--\;enter" "DO=${field}\; key enter\; wait 1\; ${want}" "MATCH=${asked} Enter key")
     # When not all of it is true.
     cli_test(key_not_asked 1 ${hints} "ARGS=--\;submitted" "DO=${field}\; key escape\; ${want}" "NOT_MATCH=  hint     ")
@@ -340,11 +342,43 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     cli_test(key_answered_another_way 1 ${hints} "ARGS=--\;both" "DO=${field}\; key enter\; expect text \"never\"" "NOT_MATCH=  hint     ")
     cli_test(key_another_key 1 ${hints} "ARGS=--\;escape" "DO=${field}\; key enter\; ${want}" "NOT_MATCH=  hint     ")
     cli_test(key_a_click_since 1 ${hints} "ARGS=--\;enter" "DO=${field}\; key enter\; click button \"Delete all\"\; ${want}" "NOT_MATCH=  hint     ")
-    cli_test(key_not_for_a_click 1 ${hints} "ARGS=--\;enter" "DO=${field}\; key enter\; click button \"never\"" "NOT_MATCH=  hint     ")
+    cli_test(key_not_for_a_click 1 ${hints} "ARGS=--\;enter" "DO=${field}\; key enter\; window \"never\"" "NOT_MATCH=  hint     ")
     # Bare's own widgets ask for keys too, and that is not the app.
     cli_test(key_a_widget_asked 1 ${hints} "ARGS=--\;enter" "DO=hover slider \"Level\"\; click edit \"Celsius\"\; hover slider \"Level\"\; key left\; ${want}"
         "NOT_MATCH=  hint     ")
     cli_test(key_passes 0 ${hints} "ARGS=--\;submitted" "DO=${field}\; key enter\; ${want}" MATCH=passed "NOT_MATCH=  hint     ")
+
+    # What has nothing to do with the failure.
+    set(no_hint "NOT_MATCH=  hint     ")
+    cli_test(cramped_not_for_gone 1 ${hints} "ARGS=--\;cramped" "DO=expect slider \"Volume\" gone" "MATCH=it is still there" "${no_hint}")
+    cli_test(cramped_not_for_absent 1 ${hints} "ARGS=--\;cramped" "DO=expect slider \"Volume\" absent" "MATCH=it is there" "${no_hint}")
+    cli_test(cramped_not_for_a_complaint 1 ${hints} "ARGS=--\;broken" "DO=click slider \"Volume\"\; click button \"Break\"\; expect text \"never\""
+        "MATCH=duplicate element id" "${no_hint}")
+    cli_test(cramped_not_for_an_answer 1 ${hints} "ARGS=--\;cramped" "DO=click slider \"Volume\"\; answer-dialog \"a.txt\"" "MATCH=dialog" "${no_hint}")
+    cli_test(key_passed_since 1 ${hints} "ARGS=--\;either" "DO=${field}\; key enter\; ${want}\; expect text \"never\"" "${no_hint}")
+    cli_test(key_tab 1 ${hints} "ARGS=--\;tab" "DO=click button \"Convert\"\; key tab\; expect text \"never\"" "${no_hint}")
+    cli_test(key_enter_in_lines 1 ${hints} "ARGS=--\;enter" "DO=type \"a\" in edit \"Note\"\; key enter\; ${want}"
+        "MATCH=${asked} Enter key, but edit \"Note\" had the focus and took it. A field keeps the keys it types with: use another key or a button\n"
+        NOT_MATCH=bare_focus)
+    cli_test(key_read_only 1 ${hints} "ARGS=--\;readonly" "DO=click edit \"Celsius\"\; key enter\; ${want}"
+        "MATCH=${asked} Enter key, but edit \"Celsius\" took it: use .submitted of that bare_input\n")
+    cli_test(key_comma 1 ${hints} "ARGS=--\;comma" "DO=${field}\; key comma\; ${want}" "MATCH=${asked} comma key, but edit")
+    cli_test(key_find_bar 1 ${hints} "ARGS=--\;editor" "DO=click edit\; key shortcut+f\; key enter\; expect text \"never\""
+        "MATCH=${asked} Enter key, but edit[^\n]*A field keeps the keys" NOT_MATCH=submitted)
+
+    # A clock that stands still, seen by an expect alone.
+    set(clock "\n  hint     the app is asleep, so a clock stands still: if time should change this text, call bare_every.1. in each frame\n")
+    set(later "expect text \"Time: 30 s\"")
+    cli_test(clock_asleep 1 ${hints} "ARGS=--\;timer" "DO=click button \"Start\"\; ${later}" "MATCH=no element matches.*${clock}"
+        "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(clock_awake 1 ${hints} "ARGS=--\;ticking" "DO=click button \"Start\"\; ${later}" "MATCH=no element matches" "${no_hint}")
+    cli_test(clock_other_words 1 ${hints} "ARGS=--\;timer" "DO=click button \"Start\"\; expect text \"Timer: 30 s\"" "MATCH=no element matches"
+        "${no_hint}")
+    cli_test(clock_not_a_text 1 ${hints} "ARGS=--\;timer" "DO=expect button \"Start 2\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(clock_after_wait 1 ${hints} "ARGS=--\;timer" "DO=click button \"Start\"\; wait 2\; ${later}" "MATCH=nothing asked for a frame"
+        "NOT_MATCH=a clock stands still")
+    cli_test(clock_beside_another 1 ${hints} "ARGS=--\;timer" "DO=click slider \"Volume\"\; ${later}" "MATCH=only 18 wide"
+        "NOT_MATCH=a clock stands still")
 
     # What commands do to an app.
     set(form APP=$<TARGET_FILE:app_form>)

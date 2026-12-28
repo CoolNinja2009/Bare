@@ -50,7 +50,8 @@ function(bare_add_app name)
         # Linux has unused-result for fgets, system and others in a Release build, snprintf that cuts a long text off is no bug, and
         # Ubuntu turns format-security on, for bare_textf(name)
         set(options -Werror -Wformat -Wreturn-type -Wno-error=deprecated-declarations -Wno-error=unused-result
-                    -Wno-error=format-truncation -Wno-error=format-security)
+                    -Wno-error=format-truncation -Wno-error=format-security
+                    -Wno-error=discarded-qualifiers)
     endif()
     target_compile_options(${name} PRIVATE "$<$<COMPILE_LANGUAGE:C>:${options}>")   # not for an icon's .rc
 endfunction()

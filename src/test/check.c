@@ -5,6 +5,7 @@
 #define _POSIX_C_SOURCE 200809L   /* clock_gettime */
 #endif
 #include "check.h"
+#include "hints.h"
 #include "aim.h"
 #include "clock.h"
 #include "events.h"
@@ -39,6 +40,7 @@ static struct {
     bool    just_acted;     /* the last command was one, and not wait */
     double  wait;           /* what the app would sleep for, at this turn (bare__headless_drive) */
     bool    slept;          /* no frame was wanted since the last wait command started */
+    bool    quiet;          /* none since the running expect started */
     int    *at, room;       /* the elements that match */
     /* the running expect */
     const BareCommand *c;
@@ -63,7 +65,7 @@ void bare__check_script(const BareScript *s, bool all) {
 
 void bare__check_turn(double wait) {
     k.wait = wait;
-    if (wait >= 0) k.slept = false;
+    if (wait >= 0) k.slept = k.quiet = false;
 }
 
 void bare__check_starts(const BareCommand *c) {
@@ -345,11 +347,41 @@ static void still_open(void) {
 
 /* A check in vain right after wait, in an app that slept all the time: whoever wrote it may have counted on a clock of
  * the app's own. Called only where a later frame could have brought what was missing. */
-static void say_slept(void) {
+static bool say_slept(void) {
     int at = (int)(k.c - k.script->at);
-    if (!k.slept || at == 0 || k.script->at[at - 1].kind != BARE_CMD_WAIT) return;
+    if (!k.slept || at == 0 || k.script->at[at - 1].kind != BARE_CMD_WAIT) return false;
     bare__test_line("  hint     nothing asked for a frame while the script waited: an app sleeps until there is input. "
                     "bare_every(1) or bare_wake_in(1) wakes it, and bare_time() is its clock, not time()");
+    return true;
+}
+
+/* The same text but for the numbers in it: "Time: 0 s" and "Time: 1 s". */
+static bool same_but_digits(const char *a, const char *b) {
+    while (*a || *b) {
+        if (*a >= '0' && *a <= '9' && *b >= '0' && *b <= '9') {
+            while (*a >= '0' && *a <= '9') a++;
+            while (*b >= '0' && *b <= '9') b++;
+        } else if (*a++ != *b++) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* A text with another number is near, and the app slept while the check waited: it may show a clock that nothing draws. */
+static void see_clock(void) {
+    const BareTarget *t = &k.c->target;
+    void *w = bare__aim_window();
+    if (!k.quiet || !w || t->role != BARE_ROLE_TEXT || !t->has_name) return;
+    BareSeenList l = bare__inspect(bare__window_ctx(w), false);
+    int at[BARE_NEAR], n = bare__near(&l, t, -1, at, BARE_NEAR);
+    for (int i = 0; i < n; i++) {
+        const BareSeen *s = &l.at[at[i]];
+        if (s->role == BARE_ROLE_TEXT && s->name && strcmp(s->name, t->name) && same_but_digits(s->name, t->name)) {
+            bare__hints_clock();
+            return;
+        }
+    }
 }
 
 /* It shows something else than what was asked for, and could show that later. */
@@ -378,7 +410,7 @@ static BareActResult fail(void) {
     }
     if (!bare__aim_find(&c->target, true, BARE_HOLDS, &window, &l, &i)) {
         /* Beside a word about what is wrong in the script it would lead away from that. */
-        if (c->want != BARE_WANT_ABSENT && bare__aim_plain_miss()) say_slept();
+        if (c->want != BARE_WANT_ABSENT && bare__aim_plain_miss() && !say_slept()) see_clock();
         return r;
     }
     const char *why = not_so(ctx, &l, i, c);
@@ -404,6 +436,7 @@ static BareActResult fail(void) {
 void bare__check_begin(const BareCommand *c) {
     k.c = c;
     k.phase = START;
+    k.quiet = k.wait < 0;
     k.settled = true;
     k.drawn = false;
 }
@@ -477,7 +510,7 @@ BareActResult bare__check(double wait, BareActEvents *e) {
     double rest = asleep ? left : wait > 0 ? wait : FRAME_S - (t - k.last);
     bool woken = rest > 0 && bare__headless_rest(rest);
     if (asleep && !woken) return fail();     /* a frame now would show what no user gets to see */
-    if (woken) k.slept = false;
+    if (woken) k.slept = k.quiet = false;
     t = bare__clock();
     bare__headless_advance(t - k.last);
     k.last = t;

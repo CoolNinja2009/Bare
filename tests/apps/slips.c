@@ -19,12 +19,15 @@ int main(void) {
     int unused = 3;
     char name[64] = "", row[16];
     long long big = 5000000000;
+    const char *names[1] = { "a" };
+    char *first = names[0];   /* no bug for certain: MSVC and Clang only warn */
     unsigned char *bytes = name;
     bare_window(200, 100, "Slips");
     while (bare_frame()) {
         bare_input(name, sizeof name);
         snprintf(row, sizeof row, "%s", name);   /* cut at 15 letters */
         bare_text(row);
+        bare_text(first);
         bare_textf(row);   /* works until there is a % in it */
         bare_text(bare_fmt("%zu letters", strlen(name)));
         bare_textf("%lld %zu", big, sizeof big);

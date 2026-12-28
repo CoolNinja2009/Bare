@@ -15,7 +15,10 @@ static struct {
     int   count;                   /* all that were ever added */
     void *window;                  /* of the key */
     int   key;                     /* BARE_KEY_NONE: none is watched, and none was swallowed */
-    bool  swallowed, submits;      /* submits: it was Enter in a one-line field */
+    bool  swallowed, submits;      /* submits: it was Enter in a one-line field of the app's */
+    bool  field;                   /* a field took it, so it had the focus to type with */
+    bool  clock;                   /* bare__hints_clock */
+    char  word[24];                /* the key, as the script says it */
     char  who[BARE_SHOWN + 160];   /* what took it */
 } h;
 
@@ -25,6 +28,20 @@ void bare__hints_begin(const BareCommand *c) {
     if (k != BARE_CMD_EXPECT && k != BARE_CMD_EXPECT_EXIT && k != BARE_CMD_WAIT && k != BARE_CMD_SHOT && k != BARE_CMD_TREE &&
         k != BARE_CMD_WINDOW)
         h.swallowed = false, h.key = 0;
+    h.clock = false;
+}
+
+void bare__hints_passed(const BareCommand *c) {
+    if (c->kind == BARE_CMD_EXPECT) h.swallowed = false, h.key = 0;   /* the app did what was expected of the key, or needn't */
+}
+
+void bare__hints_clock(void) { h.clock = true; }
+
+/* The find and go-to bars of bare_editor are Bare's: the app has no .submitted of theirs to read. */
+static bool bares_field(const BareContext *ctx, int elem) {
+    const char *file = ctx->elems[elem].file;
+    size_t n = file ? strlen(file) : 0;
+    return n >= 15 && !strcmp(file + n - 10, "doc_view.c") && !strncmp(file + n - 15, "core", 4);
 }
 
 void bare__hints_used(void *window, BareId id) {
@@ -33,7 +50,9 @@ void bare__hints_used(void *window, BareId id) {
     h.used[h.count++ % USED].id = id;
 }
 
-void bare__hints_key_sends(void *window, int key, int mods) {
+void bare__hints_key_sends(void *window, const BareCommand *c, int mods) {
+    int key = c->key;
+    if (key == BARE_KEY_TAB) return;   /* it moves the focus on, and bare_focus(0) wouldn't give it to the app */
     BareContext *ctx = bare__window_ctx(window);
     BareSeenList l = bare__inspect(ctx, false);
     for (int i = 0; i < l.count; i++) {
@@ -50,7 +69,11 @@ void bare__hints_key_sends(void *window, int key, int mods) {
         }
         h.window = window;
         h.key = key;
-        h.submits = key == BARE_KEY_ENTER && !mods && (ctx->focus_kind & BARE__FOCUS_LINE);
+        h.field = ctx->focus_kind & BARE__FOCUS_FIELD;
+        h.submits = key == BARE_KEY_ENTER && !mods && (ctx->focus_kind & BARE__FOCUS_LINE) && !bares_field(ctx, s->hit);
+        const char *word = c->source + strlen(c->source);   /* the last word, and of ctrl+s the s */
+        while (word > c->source && word[-1] != ' ' && word[-1] != '\t' && word[-1] != '+') word--;
+        snprintf(h.word, sizeof h.word, "%s", word);
         ctx->watch_key = key;
         ctx->watch = 0;
         return;
@@ -82,7 +105,7 @@ static const char *key_name(int key) {
     case BARE_KEY_RIGHT:     return "Right";
     case BARE_KEY_UP:        return "Up";
     case BARE_KEY_DOWN:      return "Down";
-    default:                 return "same";
+    default:                 return h.word;
     }
 }
 
@@ -105,7 +128,9 @@ static bool tell_cramped(void *window, BareId id) {
 /* The elements that the failing command itself points at. */
 static bool tell_target(const BareCommand *c) {
     void *window = bare__aim_window();
-    if (!c->has_target || !window || !bare__aim_open(window)) return false;
+    /* What should be gone and isn't has a size that is beside the point. */
+    bool gone = c->kind == BARE_CMD_EXPECT && (c->want == BARE_WANT_GONE || c->want == BARE_WANT_ABSENT);
+    if (gone || !c->has_target || !window || !bare__aim_open(window)) return false;
     BareSeenList l = bare__inspect(bare__window_ctx(window), false);
     int at[4], n = bare__find(&l, &c->target, at, 4);
     BareId ids[4];
@@ -117,10 +142,14 @@ static bool tell_target(const BareCommand *c) {
 void bare__hints_tell(const BareCommand *c) {
     bool told = tell_target(c);
     for (int i = 0; !told && i < h.count && i < USED; i++) told = tell_cramped(h.used[i].window, h.used[i].id);
-    if (!h.swallowed || (c->kind != BARE_CMD_EXPECT && c->kind != BARE_CMD_EXPECT_EXIT)) return;
-    if (h.submits)
+    bool key = h.swallowed && (c->kind == BARE_CMD_EXPECT || c->kind == BARE_CMD_EXPECT_EXIT);
+    if (key && h.submits)
         bare__test_line("  hint     the app asked for the Enter key, but %s took it: use .submitted of that bare_input", h.who);
-    else
-        bare__test_line("  hint     the app asked for the %s key, but %s has the focus and took it: call bare_focus(0) after the click",
-                        key_name(h.key), h.who);
+    else if (key)
+        bare__test_line("  hint     the app asked for the %s key, but %s had the focus and took it%s", key_name(h.key), h.who,
+                        h.field ? ". A field keeps the keys it types with: use another key or a button"
+                                : ": call bare_focus(0) after the click");
+    if (h.clock && !told && !key)
+        bare__test_line("  hint     the app is asleep, so a clock stands still: if time should change this text, call bare_every(1) "
+                        "in each frame");
 }

@@ -381,7 +381,7 @@ static BareActResult press_key(void) {
     BareActResult r = take_keyboard();
     if (r != BARE_ACT_DONE) return r;
     a.sent = true;
-    bare__hints_key_sends(a.window, a.c->key, bare__edit_mods(ctx_of(), a.c->mods));
+    bare__hints_key_sends(a.window, a.c, bare__edit_mods(ctx_of(), a.c->mods));
     keys_down(a.c->key, bare__edit_mods(ctx_of(), a.c->mods));
     a.step = DOWN;
     return BARE_ACT_FRAME;

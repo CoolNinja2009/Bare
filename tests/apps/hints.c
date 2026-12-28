@@ -1,6 +1,7 @@
 /* What `bare test` explains: controls that got no room, and keys that a focused element took. The first argument says which. */
 #include "bare.h"
 #include <string.h>
+#include <time.h>
 
 static float volume = 50;
 static char celsius[32], note[64];
@@ -14,7 +15,9 @@ static void cramped(void) {
         if (bare_button("Mute").clicked) muted = !muted;
         bare_slider(&volume, 0, 100, .label = "Volume", .width = BARE_GROW);
     }
-    bare_row(.gap = 16) {
+    bare_row(
+        .gap = 16)   /* over several lines: which one is said is the compiler's choice */
+    {
         box();
         bare_input(note, sizeof note, .label = "Note", .width = BARE_GROW);
     }
@@ -37,11 +40,31 @@ static void roomy(void) {
     bare_column() { bare_slider(&column, 0, 100, .label = "Column", .width = BARE_GROW); }
 }
 
+/* A stopwatch, as a model writes it: nothing draws a frame when a second has passed. */
+static void timer(bool wakes) {
+    static time_t start;
+    if (wakes) bare_every(1);
+    if (bare_button("Start").clicked) start = time(NULL);
+    bare_text(bare_fmt("Time: %d s", start ? (int)(time(NULL) - start) : 0), .size = 14);
+    static float v = 50;
+    bare_row() { bare_slider(&v, 0, 100, .label = "Volume", .width = BARE_GROW); }
+}
+
+/* Bare's own fields, in the find bar of an editor. */
+static void editor(void) {
+    static BareDoc *doc;
+    static int found;
+    if (!doc) doc = bare_doc_create();
+    bare_editor(doc, .width = 500, .height = 300);
+    if (bare_key_pressed(BARE_KEY_ENTER)) found++;
+    bare_text(bare_fmt("found %d", found), .size = 14);
+}
+
 /* A converter, as a model writes it: Enter, or the button. */
 static void keys(const char *how) {
     static char answer[64] = "nothing";
     static int deleted;
-    BareState in = bare_input(celsius, sizeof celsius, .label = "Celsius", .width = 200);
+    BareState in = bare_input(celsius, sizeof celsius, .label = "Celsius", .width = 200, .read_only = !strcmp(how, "readonly"));
     bare_input(note, sizeof note, .label = "Note", .multiline = true, .width = 200);
     bool go = bare_button("Convert").clicked;
     if (!strcmp(how, "enter") && bare_key_pressed(BARE_KEY_ENTER)) go = true;
@@ -49,6 +72,11 @@ static void keys(const char *how) {
     /* asks both ways: the second one gets it */
     if (!strcmp(how, "both") && (bare_key_pressed(BARE_KEY_ENTER) || bare_key_down(BARE_KEY_ENTER))) go = true;
     if (in.submitted && !strcmp(how, "submitted")) go = true;
+    /* works, though the key is asked for in vain first */
+    if (!strcmp(how, "either") && (bare_key_pressed(BARE_KEY_ENTER) || in.submitted)) go = true;
+    if (!strcmp(how, "readonly") && bare_key_pressed(BARE_KEY_ENTER)) go = true;
+    if (!strcmp(how, "comma") && bare_key_pressed(BARE_KEY_COMMA)) go = true;
+    if (!strcmp(how, "tab") && bare_key_pressed(BARE_KEY_TAB)) go = true;
     if (go) strcpy(answer, "converted");
     if (bare_button("Delete all").clicked) deleted++;
     if (!strcmp(how, "escape") && bare_key_pressed(BARE_KEY_ESCAPE)) strcpy(answer, "closed");
@@ -64,6 +92,14 @@ int main(int argc, char **argv) {
         bare_column(.padding = 20, .gap = 10) {
             if (!strcmp(how, "cramped")) cramped();
             else if (!strcmp(how, "roomy")) roomy();
+            else if (!strcmp(how, "broken")) {   /* Bare complains after Mute */
+                static bool muted;
+                cramped();
+                if (bare_button("Break").clicked) muted = true;
+                if (muted) for (int i = 0; i < 2; i++) bare_box(.id = BARE_ID("twice"), .width = 4, .height = 4);
+            }
+            else if (!strcmp(how, "timer") || !strcmp(how, "ticking")) timer(how[1] == 'i' && how[2] == 'c');
+            else if (!strcmp(how, "editor")) editor();
             else keys(how);
         }
     }

@@ -58,6 +58,7 @@ static struct {
     bool   first_cpu;
     char   picture[BARE_PATH_BYTES];   /* how the paths of pictures start */
     bool   has_picture;
+    bool   by_command;           /* the failure is the running command's own, not a complaint or a lost dialog */
     const BareTarget *near_to;   /* bare__test_near */
     int    near_but;
     char   said[SAID][512];  /* Bare's own messages: each is told once, as some come with every frame */
@@ -267,7 +268,7 @@ static void explain(void) {
     }
     if (w) say_elsewhere(t.near_to);
     t.near_to = NULL;
-    if (t.running) bare__hints_tell(&t.script.at[t.at]);
+    if (t.running && t.by_command) bare__hints_tell(&t.script.at[t.at]);
     tell_mistakes(false);
 }
 
@@ -377,10 +378,15 @@ static bool go_on(double wait, BareActEvents *e) {
     switch (bare__act(wait, e)) {
     case BARE_ACT_FRAME: return true;
     case BARE_ACT_FRAME_SETTLE: settle_again(); return true;
-    case BARE_ACT_DONE: t.acted = true; bare__check_acted(&t.script.at[t.at]); settle_again(); return false;   /* a crash in what follows is still this command's */
+    case BARE_ACT_DONE:
+        t.acted = true;
+        bare__check_acted(&t.script.at[t.at]);
+        bare__hints_passed(&t.script.at[t.at]);
+        settle_again();
+        return false;   /* a crash in what follows is still this command's */
     case BARE_ACT_SETTLE: settle_again(); return false;
-    case BARE_ACT_FAILED: return failed(false, e);
-    case BARE_ACT_FAILED_DRAWN: return failed(true, e);
+    case BARE_ACT_FAILED: t.by_command = true; return failed(false, e);
+    case BARE_ACT_FAILED_DRAWN: t.by_command = true; return failed(true, e);
     }
     return true;
 }
