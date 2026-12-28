@@ -91,6 +91,8 @@ def raw(model):
     for c in model.constants:
         value = struct_value(structs, c.type, c.value) if c.type in structs else tuple(c.value) if isinstance(c.value, list) else c.value
         out.append(f"{short(c.name)} = {value}\n")
+    names = [short(n) for e in model.enums for n, _ in e.values if not n.endswith("_")] + [short(c.name) for c in model.constants]
+    out.append("\n# what `import *` takes: the constants\n__all__ = [\n" + "".join(f'    "{n}",\n' for n in names) + "]\n")
     out.append("\nFUNCTIONS = {\n")
     for f in model.functions:
         # bare_input_ writes into its buffer; a result with a length beside it has no NUL

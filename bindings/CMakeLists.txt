@@ -31,6 +31,8 @@ set_target_properties(bare_abi PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRE
 
 find_package(Python3 3.10 COMPONENTS Interpreter)
 
+set(python_env "BARE_LIBRARY=$<TARGET_FILE:bare_shared>;BARE_ABI=$<TARGET_FILE:bare_abi>;PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/python;PYTHONDONTWRITEBYTECODE=1;PYTHONIOENCODING=utf-8")
+
 # bare_python_test(name file): a unittest file. It shows as not run when there is no Python; exit code 77 is a skip.
 function(bare_python_test name file)
     if(NOT Python3_Interpreter_FOUND)
@@ -39,13 +41,28 @@ function(bare_python_test name file)
         return()
     endif()
     add_test(NAME ${name} COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/${file})
-    set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120
-        ENVIRONMENT "BARE_LIBRARY=$<TARGET_FILE:bare_shared>;BARE_ABI=$<TARGET_FILE:bare_abi>;PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/python;PYTHONDONTWRITEBYTECODE=1;PYTHONIOENCODING=utf-8")
+    set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120 ENVIRONMENT "${python_env}")
+endfunction()
+
+# bare_python_app(name): an app of python/tests/apps, driven by the script of the same name. Nothing shows on the desktop.
+function(bare_python_app name)
+    if(NOT Python3_Interpreter_FOUND OR NOT TARGET bare_cli OR NOT BARE_TESTABLE)
+        add_test(NAME python_app_${name} COMMAND ${CMAKE_COMMAND} -E false)
+        set_tests_properties(python_app_${name} PROPERTIES DISABLED TRUE)
+        return()
+    endif()
+    set(tests ${CMAKE_CURRENT_SOURCE_DIR}/python/tests)
+    add_test(NAME python_app_${name} WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        COMMAND bare_cli test ${Python3_EXECUTABLE} ${tests}/scripts/${name}.test ${ARGN} -- ${tests}/apps/${name}.py)
+    set_tests_properties(python_app_${name} PROPERTIES TIMEOUT 120 ENVIRONMENT "${python_env}")
 endfunction()
 
 bare_python_test(bindings_generator tests/test_generator.py)
 bare_python_test(bindings_exports tests/test_exports.py)
 
-foreach(name abi lib)
+foreach(name abi lib call)
     bare_python_test(python_${name} python/tests/test_${name}.py)
+endforeach()
+foreach(name ids broken repl)
+    bare_python_app(${name})
 endforeach()
