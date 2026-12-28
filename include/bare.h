@@ -990,6 +990,15 @@ BareState bare_this(void);
 #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
 #define bare_textf(...)      bare_textf_(__FILE__, __LINE__, __VA_ARGS__)   /* printf-style, default style */
 
+/* printf into a string, for any call that takes one: a size, a colour, a button's
+ * label. No buffer and nothing to free: it lives until the next frame begins.
+ *
+ *     bare_text(bare_fmt("Total: %d", n), .size = 20); */
+#if defined(__GNUC__)
+__attribute__((format(printf, 1, 2)))
+#endif
+const char *bare_fmt(const char *fmt, ...);
+
 /* Rich text: spans with their own font, size, weight, colour, background,
  * underline ... flowing and wrapping together as one text element. The
  * paragraph's options (line height, alignment, wrapping, max lines, shadow,
@@ -1619,6 +1628,11 @@ void  bare_continuous(bool on);         /* redraw every frame even when idle (ga
 void  bare_wake(void);                  /* thread-safe: ask for a frame (e.g. data arrived) */
 void  bare_wake_in(float seconds);      /* a frame this many seconds from now (a timed fade); idle until then.
                                          * Outside a window's frame: the next bare_frame returns by then */
+/* True once every `seconds`, and the app wakes for it: a clock is
+ * `if (bare_every(1)) seconds++;` with no bare_continuous. Call it every frame,
+ * before the elements that show what it changes: a frame without the call starts
+ * it over. After a long sleep it is true once, not once for each period missed. */
+#define bare_every(seconds)  bare_every_((seconds), __FILE__, __LINE__)
 
 double bare_time(void);                 /* seconds since bare_window */
 float  bare_dt(void);                   /* seconds since the previous frame */
@@ -1782,6 +1796,7 @@ void      bare_compute_(const BareCompute *compute, const char *file, int line);
 BareImage bare_denoise_(const BareDenoise *denoise, const char *file, int line);
 int       bare_open_(const BareBox *box, const char *file, int line);   /* returns 1 */
 int       bare_close_(void);                                            /* returns 0 */
+bool      bare_every_(float seconds, const char *file, int line);
 BareState bare_text_(const char *text, const BareTextStyle *style, const char *file, int line);
 int       bare_paragraph_(const BareTextStyle *style, const char *file, int line);   /* returns 1 */
 int       bare_paragraph_end_(void);                                                 /* returns 0 */

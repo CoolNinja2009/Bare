@@ -62,6 +62,7 @@ src/
     context.c          BareContext, frame begin/end, the current-context pointer
     inspect.c          every element of the last frame as plain data, for tests: role, name, value, state, place
     widgets.c          button, checkbox, slider, list item: built only from public elements
+    handy.c            bare_fmt (printf into the frame arena) and bare_every (timers that wake an idle app)
   bare.c               the simple API: bare_window / bare_frame / bare_run / bare_quit on top of
                        the core context and the backend chosen at build time; the windows (§15)
   place.c, place.h     where an anchored window goes: plain arithmetic, tested without a window

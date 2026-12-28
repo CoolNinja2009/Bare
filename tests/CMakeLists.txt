@@ -1,10 +1,13 @@
-foreach(name arena id emit layout input gpu shared scene anim text scroll style edit doc widgets a11y noise denoise)
+foreach(name arena id emit layout input gpu shared scene anim text scroll style edit doc widgets a11y noise denoise handy)
     add_executable(test_${name} test_${name}.c)
     target_link_libraries(test_${name} PRIVATE bare_core)
     target_include_directories(test_${name} PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
     target_compile_options(test_${name} PRIVATE ${BARE_WARNINGS})
     add_test(NAME ${name} COMMAND test_${name})
 endforeach()
+if(MSVC)
+    target_compile_definitions(test_handy PRIVATE _CRT_SECURE_NO_WARNINGS)   # freopen, fopen
+endif()
 target_compile_definitions(test_text PRIVATE BARE_TEST_ASSETS="${PROJECT_SOURCE_DIR}/examples/assets/")
 
 # The backend's DXBC edits are plain C, tested on the shader blobs FXC made.

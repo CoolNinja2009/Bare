@@ -1,0 +1,80 @@
+/* handy.c: small calls that save an app a buffer or a clock of its own.
+ *
+ * bare_fmt: text with numbers, for any call that takes a string (bare_textf has no options).
+ * bare_every: a timer. An idle app draws no frames, so it asks for the one it is due in. */
+#include "internal.h"
+#include "bare.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+const char *bare_fmt(const char *fmt, ...) {
+    BareContext *ctx = bare_ctx_current();
+    if (!ctx) {
+        bare__mistake(NULL, "bare_fmt called before bare_window");
+        return "";
+    }
+    if (!fmt) return "";
+    va_list ap, ap2;
+    va_start(ap, fmt);
+    va_copy(ap2, ap);
+    int n = vsnprintf(NULL, 0, fmt, ap);
+    va_end(ap);
+    /* Between frames too: the arena is only emptied when the next frame begins. */
+    char *buf = n >= 0 ? bare__arena_alloc(&ctx->frame, (size_t)n + 1, 1) : NULL;
+    if (buf) vsnprintf(buf, (size_t)n + 1, fmt, ap2);
+    va_end(ap2);
+    return buf ? buf : "";
+}
+
+/* Keeps bare_every's count of a line apart from the elements' on it, or a timer would rename the box after it. */
+#define EVERY_SALT 0x65766572u
+
+/* The timer of this call: named like an element's automatic ID (tree.c), by container, line and turn. */
+static BareEvery *every_state(BareContext *ctx, const char *file, int line) {
+    int open = ctx->depth > 0 ? ctx->stack[ctx->depth - 1] : -1;
+    uint64_t site = bare__hash_u64(open >= 0 ? ctx->elems[open].id : 0, (uint64_t)(uintptr_t)file);
+    site = bare__hash_u64(bare__hash_u64(site, (uint64_t)line), EVERY_SALT);
+    int32_t *seen = bare__map_slot(&ctx->sites, site, NULL);
+    uint64_t key = bare__hash_u64(site, (uint64_t)(seen ? (*seen)++ : 0));
+
+    BareEvery *unused = NULL;
+    for (int i = 0; i < ctx->every_count; i++) {
+        BareEvery *e = &ctx->every[i];
+        if (e->key == key) return e;
+        /* Not called last frame or this one: it would start over anyway, so its place is free. */
+        if (!unused && e->frame_index + 1 < ctx->frame_index) unused = e;
+    }
+    if (!unused) {
+        if (!bare__grow(&ctx->alloc, (void **)&ctx->every, &ctx->every_cap, ctx->every_count + 1, sizeof *ctx->every))
+            return NULL;
+        unused = &ctx->every[ctx->every_count++];
+    }
+    memset(unused, 0, sizeof *unused);
+    unused->key = key;
+    unused->last = ctx->time;
+    unused->frame_index = ctx->frame_index;
+    return unused;
+}
+
+bool bare_every_(float seconds, const char *file, int line) {
+    BareContext *ctx = bare_ctx_current();
+    if (!ctx || !ctx->in_frame) {
+        bare__mistake(ctx, "bare_every at %s:%d called outside a frame (call bare_window, then bare_frame)", file, line);
+        return false;
+    }
+    BareEvery *e = every_state(ctx, file, line);
+    if (!e) return false;
+    if (ctx->frame_index - e->frame_index > 1) e->last = ctx->time;   /* it wasn't called: start over */
+    e->frame_index = ctx->frame_index;
+    if (!(seconds > 0)) {
+        if (!e->told) bare__mistake(ctx, "bare_every needs a positive time at %s:%d (got %g)", file, line, (double)seconds);
+        e->told = true;
+        return false;
+    }
+    bool now = ctx->time + 1e-4 >= e->last + seconds;
+    /* Keeps the beat, but makes up nothing: after a long sleep it is true once. */
+    if (now) e->last = ctx->time - (e->last + seconds) < seconds ? e->last + seconds : ctx->time;
+    bare__want_frame_at(ctx, e->last + seconds);
+    return now;
+}

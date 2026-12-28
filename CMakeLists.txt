@@ -79,6 +79,7 @@ add_library(bare_core STATIC
     src/core/edit.c
     src/core/field.c
     src/core/widgets.c
+    src/core/handy.c
     src/core/a11y.c
     src/core/inspect.c
     src/core/doc.c

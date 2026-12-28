@@ -477,6 +477,14 @@ typedef struct BareShared {
     struct BareIdNames *id_names;   /* inspect.c: the names behind the IDs, for a test to print. NULL: no test looks */
 } BareShared;
 
+/* One bare_every call (handy.c). */
+typedef struct BareEvery {
+    uint64_t key;
+    double   last;          /* the beat it was last true at, or when it started */
+    uint64_t frame_index;   /* last called: a frame without it starts it over */
+    bool     told;          /* its bad time was reported */
+} BareEvery;
+
 struct BareContext {
     BareAllocator alloc;
     BareShared   *shared;           /* never NULL */
@@ -488,6 +496,7 @@ struct BareContext {
     int           overflow;         /* opens beyond MAX_DEPTH, ignored */
     BareMap       sites;            /* (parent, call site) -> times seen this frame */
     BareMap       ids;              /* id -> element index + 1, this frame */
+    BareEvery    *every;   int every_count, every_cap;
 
     BareHit      *hits;    int hit_count, hit_cap;      /* last frame, for this frame's input */
     BareVec2      mouse;

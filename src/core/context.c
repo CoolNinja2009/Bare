@@ -121,6 +121,7 @@ void bare_ctx_destroy(BareContext *ctx) {
     bare__free(&ctx->alloc, ctx->elems, (size_t)ctx->elem_cap * sizeof *ctx->elems);
     bare__free(&ctx->alloc, ctx->cmds, (size_t)ctx->cmd_cap * sizeof *ctx->cmds);
     bare__free(&ctx->alloc, ctx->hits, (size_t)ctx->hit_cap * sizeof *ctx->hits);
+    bare__free(&ctx->alloc, ctx->every, (size_t)ctx->every_cap * sizeof *ctx->every);
     shared_release(ctx);
     BareAllocator alloc = ctx->alloc;
     bare__free(&alloc, ctx, sizeof *ctx);

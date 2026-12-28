@@ -234,7 +234,11 @@ There's no `margin` yet *(coming in M10)*: use the parent's `.gap` and `.padding
 bare_text("Hello");                                          /* 16 px, Inter, white */
 bare_text("Big and blue", .size = 32, .color = BARE_RGB(90, 140, 255));
 bare_textf("Clicked %d times", clicks);                      /* printf-style */
+bare_text(bare_fmt("Total: %d", n), .size = 20);             /* printf-style, with options */
 ```
+
+`bare_fmt` makes a string for any call that takes one (a button's label too). There is no buffer to declare or free:
+it lasts until the next frame begins.
 
 Text is an element like a box. It's as wide as its longest line, but no wider than its parent lets it be: then it
 wraps, at spaces and after hyphens (a word longer than the line breaks where it must). In a row it shrinks down to
@@ -503,6 +507,17 @@ if (bare_key_down(BARE_KEY_SHORTCUT) && bare_key_pressed(BARE_KEY_S)) save();
 ```
 
 `bare_mouse()` is the mouse position.
+
+**Clocks and timers.** An idle app draws no frames, so a clock of your own would stand still. `bare_every(seconds)`
+is true once per period and wakes the app for it:
+
+```c
+if (running && bare_every(1)) seconds++;
+bare_text(bare_fmt("%d s", seconds), .size = 32);
+```
+
+Call it before the elements that show what it changes. A frame without the call starts it over (here: pausing), and
+after a long sleep it is true once, not once for each period missed.
 
 ### Text fields and keyboard focus
 
