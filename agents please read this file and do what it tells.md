@@ -586,7 +586,10 @@ Read the first message only, repair it, and build again. A warning is a mistake 
 - **Text fields** have undo, copy, paste, selection and all the usual keys already.
 
 ## 10. More pages
-- [docs/agents/programs.md](docs/agents/programs.md): four more programs. Data from a thread, opening and saving a file, dragging to sort, a dashboard.
-- [docs/TESTING.md](docs/TESTING.md): every command of a test, and what a test can't see. Read it when a test does what you don't expect.
-- [docs/GUIDE.md](docs/GUIDE.md): glass, movement, shaders, several windows, sound, video, the code editor, screen readers.
-- [include/bare.h](include/bare.h): every call and field, with comments. Search it for a name before you use one that isn't on this page.
+Read one of these when your app needs it:
+- [programs.md](docs/agents/programs.md): data from a thread, opening and saving a file, dragging to sort, a dashboard.
+- [glass.md](docs/agents/glass.md), [animation.md](docs/agents/animation.md), [shaders.md](docs/agents/shaders.md), [ray-tracing.md](docs/agents/ray-tracing.md)
+- [windows.md](docs/agents/windows.md): more windows, your own title bar. [media.md](docs/agents/media.md): sound, video, dropped files.
+- [editor.md](docs/agents/editor.md): long text and code. [accessibility.md](docs/agents/accessibility.md): screen readers, keys.
+- [docs/TESTING.md](docs/TESTING.md): every command of a test. [docs/GUIDE.md](docs/GUIDE.md): everything in more detail.
+- [include/bare.h](include/bare.h): every call and field. Search it for a name before you use one that isn't on this page.
