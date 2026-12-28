@@ -1,9 +1,13 @@
 """The window's module where no app is needed, and Ctrl+C on a driver of SDL's without a desktop."""
+import gc
+import importlib.util
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
+import weakref
 from pathlib import Path
 
 import bare
@@ -52,7 +56,52 @@ class Values(unittest.TestCase):
             bare.window(100, 100, "a", framless=True)
 
 
+    def test_loading_before_the_window_says_so(self):
+        for load in (lambda: bare.Image.from_pixels(1, 1, bytes(4)), lambda: bare.Image.from_memory(b"x"), lambda: bare.font_from_memory(b"x"),
+                     lambda: bare.font_later("a.ttf"), lambda: bare.text_pixels("a"), lambda: bare.image_decode(b"x"), lambda: bare.picture("a")):
+            with self.assertRaisesRegex(RuntimeError, "open the window first"):
+                load()
+
+    def test_a_theme_keeps_what_its_styles_point_to(self):
+        base = bare.Box(radius=3)
+        gone = weakref.ref(base)
+        t = bare.theme_dark()
+        t.card = bare.Box(style=base)
+        bare.set_theme(t)
+        del t, base
+        gc.collect()
+        self.assertIsNotNone(gone())        # C still has its address
+
+    def test_quit_does_not_free_twice(self):
+        from bare import _call
+        freed = []
+        _call.begin()
+        _call._waiting.append((freed.append, "image", _call.run_number()))      # let go of by a thread during bare_quit()
+        _call._waiting.append((freed.append, "document", None))
+        _call.end()
+        self.assertEqual(freed, ["document"])
+
+
+class Types(unittest.TestCase):
+    def test_a_type_checker_accepts_correct_programs(self):
+        if not importlib.util.find_spec("mypy"):
+            self.skipTest("no mypy")
+        files = [HERE / "typed.py", *(HERE.parent / "examples").glob("*.py")]
+        with tempfile.TemporaryDirectory() as cache:
+            for file in files:
+                run = subprocess.run([sys.executable, "-m", "mypy", "--cache-dir", cache, "--check-untyped-defs", str(file)], capture_output=True, text=True,
+                                     cwd=HERE, env={**os.environ, "MYPYPATH": str(PACKAGE.parent)})
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+
 class Interrupt(unittest.TestCase):
+    def test_an_apps_own_handler_decides(self):
+        run = subprocess.run([sys.executable, str(HERE / "apps" / "interrupt.py"), "own"], capture_output=True, text=True, timeout=15,
+                             env={**os.environ, "SDL_VIDEO_DRIVER": DRIVER})
+        if "no window" in run.stdout:
+            self.skipTest("no window without a desktop here")
+        self.assertEqual(run.stdout.split(), ["handled", "went", "on"], run.stderr)
+
     def test_ctrl_c_ends_an_idle_app(self):
         for loop in ("frame", "run"):
             with self.subTest(loop=loop):

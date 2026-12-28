@@ -33,6 +33,25 @@ if not bare.window(300, 200, "interrupt"):
     sys.exit()
 before = signal.set_wakeup_fd(-1)
 signal.set_wakeup_fd(before)
+if sys.argv[1] == "own":            # an app that only wants to know about it goes on
+    handled = 0
+
+    def own(number, where):
+        global handled
+        handled = time.monotonic()
+
+    def until_later():
+        ui()
+        if handled and time.monotonic() - handled > 0.3:
+            print("handled, went on".replace(",", ""))
+            bare.quit_loop()
+        elif handled:
+            bare.wake_in(0.1)
+    signal.signal(signal.SIGINT, own)
+    bare.run(until_later)
+    assert signal.getsignal(signal.SIGINT) is own
+    bare.quit()
+    sys.exit()
 try:
     if sys.argv[1] == "run":
         bare.run(ui)

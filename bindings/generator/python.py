@@ -21,7 +21,7 @@ OPTIONS_HEAD = f'''"""What each call takes, for editors and type checkers. Nothi
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Mapping, Sequence, TypedDict, Union
+from typing import Any, Callable, Mapping, Sequence, SupportsIndex, TypedDict, Union
 
 from . import _raw
 
@@ -120,9 +120,28 @@ def options(model):
     for s in model.structs:
         if s.opaque or s.name == "BareColor":
             continue
-        out.append(f"\nclass {s.name.removeprefix('Bare')}Options(TypedDict, total=False):\n")
-        out += [f"    {f.name}: {hint(f.type)}\n" for f in s.fields] + ["\n"]
+        name, base = s.name.removeprefix("Bare"), "TypedDict"
+        own = APART.get(s.name, ())
+        if own:
+            base = f"{name}Rest"
+            out.append(f"\nclass {base}(TypedDict, total=False):\n")
+            out += [f"    {f.name}: {field_hint(s, f)}\n" for f in s.fields if f.name not in own] + ["\n"]
+        out.append(f"\nclass {name}Options({base}, total=False):\n")
+        out += [f"    {f.name}: {field_hint(s, f)}\n" for f in s.fields if not own or f.name in own] + ["\n"]
     return "".join(out)
+
+
+# Fields that the layer takes as arguments of their own: a checker wants them out of the keywords.
+APART = {"BareWindowOptions": ("width", "height", "title"), "BareTexture": ("width", "height", "rgba8")}
+
+# Where the layer takes more than C does.
+WIDER = {("BareEditor", "finder"): "Any", ("BareEditor", "marks"): "Sequence[Any]"}
+
+
+def field_hint(struct, field):
+    if field.name == "image":
+        return "SupportsIndex"          # an Image too
+    return WIDER.get((struct.name, field.name)) or hint(field.type)
 
 
 def hint(t):

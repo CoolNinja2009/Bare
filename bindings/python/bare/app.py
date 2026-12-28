@@ -17,18 +17,18 @@ from .doc import decode
 if TYPE_CHECKING:
     from typing_extensions import Unpack
 
-    from ._options import FocusRingOptions, TextStyleOptions, WindowOptionsOptions
+    from ._options import FocusRingOptions, TextStyleOptions, WindowOptionsOptions, WindowOptionsRest
 
-__all__ = """window window_early window_start prepare frame run frame_inside quit quit_loop
-    window_new use window_free window_open window_show window_shown window_focus window_focused window_resize window_anchor
-    window_place window_rect window_click_through window_native
-    window_minimize window_maximize window_maximized window_set_size window_close window_cpu window_cpu_on
-    window_guard_close window_close_asked window_frames window_backdrop window_backdrop_mode window_blur
-    window_size background title pixel_scale continuous wake wake_in time dt monitors monitors_changed
-    theme set_theme theme_dark theme_light
-    mouse wheel mouse_back mouse_forward key_down key_pressed clipboard set_clipboard
-    file_dialog file_chosen file_dropped files_over text_width
-    announce a11y_value system_contrast set_focus_ring set_corner_limit""".split()
+__all__ = ["window", "window_early", "window_start", "prepare", "frame", "run", "frame_inside", "quit", "quit_loop", "window_new", "use",
+           "window_free", "window_open", "window_show", "window_shown", "window_focus", "window_focused", "window_resize",
+           "window_anchor", "window_place", "window_rect", "window_click_through", "window_native", "window_minimize",
+           "window_maximize", "window_maximized", "window_set_size", "window_close", "window_cpu", "window_cpu_on",
+           "window_guard_close", "window_close_asked", "window_frames", "window_backdrop", "window_backdrop_mode",
+           "window_blur", "window_size", "background", "title", "pixel_scale", "continuous", "wake", "wake_in", "time", "dt",
+           "monitors", "monitors_changed", "theme", "set_theme", "theme_dark", "theme_light", "mouse", "wheel", "mouse_back",
+           "mouse_forward", "key_down", "key_pressed", "clipboard", "set_clipboard", "file_dialog", "file_chosen",
+           "file_dropped", "files_over", "text_width", "announce", "a11y_value", "system_contrast", "set_focus_ring",
+           "set_corner_limit"]
 
 _kept = {}        # callbacks that C holds until quit()
 
@@ -45,14 +45,14 @@ def _window_thread(function):
 # ---- opening, and the loop -------------------------------------------------------
 
 
-def window(width: int, height: int, title: str, **o: Unpack[WindowOptionsOptions]) -> bool:
+def window(width: int, height: int, title: str, **o: Unpack[WindowOptionsRest]) -> bool:
     """Opens the window. Options: min_width, frameless, transparent, maximized, topmost, ..."""
     made = options(_raw.BareWindowOptions, {**o, "width": width, "height": height, "title": title})
     _call.begin()
     return lib.bare_window_with_(byref(made))
 
 
-def window_early(width: int, height: int, title: str, **o: Unpack[WindowOptionsOptions]) -> bool:
+def window_early(width: int, height: int, title: str, **o: Unpack[WindowOptionsRest]) -> bool:
     """Opens the window before the rest of the program is ready; window() with the same options follows."""
     made = options(_raw.BareWindowOptions, {**o, "width": width, "height": height, "title": title})
     _call.begin()
@@ -99,13 +99,16 @@ def run(function: Callable[[], None]) -> None:
             lib.bare_quit_loop()
             raise
 
-    # Python would raise KeyboardInterrupt at the first step of the callback, before its `try`, where ctypes drops it. So outside
-    # of `function` a Ctrl+C only ends the loop, and is raised after it.
+    # Python would call the handler at the first step of the callback, before its `try`, where ctypes drops what it raises, such as
+    # KeyboardInterrupt. So outside of `function` that ends the loop, and is raised after it.
     def interrupt(number, where):
         if inside:
             return before(number, where)
-        interrupted.append((number, where))
-        lib.bare_quit_loop()
+        try:
+            before(number, where)
+        except BaseException as e:
+            interrupted.append(e)
+            lib.bare_quit_loop()
 
     _listen_for_ctrl_c()
     main = threading.current_thread() is threading.main_thread()
@@ -116,11 +119,11 @@ def run(function: Callable[[], None]) -> None:
     try:
         lib.bare_run(made, None)
     finally:
-        if callable(before):
+        if callable(before) and signal.getsignal(signal.SIGINT) is interrupt:      # else the app has set another since
             signal.signal(signal.SIGINT, before)
     check()
     if interrupted:
-        before(*interrupted[0])
+        raise interrupted[0]
 
 
 @_window_thread
@@ -422,6 +425,7 @@ def set_theme(theme: BareTheme) -> None:
     if not isinstance(theme, BareTheme):
         raise TypeError("set_theme() takes what theme_dark(), theme_light() or theme() gave")
     lib.bare_set_theme(byref(theme))
+    _kept["theme"] = theme, dict(theme._objects or {})      # C copies the theme, not the styles that its styles point to
 
 
 @_window_thread

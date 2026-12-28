@@ -123,10 +123,17 @@ def begin() -> None:
 
 def end() -> None:
     global _owner, _run
+    _run += 1            # first: images that a thread let go of during bare_quit are freed already
     release_waiting()
     _owner = None
-    _run += 1
     _raised.clear()
+
+
+def need_window() -> None:
+    """For what loads into the window: without one C only says no, and the file would get the blame."""
+    if _owner is None:
+        raise RuntimeError("open the window first: bare.window(width, height, title)")
+    check_thread()
 
 
 def run_number() -> int:

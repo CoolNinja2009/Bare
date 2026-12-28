@@ -9,13 +9,13 @@ from ctypes import byref, c_float, c_int
 from typing import TYPE_CHECKING, NamedTuple
 
 from . import _call, _raw
-from ._call import check_thread, options, release, utf8
+from ._call import check_thread, need_window, options, release, utf8
 from ._raw import BareVideoInfo, lib
 
 if TYPE_CHECKING:
     from typing_extensions import Unpack
 
-    from ._options import PictureOptionsOptions, TextureOptions
+    from ._options import PictureOptionsOptions, TextureRest
 
 __all__ = ["font_load", "font_from_memory", "font_later", "font_add_face", "font_set_default", "font_add_fallback", "Image",
            "picture", "picture_failed", "image_decode", "text_pixels", "TextPixels", "Sound", "Video"]
@@ -77,7 +77,7 @@ def font_load(path) -> int:
 
 
 def font_from_memory(data) -> int:
-    check_thread()
+    need_window()
     data = _bytes(data)
     font = lib.bare_font_from_memory(data, len(data))
     if not font:
@@ -88,24 +88,24 @@ def font_from_memory(data) -> int:
 
 def font_later(path) -> int:
     """A font whose file is read when it is first needed."""
-    check_thread()
+    need_window()
     return lib.bare_font_later(_path(path))
 
 
 def font_add_face(family: int, face: int, weight: int, italic: bool = False) -> None:
     """Makes `face` the bold, italic, ... of `family`."""
-    check_thread()
+    need_window()
     lib.bare_font_add_face(family, face, weight, italic)
 
 
 def font_set_default(font: int) -> None:
-    check_thread()
+    need_window()
     lib.bare_font_set_default(font)
 
 
 def font_add_fallback(font: int) -> None:
     """For characters that a text's own font doesn't have."""
-    check_thread()
+    need_window()
     lib.bare_font_add_fallback(font)
 
 
@@ -130,26 +130,26 @@ class Image(_Handle):
     @classmethod
     def from_memory(cls, data) -> Image:
         """The bytes of a file."""
-        check_thread()
+        need_window()
         data = _bytes(data)
         return cls(lib.bare_image_from_memory(data, len(data)))
 
     @classmethod
     def from_pixels(cls, width: int, height: int, rgba) -> Image:
         """4 bytes a pixel, the top row first."""
-        check_thread()
+        need_window()
         return cls(lib.bare_image_from_pixels(width, height, _pixels(rgba, width, height)))
 
     @classmethod
     def frames(cls, width: int, height: int, count: int, rgba) -> Image:
         """`count` pictures in a row, of which show_frame() picks one."""
-        check_thread()
+        need_window()
         return cls(lib.bare_image_frames(width, height, count, _pixels(rgba, width, height * count)))
 
     @classmethod
-    def texture(cls, width: int, height: int, rgba, **o: Unpack[TextureOptions]) -> Image:
+    def texture(cls, width: int, height: int, rgba, **o: Unpack[TextureRest]) -> Image:
         """With mipmaps=True, repeat=True, ... for shaders."""
-        check_thread()
+        need_window()
         data = _pixels(rgba, width, height)
         made = options(_raw.BareTexture, {**o, "width": width, "height": height})
         made.rgba8 = ctypes.cast(ctypes.c_char_p(data), ctypes.c_void_p)
@@ -178,12 +178,12 @@ def _pixels(data, width: int, height: int) -> bytes:
 def picture(path, **o: Unpack[PictureOptionsOptions]) -> int:
     """A picture or video for image=, loaded in the background and freed when it isn't shown: call it in each frame.
     0 while it loads."""
-    check_thread()
+    need_window()
     return lib.bare_picture_(_path(path), options(_raw.BarePictureOptions, o))
 
 
 def picture_failed(path, **o: Unpack[PictureOptionsOptions]) -> bool:
-    check_thread()
+    need_window()
     return lib.bare_picture_failed(_path(path), options(_raw.BarePictureOptions, o))
 
 
@@ -196,7 +196,7 @@ def _take(pointer, size: int) -> bytes:
 
 def image_decode(data) -> tuple[bytes, int, int]:
     """The bytes of a file to pixels, 4 bytes each, and the width and height."""
-    check_thread()
+    need_window()
     data, w, h = _bytes(data), c_int(), c_int()
     pointer = lib.bare_image_decode(data, len(data), byref(w), byref(h))
     if not pointer:
@@ -215,7 +215,7 @@ class TextPixels(NamedTuple):
 
 def text_pixels(string: str, font: int = 0, size: float = 16) -> TextPixels | None:
     """A line of text as a mask. None when nothing of it is visible."""
-    check_thread()
+    need_window()
     w, h, x, y, advance = c_int(), c_int(), c_int(), c_int(), c_float()
     pointer = lib.bare_text_pixels(utf8(string), font, size, byref(w), byref(h), byref(x), byref(y), byref(advance))
     if not pointer:

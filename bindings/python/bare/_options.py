@@ -3,7 +3,7 @@ written by bindings/generate.py from include/bare.h: don't edit
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Mapping, Sequence, TypedDict, Union
+from typing import Any, Callable, Mapping, Sequence, SupportsIndex, TypedDict, Union
 
 from . import _raw
 
@@ -116,14 +116,17 @@ class AnimOptions(TypedDict, total=False):
     damping: float
 
 
-class TextureOptions(TypedDict, total=False):
-    width: int
-    height: int
-    rgba8: Any
+class TextureRest(TypedDict, total=False):
     mipmaps: bool
     srgb: bool
     repeat: bool
     nearest: bool
+
+
+class TextureOptions(TextureRest, total=False):
+    width: int
+    height: int
+    rgba8: Any
 
 
 class PictureOptionsOptions(TypedDict, total=False):
@@ -314,7 +317,7 @@ class BoxOptions(TypedDict, total=False):
     pivot: Union[_raw.BareVec2, Mapping[str, Any], Sequence[float]]
     glass: Union[_raw.BareGlass, Mapping[str, Any], Sequence[float]]
     text_color: Color
-    image: int
+    image: SupportsIndex
     image_fit: int
     hover: Union[_raw.BareLook, Mapping[str, Any], Sequence[float]]
     press: Union[_raw.BareLook, Mapping[str, Any], Sequence[float]]
@@ -461,12 +464,12 @@ class EditorOptions(TypedDict, total=False):
     spans: Callback
     spans_user: Any
     spans_version: int
-    finder: _raw.BareFinder
+    finder: Any
     indent: Callback
     indent_user: Any
     minimap: bool
     minimap_width: float
-    marks: _raw.BareLineMark
+    marks: Sequence[Any]
     mark_count: int
     mark_lane: bool
     overview: bool
@@ -497,10 +500,7 @@ class ThemeOptions(TypedDict, total=False):
     caption: Union[_raw.BareTextStyle, Mapping[str, Any], Sequence[float]]
 
 
-class WindowOptionsOptions(TypedDict, total=False):
-    width: int
-    height: int
-    title: str
+class WindowOptionsRest(TypedDict, total=False):
     transparent: bool
     frameless: bool
     min_width: int
@@ -523,6 +523,12 @@ class WindowOptionsOptions(TypedDict, total=False):
     over_taskbar: bool
     desktop_glass: bool
     prepared: bool
+
+
+class WindowOptionsOptions(WindowOptionsRest, total=False):
+    width: int
+    height: int
+    title: str
 
 
 class BlurBoxOptions(TypedDict, total=False):

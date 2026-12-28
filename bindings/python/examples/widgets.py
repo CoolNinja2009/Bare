@@ -5,7 +5,7 @@ ROOMS = ["Living room", "Kitchen", "Bedroom", "Office", "Garden"]
 
 bare.window(760, 560, "Bare: widgets")
 power, night, dark = True, False, True
-volume, warmth = 40, 3200
+volume, warmth = 40.0, 3200.0
 room = saved = 0
 while bare.frame():
     t = bare.theme()
@@ -35,7 +35,7 @@ while bare.frame():
             bare.box(height=bare.GROW)
             with bare.row(gap=10):
                 if bare.button("Reset").clicked:
-                    volume, warmth, power, night = 40, 3200, True, False
+                    volume, warmth, power, night = 40.0, 3200.0, True, False
                 if bare.button("Save", style=t.primary).clicked:
                     saved += 1
             if saved:
