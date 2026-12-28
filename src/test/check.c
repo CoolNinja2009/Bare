@@ -21,6 +21,7 @@
 #define FRAME_S (1.0 / 60)
 #define FAST_S  5.0     /* virtual */
 #define REAL_S  5.0
+#define GRACE_S 0.05    /* real */
 #define SHOWN   5       /* elements in a list of a failure */
 #define IN_WINDOW 8     /* and of a window that should be gone */
 
@@ -50,6 +51,11 @@ static struct {
     bool    drawn;          /* the last frame was */
     double  until;          /* of the virtual clock */
     double  end, last;      /* of the real one */
+    /* What a user would never see: a frame came though nothing in the app asked for one. */
+    bool    unasked;        /* in the running expect */
+    int     wakes;          /* bare__headless_wakes, just before that frame */
+    int     checks;         /* the first check after a wait that ended with such a frame */
+    uint64_t untrue;        /* from there on, a bit each: it wasn't true before that frame */
 } k;
 
 /* It says that something isn't there. That passes for a wrong target too, unless it was seen before. */
@@ -64,6 +70,8 @@ void bare__check_script(const BareScript *s, bool all) {
     k.acted = k.just_acted = false;
 }
 
+static bool only_looks(const BareCommand *c) { return c->kind == BARE_CMD_EXPECT || c->kind == BARE_CMD_SHOT || c->kind == BARE_CMD_TREE; }
+
 void bare__check_turn(double wait) {
     k.wait = wait;
     if (wait >= 0) k.slept = k.quiet = false;
@@ -71,6 +79,7 @@ void bare__check_turn(double wait) {
 
 void bare__check_starts(const BareCommand *c) {
     if (c->kind == BARE_CMD_WAIT) k.slept = k.wait < 0;
+    if (!only_looks(c)) k.untrue = 0;
 }
 
 void bare__check_free(void) {
@@ -425,12 +434,34 @@ void bare__check_begin(const BareCommand *c) {
     k.phase = START;
     k.quiet = k.wait < 0;
     k.settled = true;
-    k.drawn = false;
+    k.drawn = k.unasked = false;
+}
+
+void bare__check_unasked(const BareCommand *wait) {
+    const BareCommand *running = k.c, *at = k.script->at;
+    k.checks = (int)(wait - at) + 1;
+    k.wakes = bare__headless_wakes();
+    k.untrue = 0;
+    for (int i = 0; i < 64 && k.checks + i < k.script->count && only_looks(&at[k.checks + i]); i++) {
+        k.c = &at[k.checks + i];
+        if (k.c->kind == BARE_CMD_EXPECT && !is_true()) k.untrue |= (uint64_t)1 << i;
+    }
+    k.c = running;
+}
+
+/* It came true in a frame that only the test drew. A thread of the app's may have done its part and be about to wake it. */
+static bool only_here(void) {
+    int i = (int)(k.c - k.script->at) - k.checks;
+    bool waited = k.phase == START && i >= 0 && i < 64 && (k.untrue >> i & 1);
+    if (!waited && !k.unasked) return false;
+    return bare__headless_wakes() == k.wakes && !bare__headless_rest(GRACE_S);
 }
 
 /* What a passed check doesn't prove. */
 static BareActResult pass(void) {
     const BareCommand *c = k.c;
+    if (only_here())
+        bare__test_line("note only the test drew the frame that shows this: a user would still see the old picture. Call bare_every(1) in each frame: %s", c->source);
     BareContext *ctx = NULL;
     BareSeenList l;
     if ((!says_gone(c) && c->want != BARE_WANT_COUNT) || !look(&ctx, &l)) return BARE_ACT_DONE;
@@ -482,11 +513,13 @@ BareActResult bare__check(double wait, BareActEvents *e) {
     if (k.phase == START) k.until = now + FAST_S, k.phase = FAST;
     if (k.phase == FAST) {
         double left = k.until - now, step = wait < 0 ? left : wait > 0 ? wait : FRAME_S;
+        if (wait < 0 && !k.unasked) k.unasked = true, k.wakes = bare__headless_wakes();
         if (left > 1e-6) {
             bare__headless_advance(step < left ? step : left);
             return BARE_ACT_FRAME;
         }
         k.phase = REAL;
+        bare__numbers_real();
         k.last = bare__clock();
         k.end = k.last + REAL_S;
         return drawn_frame(e);

@@ -10,6 +10,7 @@ void bare__numbers_begin(const BareCommand *c);                  /* a command st
  * coming frame is for. wait: what the app would sleep for, input: the frame has events of the mouse, the keyboard or another. */
 void bare__numbers_look(const BareScript *s, int from);
 void bare__numbers_drew(double wait, double passed, bool input);
+void bare__numbers_real(void);                                  /* the running check has let its virtual time pass, and waits in real time now */
 /* The hint about text s of the window, which c has waited for in vain, NULL: nothing to say. It stays until the next call. slept: the app
  * drew nothing meanwhile. */
 const char *bare__numbers_hint(void *window, const BareSeen *s, bool slept);

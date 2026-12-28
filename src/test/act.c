@@ -535,6 +535,7 @@ static BareActResult pass_time(double wait) {
     a.sent = true;   /* it is all right when the app doesn't need all of it */
     double left = a.until - now, step = wait < 0 ? left : wait > 0 ? wait : FRAME_S;
     if (left < 1e-6) return BARE_ACT_DONE;
+    if (wait < 0) bare__check_unasked(a.c);
     bare__headless_advance(step < left ? step : left);
     return BARE_ACT_FRAME;
 }

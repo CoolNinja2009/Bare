@@ -368,10 +368,13 @@ if(TARGET bare_cli AND BARE_TESTABLE)
 
     # A clock that stands still, seen by an expect alone.
     set(clock "\n  hint     only the numbers differ. The number may be worked out wrong. if time should change it, call bare_every.1. in each frame, as the app slept while this waited\n")
+    set(stands "\n  hint     only the numbers differ, and frames came. If it is a clock: time.. and clock.. stand still in a test, bare_time.. is the app's clock\n")
     set(later "expect text \"Time: 30 s\"")
     cli_test(clock_asleep 1 ${hints} "ARGS=--\;timer" "DO=click button \"Start\"\; ${later}" "MATCH=no element matches.*${clock}"
         "NOT_MATCH=  hint     .*  hint     ")
-    cli_test(clock_awake 1 ${hints} "ARGS=--\;ticking" "DO=click button \"Start\"\; ${later}" "MATCH=no element matches" "${no_hint}")
+    cli_test(clock_awake 1 ${hints} "ARGS=--\;ticking" "DO=click button \"Start\"\; ${later}" "MATCH=no element matches.*${stands}"
+        "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(clock_awake_after_wait 1 ${hints} "ARGS=--\;ticking" "DO=click button \"Start\"\; wait 2\; ${later}" "MATCH=${stands}")
     cli_test(clock_other_words 1 ${hints} "ARGS=--\;timer" "DO=click button \"Start\"\; expect text \"Timer: 30 s\"" "MATCH=no element matches"
         "${no_hint}")
     cli_test(clock_not_a_text 1 ${hints} "ARGS=--\;timer" "DO=expect button \"Start 2\"" "MATCH=no element matches" "${no_hint}")
@@ -404,6 +407,32 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     # What follows a mouse or a keyboard changes with every event.
     cli_test(runaway_not_a_drag 1 ${hints} "ARGS=--\;quiz-score" "DO=drag slider \"Volume\" by 50 0\; expect text \"Volume: 99\"" "MATCH=${clock}" NOT_MATCH=changed)
     cli_test(runaway_not_typing 1 ${hints} "ARGS=--\;quiz-score" "DO=type \"abcdef\" in edit \"Note\"\; expect text \"7 letters\"" "MATCH=no element matches" NOT_MATCH=changed)
+
+    cli_test(clock_moves 1 ${hints} "ARGS=--\;quiz-always" "DO=expect text \"Score: 0 of 3\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(clock_a_caret 1 ${hints} "ARGS=--\;quiz-score" "DO=click edit \"Note\"\; ${two}" "MATCH=no element" "NOT_MATCH=frames came")
+    cli_test(clock_a_runaway 1 ${hints} "ARGS=--\;quiz-runaway-every" "DO=${paris}\; ${two}" "MATCH=no element matches" "${no_hint}")
+
+    # A check that passes for a frame which only the test drew.
+    set(start "click button \"Start\"")
+    set(up "expect text \"Time is up\"")
+    set(only "note only the test drew the frame that shows this: a user would still see the old picture. Call bare_every.1. in each frame: ")
+    set(alone "NOT_MATCH=only the test")
+    cli_test(alone 0 ${hints} "ARGS=--\;alarm-none" "DO=${start}\; ${up}" "MATCH=passed.*${only}${up}\n" "NOT_MATCH=only the test.*only the test")
+    cli_test(alone_after_wait 0 ${hints} "ARGS=--\;alarm-none" "DO=${start}\; wait 4\; ${up}" "MATCH=${only}${up}\n")
+    cli_test(alone_gone 0 ${hints} "ARGS=--\;alarm-none" "DO=${start}\; expect text \"Running\" gone" "MATCH=${only}expect text \"Running\" gone\n")
+    cli_test(alone_second_after_wait 0 ${hints} "ARGS=--\;alarm-none" "DO=${start}\; wait 4\; expect text \"Bright\"\; ${up}"
+        "MATCH=${only}${up}\n" "NOT_MATCH=picture. Call[^\n]*Bright")
+    cli_test(alone_asked_too_late 0 ${hints} "ARGS=--\;alarm-late-every" "DO=${start}\; ${up}" "MATCH=${only}${up}\n")
+    foreach(how every wake-in continuous)   # the app asked for it
+        cli_test(alone_not_${how} 0 ${hints} "ARGS=--\;alarm-${how}" "DO=${start}\; ${up}" MATCH=passed "${alone}")
+        cli_test(alone_not_${how}_after_wait 0 ${hints} "ARGS=--\;alarm-${how}" "DO=${start}\; wait 4\; ${up}" MATCH=passed "${alone}")
+    endforeach()
+    cli_test(alone_not_by_a_caret 0 ${hints} "ARGS=--\;alarm-none" "DO=${start}\; click edit \"Note\"\; ${up}" MATCH=passed "${alone}")
+    cli_test(alone_not_after_an_action 0 ${hints} "ARGS=--\;alarm-none" "DO=${start}\; wait 4\; click button \"Switch\"\; ${up}\; expect text \"Plain\""
+        MATCH=passed "${alone}")
+    cli_test(alone_not_true_before 0 ${hints} "ARGS=--\;alarm-none" "DO=${start}\; expect text \"Running\"\; wait 1\; expect text \"Running\""
+        MATCH=passed "${alone}")
+    cli_test(alone_not_by_a_thread 0 APP=$<TARGET_FILE:app_loader> "ARGS=--\;still" "DO=expect text \"Loaded 42\"" SAW= MATCH=passed "${alone}")
 
     # What commands do to an app.
     set(form APP=$<TARGET_FILE:app_form>)

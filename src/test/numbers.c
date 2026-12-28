@@ -13,6 +13,8 @@ typedef struct Text {
     BareId id;
     char   name[128];
     bool   early;             /* it changed before the script did anything */
+    int    moved;             /* while the running check let virtual time pass: the frames in which it changed */
+    double by;                /* and the last step */
     /* since the last command that acts */
     int    changed, unasked;  /* the frames in which it did; those of them that only the test wanted */
     double least, most;       /* the steps in frames without input */
@@ -25,7 +27,10 @@ static struct {
     bool acted;               /* there was one */
     bool woke;                /* since then the app has asked for a frame: bare_every, bare_wake_in, bare_wake */
     int  wakes;               /* bare__headless_wakes, as last seen */
-    bool input, unasked;      /* of the last frame */
+    bool input, unasked, busy;   /* of the last frame. busy: it was due at once */
+    double check_at;          /* the virtual time when the last check began */
+    bool real;                /* it waits in real time now, and there time() goes on too */
+    int  came;                /* the frames that the app asked for since then, when a clock would have moved */
 } n;
 
 static bool is_digit(char c) { return c >= '0' && c <= '9'; }
@@ -44,6 +49,10 @@ bool bare__same_but_digits(const char *a, const char *b) {
 
 void bare__numbers_begin(const BareCommand *c) {
     BareCommandKind k = c->kind;
+    n.check_at = bare__headless_clock();
+    n.real = false;
+    n.came = 0;
+    for (int i = 0; i < n.count; i++) n.text[i].moved = 0;
     if (k == BARE_CMD_EXPECT || k == BARE_CMD_EXPECT_EXIT || k == BARE_CMD_SHOT || k == BARE_CMD_TREE || k == BARE_CMD_WINDOW || k == BARE_CMD_ANSWER) return;
     snprintf(n.word, sizeof n.word, "%.*s", k == BARE_CMD_WAIT ? 0 : (int)strcspn(c->source, " \t"), c->source);
     n.acted = n.acted || k != BARE_CMD_WAIT;
@@ -70,6 +79,7 @@ static void see(void *window, const BareSeen *s) {
     } else if (strcmp(t->name, name) && bare__same_but_digits(t->name, name)) {
         double step = number_of(name) - number_of(t->name);
         t->changed++;
+        if (!n.real) t->moved++, t->by = step;
         if (!n.input && !n.acted) t->early = true;
         if (!n.input) {
             t->unasked += n.unasked;
@@ -110,10 +120,14 @@ void bare__numbers_look(const BareScript *s, int from) {
     int wakes = bare__headless_wakes();
     n.woke = n.woke || wakes != n.wakes;
     n.wakes = wakes;
+    if (!n.real && !n.input && !n.unasked && (n.woke || n.busy) && bare__headless_clock() >= n.check_at + 1) n.came++;
 }
+
+void bare__numbers_real(void) { n.real = true; }
 
 void bare__numbers_drew(double wait, double passed, bool input) {
     n.input = input;
+    n.busy = wait == 0;
     n.unasked = !input && (wait < 0 || passed < wait - 1e-6);   /* or before the time that the app asked for */
 }
 
@@ -138,5 +152,8 @@ const char *bare__numbers_hint(void *window, const BareSeen *s, bool slept) {
     if (slept)
         return "only the numbers differ. The number may be worked out wrong; if time should change it, call bare_every(1) in each frame, as the "
                "app slept while this waited";
+    /* The real second may have ended just then: one step, where a clock would have made several. */
+    if (n.came && t < end && (!t->moved || (t->moved == 1 && fabs(t->by) == 1 && n.came >= 4)))
+        return "only the numbers differ, and frames came. If it is a clock: time() and clock() stand still in a test, bare_time() is the app's clock";
     return NULL;
 }

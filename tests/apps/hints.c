@@ -74,6 +74,24 @@ static void quiz(const char *how) {
     bare_text(bare_fmt("%d letters", (int)strlen(note)), .size = 14);
 }
 
+/* Three seconds after the click it says so, and one thing or another brings the frame that shows it, or nothing does. */
+static void alarm_clock(const char *how) {
+    static double start = -1;
+    static bool plain;
+    if (bare_button("Start").clicked) start = bare_time();
+    bool over = start >= 0 && bare_time() - start > 3;
+    if (!strcmp(how, "every")) bare_every(1);
+    if (!strcmp(how, "wake-in") && start >= 0 && !over) bare_wake_in(3.1f);
+    if (!strcmp(how, "continuous")) bare_continuous(true);
+    if (!strcmp(how, "late-every") && over) bare_every(1);   /* asked for only by the frame that nobody asked for */
+    if (over) bare_text("Time is up", .size = 14);
+    else bare_text("Running", .size = 14);
+    bare_box(.width = 100, .height = 20, .color = over ? BARE_RGB(200, 60, 60) : BARE_RGB(60, 60, 60), .animate = BARE_EASE(0.3f, BARE_EASE_OUT));
+    bare_input(note, sizeof note, .label = "Note", .width = 200);
+    if (bare_button("Switch").clicked) plain = !plain;
+    bare_text(plain ? "Plain" : "Bright", .size = 14);
+}
+
 /* Bare's own fields, in the find bar of an editor. */
 static void editor(void) {
     static BareDoc *doc;
@@ -125,6 +143,7 @@ int main(int argc, char **argv) {
             else if (!strcmp(how, "timer") || !strcmp(how, "ticking")) timer(how[1] == 'i' && how[2] == 'c');
             else if (!strcmp(how, "editor")) editor();
             else if (!strncmp(how, "quiz-", 5)) quiz(how + 5);
+            else if (!strncmp(how, "alarm-", 6)) alarm_clock(how + 6);
             else keys(how);
         }
     }

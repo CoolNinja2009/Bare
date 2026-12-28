@@ -12,5 +12,6 @@ void          bare__check_begin(const BareCommand *c);
  * when something woke it; and every command as it starts. */
 void          bare__check_turn(double wait);
 void          bare__check_starts(const BareCommand *c);
+void          bare__check_unasked(const BareCommand *wait);         /* wait lets a frame come now that the app didn't ask for */
 BareActResult bare__check(double wait, BareActEvents *e);           /* as bare__act, of a settled app first */
 void          bare__show_tree(void);

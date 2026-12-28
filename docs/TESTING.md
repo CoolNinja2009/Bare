@@ -133,6 +133,12 @@ worked out first. If time should change it, call `bare_every(1)` in each frame.
 `hint     "Score: 19 of 3" changed in 5 frames after one click`: the loop runs for every frame, so a `score++` in it counts them.
 What happens once belongs in `if (bare_button("Paris").clicked) { ... }`.
 
+`hint     only the numbers differ, and frames came`: the app draws, but the number stays. `time()` and `clock()` go by the real time, and
+in a test 5 seconds pass in a moment: use `bare_time()`.
+
+`note only the test drew the frame that shows this`: the check passed, but in the app the text would come late or never. A test draws a
+frame when its waiting ends, and the app had asked for none: call `bare_every(1)` in each frame, or `bare_wake_in(3)` for one moment.
+
 `BARE_CAPTURE`, `BARE_RECORD`, `BARE_EVENTS` and the variables that go with them don't reach the app. A note says so. Use `shot`.
 
 **What a user can't do fails.** A click goes to the middle of the element as real mouse input. It is refused if the element is
