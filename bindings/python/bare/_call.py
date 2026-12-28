@@ -15,7 +15,10 @@ def utf8(text: str) -> bytes:
         return text
     if not isinstance(text, str):
         raise TypeError(f"text expected, not {type(text).__name__}")
-    return text.encode("utf-8", "replace")
+    try:
+        return text.encode("utf-8", "surrogateescape")     # bytes that weren't UTF-8 go back as they came: os.fsdecode, Doc
+    except UnicodeEncodeError:
+        return text.encode("utf-8", "replace")
 
 
 def color(value):

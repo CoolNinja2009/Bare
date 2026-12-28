@@ -1,0 +1,30 @@
+expect text "fine"
+expect text "no changes"
+expect text "second line starts in state 1"
+click #code
+key shortcut+end
+key enter
+type "ab:"
+expect text "4 changes, last ends at TextPos(line=2, col=3)"
+key enter
+expect text "'né = 1\\n# note\\nab:\\n»»'"
+key f2
+expect text "caught bad highlighter"
+key f2
+expect text "fine"
+key shortcut+a
+type "x1 y22"
+expect text "'x1 y22'"
+key shortcut+h
+click button ".*"
+type "(\\d+" in edit "Find"
+expect text "bad: missing ), unterminated subpattern"
+click edit "Find"
+key shortcut+a
+type "(\\d+)"
+expect text "1 of 2"
+type "<\\1>" in edit "Replace"
+click button "All"
+expect text "'x<1> y<22>'"
+key f3
+expect text "spans saw {0: 'x<1> y<22>'}"
