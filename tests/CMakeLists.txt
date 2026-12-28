@@ -148,7 +148,7 @@ add_test(NAME place COMMAND test_place)
 # The bare tool on small apps of its own (tests/apps). They go beside the tests, not into bin, which CI packs. The dummy driver is
 # there in case an app ever got past BARE_TEST.
 if(TARGET bare_cli AND BARE_TESTABLE)
-    set(apps plain crash hang early noisy launch form tricky lively loader mistake seen rows desk home shaders)
+    set(apps plain crash hang early noisy launch form tricky lively loader mistake reload seen rows desk home shaders)
     if(WIN32)
         list(APPEND apps rude)
     endif()
@@ -161,6 +161,8 @@ if(TARGET bare_cli AND BARE_TESTABLE)
             target_compile_definitions(app_${name} PRIVATE _CRT_SECURE_NO_WARNINGS)
         endif()
     endforeach()
+
+    target_compile_definitions(app_reload PRIVATE BARE_TEST_ROOT="${PROJECT_SOURCE_DIR}" BARE_TEST_FONT="Inter-Bold.ttf")
 
     # An app with bare_rt. Every file of the library is linked in, so nothing that one of them needs can be missing.
     add_executable(app_rt apps/plain.c)
@@ -251,6 +253,32 @@ if(TARGET bare_cli AND BARE_TESTABLE)
         cli_test(scale_${scale} 2 ${never} "ARGS=--scale\;${scale}" "MATCH=--scale needs")
     endforeach()
     cli_test(size_and_scale_too_large 2 ${never} "ARGS=--size\;3000x1000\;--scale\;2" "MATCH=3840x2160")
+
+    # A file that is loaded in every frame is a mistake, whichever call loads it; before the loop it is none.
+    set(reload APP=$<TARGET_FILE:app_reload>)
+    set(again "again in every frame: load it once, before the loop")
+    set(reload_image "bare_image_load loads .*avatar.png. ${again}")
+    set(reload_font "bare_font_load loads .*Inter-Bold.ttf. ${again}")
+    set(reload_doc "bare_doc_load loads .*reload.c. ${again}")
+    set(reload_sound "bare_sound_load loads .no/such.wav. ${again}")
+    foreach(what image font doc sound)
+        cli_test(reload_${what} 1 ${reload} "ARGS=--\;${what}" "DO=wait 1\; wait 1" "MATCH=mistake in the app: ${reload_${what}}" NOT_MATCH=passed)
+    endforeach()
+    cli_test(reload_once 0 ${reload} "ARGS=--\;once" "DO=wait 1\; wait 1" MATCH=passed "NOT_MATCH=in every frame")
+
+    # A check that waited in vain right after wait, in an app that slept all that time, says how an app wakes up.
+    set(hint "\n  hint     nothing asked for a frame while the script waited: an app sleeps until there is input. bare_every.1. or bare_wake_in.1. wakes it, and bare_time.. is its clock, not time..\n")
+    set(sleeper APP=$<TARGET_FILE:app_form>)
+    cli_test(sleep_hint 1 ${sleeper} "DO=wait 3\; expect text \"Never\"" "MATCH=no element matches.*${hint}")
+    cli_test(sleep_hint_value 1 ${sleeper} "DO=wait 3\; expect #name value \"x\"" "MATCH=${hint}")
+    cli_test(sleep_hint_without_wait 1 ${sleeper} "DO=expect text \"Never\"" "MATCH=no element matches" NOT_MATCH=hint)
+    cli_test(sleep_hint_wait_not_last 1 ${sleeper} "DO=wait 3\; hover #plus\; expect text \"Never\"" "MATCH=no element matches" NOT_MATCH=hint)
+    cli_test(sleep_hint_awake 1 ${sleeper} "DO=click button \"Later\"\; wait 3\; expect text \"Never\"" "MATCH=no element matches" NOT_MATCH=hint)
+    cli_test(sleep_hint_drawing 1 APP=$<TARGET_FILE:app_tricky> "ARGS=--\;endless" "DO=wait 3\; expect text \"Never\"" SAW= "MATCH=no element matches" NOT_MATCH=hint)
+    # What no frame would change.
+    cli_test(sleep_hint_not_for_states 1 ${sleeper} "DO=wait 3\; expect checkbox \"News\" selected" "MATCH=it isn't selected" NOT_MATCH=hint)
+    cli_test(sleep_hint_not_for_gone 1 ${sleeper} "DO=wait 3\; expect button \"Plus\" gone" "MATCH=it is still there" NOT_MATCH=hint)
+    cli_test(sleep_hint_not_for_two 1 ${sleeper} "DO=wait 3\; expect button \"Delete\"" "MATCH=3 elements match" NOT_MATCH=hint)
 
     # What commands do to an app.
     set(form APP=$<TARGET_FILE:app_form>)

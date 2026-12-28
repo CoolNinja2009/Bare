@@ -1,4 +1,5 @@
-/* bare_fmt and bare_every (src/core/handy.c), headless, on a clock of the test's own. */
+/* bare_fmt, bare_every and the complaint about loading in every frame (src/core/handy.c), headless, on a clock of
+ * the test's own. */
 #include "bare_test.h"
 #include "bare.h"
 #include "internal.h"
@@ -345,6 +346,118 @@ TEST(every_with_a_new_period_counts_from_the_last_beat) {
     reset();
 }
 
+/* One frame that loads each of the files `times` times. A file that isn't there is loaded as much as one that is. */
+static void loads(double time, int times, const char *first, const char *second) {
+    begin(time);
+    for (int i = 0; i < times; i++) {
+        bare_doc_free(bare_doc_load(first));
+        if (second) bare_doc_free(bare_doc_load(second));
+    }
+    end();
+}
+
+#define TOLD(path) "bare_doc_load loads \"" path "\" again in every frame: load it once, before the loop"
+
+TEST(a_file_loaded_in_every_frame_is_told_once) {
+    FILE *f = fopen("a.txt", "wb");
+    CHECK(f != NULL);
+    fputs("text", f);
+    fclose(f);
+    for (int i = 0; i < 10; i++) {
+        begin(i);
+        BareDoc *doc = bare_doc_load("a.txt");
+        CHECK(doc != NULL);        /* the app still gets what it loads */
+        bare_doc_free(doc);
+        end();
+        CHECK(logs == (i >= 2));
+    }
+    CHECK(!strcmp(logged, TOLD("a.txt")));
+    reset();
+    remove("a.txt");
+}
+
+TEST(loading_twice_in_one_frame_is_fine) {
+    loads(0, 5, "a.txt", NULL);
+    loads(1, 5, "a.txt", NULL);
+    CHECK(logs == 0);
+    reset();
+}
+
+TEST(loading_with_a_frame_between_is_fine) {
+    for (int i = 1; i <= 7; i++) loads(i, i % 2, "a.txt", NULL);
+    CHECK(logs == 0);
+    reset();
+}
+
+TEST(a_missing_file_tried_every_frame_is_told_once) {
+    for (int i = 0; i < 10; i++) loads(i, 1, "no/such.txt", NULL);
+    CHECK(logs == 1 && !strcmp(logged, TOLD("no/such.txt")));
+    reset();
+}
+
+TEST(loading_before_the_loop_is_fine) {
+    create();
+    for (int i = 0; i < 5; i++) bare_doc_free(bare_doc_load("a.txt"));
+    begin(0);
+    end();
+    for (int i = 0; i < 5; i++) bare_doc_free(bare_doc_load("a.txt"));
+    CHECK(logs == 0);
+    reset();
+}
+
+TEST(two_files_in_turn_are_both_told) {
+    for (int i = 0; i < 3; i++) loads(i, 1, "a.txt", "b.txt");
+    CHECK(logs == 2 && !strcmp(logged, TOLD("b.txt")));
+    for (int i = 3; i < 10; i++) loads(i, 1, "a.txt", "b.txt");
+    CHECK(logs == 2);
+    reset();
+}
+
+/* A list of pictures, loaded row by row in every frame: more files than are counted must not hide each other. */
+TEST(more_files_than_are_counted_are_still_told) {
+    char path[16];
+    for (int i = 0; i < 5; i++) {
+        begin(i);
+        for (int j = 0; j < 40; j++) {
+            snprintf(path, sizeof path, "%d.txt", j);
+            bare_doc_free(bare_doc_load(path));
+        }
+        end();
+    }
+    CHECK(logs == 16);
+    reset();
+}
+
+/* The oldest goes: a file that is loaded no more makes room for a new one. */
+TEST(files_of_the_past_make_room) {
+    char path[16];
+    for (int j = 0; j < 40; j++) {
+        snprintf(path, sizeof path, "%d.txt", j);
+        loads(j * 2, 1, path, NULL);
+    }
+    for (int i = 100; i < 103; i++) loads(i, 1, "late.txt", NULL);
+    CHECK(logs == 1 && !strcmp(logged, TOLD("late.txt")));
+    reset();
+}
+
+/* Each window counts its own frames. */
+TEST(a_file_that_two_windows_load_is_told_once) {
+    for (int i = 0; i < 7; i++) loads(i, 0, "a.txt", NULL);
+    BareContext *first = ctx, *second = bare_ctx_create_shared(ctx);
+    CHECK(second != NULL);
+    for (int i = 0; i < 5; i++) {
+        loads(10 + i, 1, "a.txt", NULL);
+        bare_ctx_make_current(second);
+        bare_ctx_begin(second, 800, 600, 1.0f, 10 + i);
+        bare_doc_free(bare_doc_load("a.txt"));
+        bare_ctx_end(second, NULL);
+        bare_ctx_make_current(first);
+    }
+    CHECK(logs == 1);
+    bare_ctx_destroy(second);
+    reset();
+}
+
 int main(void) {
     RUN(fmt_makes_text_that_lives_for_the_frame);
     RUN(fmt_takes_long_text);
@@ -367,6 +480,15 @@ int main(void) {
     RUN(every_of_parents_that_go_is_given_back);
     RUN(every_of_two_turns_of_a_line_are_apart);
     RUN(every_with_a_new_period_counts_from_the_last_beat);
+    RUN(a_file_loaded_in_every_frame_is_told_once);
+    RUN(loading_twice_in_one_frame_is_fine);
+    RUN(loading_with_a_frame_between_is_fine);
+    RUN(a_missing_file_tried_every_frame_is_told_once);
+    RUN(loading_before_the_loop_is_fine);
+    RUN(two_files_in_turn_are_both_told);
+    RUN(more_files_than_are_counted_are_still_told);
+    RUN(files_of_the_past_make_room);
+    RUN(a_file_that_two_windows_load_is_told_once);
     RUN(fmt_without_a_window);   /* last: it takes stderr */
     return test_report();
 }

@@ -34,6 +34,11 @@ void *bare__heap_alloc(const BareAllocator *a, size_t size);
 void *bare__heap_realloc(const BareAllocator *a, void *ptr, size_t size);
 void  bare__heap_free(const BareAllocator *a, void *ptr);
 
+/* ---- loading (handy.c) -------------------------------------------------- */
+
+/* Called first by every function that loads a file: the same one in every frame is a mistake. Nothing outside a frame. */
+void bare__loading(const char *function, const char *path);
+
 /* ---- arena -------------------------------------------------------------- */
 
 typedef struct BareArenaBlock {
@@ -440,6 +445,16 @@ typedef struct BareChain { BareId ids[BARE__MAX_DEPTH + 1]; int count; } BareCha
 
 enum { BARE__PRESS_LEFT, BARE__PRESS_RIGHT, BARE__PRESS_MIDDLE, BARE__PRESS_COUNT };
 
+/* One file that was loaded inside a frame (handy.c). */
+#define BARE__LOADS 16
+typedef struct BareLoad {
+    uint64_t key;                   /* of the loading function and the path */
+    const BareContext *ctx;         /* whose frames are counted: each window has its own */
+    uint64_t frame;                 /* last seen in */
+    int      run;                   /* frames in a row */
+    bool     told;
+} BareLoad;
+
 /* What every window of the app shares: contexts made with bare_ctx_create_shared point at one of these, so an image,
  * a font or a shader made while one window is current works in all of them, and the ids that index the renderer's
  * tables never meet twice. Only one context at a time is between begin and end, so a frame's queue and its atlas
@@ -473,6 +488,7 @@ typedef struct BareShared {
     BareTheme     theme;            /* the current theme (style.c) */
     BareKeyBinding *binds; int bind_count, bind_cap;   /* NULL until first used: the defaults */
     bool          mac_keys;
+    BareLoad      loads[BARE__LOADS]; int load_count;   /* the latest first */
     struct BareIdNames *id_names;   /* inspect.c: the names behind the IDs, for a test to print. NULL: no test looks */
 } BareShared;
 

@@ -116,7 +116,13 @@ bare tree build/bin/widgets -c 'click list-item "Kitchen"'
 
 A failure saves a picture in the folder `bare-test`, where the command was started. Paths in a script start from there too.
 Bare's own complaints fail a test as well: a duplicate ID, an unclosed container, a Bare call outside a frame, an image or
-font that can't be loaded. Read the notes of a test that passed: one often says that a check proves less than it seems to.
+font that can't be loaded, and a file that is loaded in every frame (`bare_image_load`, `bare_font_load`, `bare_doc_load`
+or `bare_sound_load` with the same path three frames in a row): load it once, before the loop. Read the notes of a test
+that passed: one often says that a check proves less than it seems to.
+
+A check that fails right after `wait` can come with a `hint`: nothing asked for a frame while the script waited. An app
+sleeps until there is input, so a clock of its own stands still. `bare_every(1)` or `bare_wake_in(1)` wakes it, and
+`bare_time()` is its clock, not `time()`.
 
 `BARE_CAPTURE`, `BARE_RECORD`, `BARE_EVENTS` and the variables that go with them don't reach the app. A note says so. Use `shot`.
 

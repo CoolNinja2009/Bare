@@ -1,7 +1,8 @@
 /* handy.c: small calls that save an app a buffer or a clock of its own.
  *
  * bare_fmt: text with numbers, for any call that takes a string (bare_textf has no options).
- * bare_every: a timer. An idle app draws no frames, so it asks for the one it is due in. */
+ * bare_every: a timer. An idle app draws no frames, so it asks for the one it is due in.
+ * bare__loading: the loaders tell it, so that an app which loads a file in every frame hears of it. */
 #include "internal.h"
 #include "bare.h"
 #include <stdarg.h>
@@ -82,4 +83,36 @@ bool bare_every_(float seconds, const char *file, int line) {
     }
     bare__want_frame_at(ctx, e->last + seconds);
     return now;
+}
+
+#define LOADS_TOLD 3   /* frames in a row */
+
+void bare__loading(const char *function, const char *path) {
+    BareContext *ctx = bare_ctx_current();
+    if (!ctx || !ctx->in_frame || !path) return;   /* loading before the loop is the right way */
+    BareShared *s = ctx->shared;
+    BareLoad load = { bare__hash_str(bare__hash_str(0, function), path), ctx, ctx->frame_index, 1, false };
+    int i = 0;
+    while (i < s->load_count && !(s->loads[i].key == load.key && s->loads[i].ctx == ctx)) i++;
+    if (i < s->load_count) {
+        BareLoad *was = &s->loads[i];
+        if (was->frame == load.frame) return;   /* twice in a frame is not "every frame" */
+        if (was->frame + 1 == load.frame) load.run = was->run + 1;
+        load.told = was->told;
+    } else if (s->load_count < BARE__LOADS) {
+        s->load_count++;
+    } else {
+        i = BARE__LOADS - 1;
+        /* Also the oldest is still being loaded: more files than fit. Those that are counted stay, or a list that loads a
+         * picture for each row would push out every one before it came round again. */
+        if (s->loads[i].ctx == ctx && s->loads[i].frame + 1 >= load.frame) return;
+    }
+    bool told = load.told;
+    for (int j = 0; j < s->load_count; j++) told |= j != i && s->loads[j].key == load.key && s->loads[j].told;
+    if (load.run >= LOADS_TOLD && !told) {
+        bare__mistake(ctx, "%s loads \"%s\" again in every frame: load it once, before the loop", function, path);
+        load.told = true;
+    }
+    memmove(&s->loads[1], &s->loads[0], (size_t)i * sizeof s->loads[0]);
+    s->loads[0] = load;
 }

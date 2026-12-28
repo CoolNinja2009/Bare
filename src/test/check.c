@@ -37,6 +37,8 @@ static struct {
     int     past_count, past_room;
     bool    all, acted;     /* acted: there was one */
     bool    just_acted;     /* the last command was one, and not wait */
+    double  wait;           /* what the app would sleep for, at this turn (bare__headless_drive) */
+    bool    slept;          /* no frame was wanted since the last wait command started */
     int    *at, room;       /* the elements that match */
     /* the running expect */
     const BareCommand *c;
@@ -57,6 +59,15 @@ void bare__check_script(const BareScript *s, bool all) {
     k.script = s;
     k.all = all;
     k.acted = k.just_acted = false;
+}
+
+void bare__check_turn(double wait) {
+    k.wait = wait;
+    if (wait >= 0) k.slept = false;
+}
+
+void bare__check_starts(const BareCommand *c) {
+    if (c->kind == BARE_CMD_WAIT) k.slept = k.wait < 0;
 }
 
 void bare__check_free(void) {
@@ -332,6 +343,24 @@ static void still_open(void) {
     }
 }
 
+/* A check in vain right after wait, in an app that slept all the time: whoever wrote it may have counted on a clock of
+ * the app's own. Called only where a later frame could have brought what was missing. */
+static void say_slept(void) {
+    int at = (int)(k.c - k.script->at);
+    if (!k.slept || at == 0 || k.script->at[at - 1].kind != BARE_CMD_WAIT) return;
+    bare__test_line("  hint     nothing asked for a frame while the script waited: an app sleeps until there is input. "
+                    "bare_every(1) or bare_wake_in(1) wakes it, and bare_time() is its clock, not time()");
+}
+
+/* It shows something else than what was asked for, and could show that later. */
+static bool may_still_say(const BareContext *ctx, const BareSeenList *l, int i) {
+    const BareSeen *s = &l->at[i];
+    char number[32];
+    if (s->password || bare__unseen(ctx, l, i, false)) return false;
+    if (k.c->want == BARE_WANT_CONTAINS) return true;
+    return k.c->want == BARE_WANT_VALUE && (s->value || is_field(s) || bare__seen_number(s, number, sizeof number));
+}
+
 static BareActResult fail(void) {
     const BareCommand *c = k.c;
     BareActResult r = k.drawn ? BARE_ACT_FAILED_DRAWN : BARE_ACT_FAILED;
@@ -342,8 +371,16 @@ static BareActResult fail(void) {
     if (c->kind == BARE_CMD_EXPECT_EXIT) { still_open(); return r; }
     if (!bare__aim_window()) { bare__aim_no_window(); return r; }
     if (!look(&ctx, &l)) { bare__test_fail("the elements of the window can't be read"); return r; }
-    if (says_gone(c) || c->want == BARE_WANT_COUNT) { say_count(ctx, &l); return r; }
-    if (!bare__aim_find(&c->target, true, BARE_HOLDS, &window, &l, &i)) return r;
+    if (says_gone(c) || c->want == BARE_WANT_COUNT) {
+        say_count(ctx, &l);
+        if (!says_gone(c) && count_there(ctx, &l, &c->target) < (int)c->x) say_slept();
+        return r;
+    }
+    if (!bare__aim_find(&c->target, true, BARE_HOLDS, &window, &l, &i)) {
+        /* Two that match are a matter of the target, not of time. */
+        if (c->want != BARE_WANT_ABSENT && look(&ctx, &l) && count_there(ctx, &l, &c->target) == 0) say_slept();
+        return r;
+    }
     const char *why = not_so(ctx, &l, i, c);
     if (why && *why) {
         bare__test_fail("%s", why);
@@ -360,6 +397,7 @@ static BareActResult fail(void) {
         const char *has = bare__aim_focused(ctx);
         bare__test_line("  focus    %s", has ? has : "nothing has it");
     }
+    if (may_still_say(ctx, &l, i)) say_slept();
     return r;
 }
 
@@ -439,6 +477,7 @@ BareActResult bare__check(double wait, BareActEvents *e) {
     double rest = asleep ? left : wait > 0 ? wait : FRAME_S - (t - k.last);
     bool woken = rest > 0 && bare__headless_rest(rest);
     if (asleep && !woken) return fail();     /* a frame now would show what no user gets to see */
+    if (woken) k.slept = false;
     t = bare__clock();
     bare__headless_advance(t - k.last);
     k.last = t;
