@@ -241,7 +241,7 @@ Bare app; eight topics and more programs are in `docs/agents/`. Every program on
 - [x] The guide, the topic pages, `AGENTS.md`, and `starter/`: a whole small app to copy.
 - [x] In Bare, beside what was there: `bare_fmt`, `bare_every`, whole numbers in `bare_slider`, `.label` on any box, a complaint about a
   file that is loaded in every frame.
-- [x] `bare_add_app()` in CMake: strict about certain mistakes, and it builds `bare` beside the app.
+- [x] `bare_add_app()` in CMake: strict about certain mistakes. `starter/` also builds the tool `bare` beside the app.
 - [x] `bare test` says why: a control with no room, a key that a field took, an app that sleeps, numbers that don't change.
 - [x] All tests on Windows (GCC, MSVC), Linux (Clang) and macOS 26 (Intel).
 - [ ] The aim for weak models was 4 of 6 held-back apps. `qwen3:14b` solves 1 (0 with only the README), and 5 of the 6 open ones (TESTING.md).
