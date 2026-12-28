@@ -4,10 +4,14 @@ unknown.c:6:9: error: call to undeclared function 'bare_label'; ISO C99 and late
 unknown.c:7:13: error: call to undeclared function 'bare_key_press'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
     7 |         if (bare_key_press(BARE_KEY_RETURN)) break;
       |             ^
-unknown.c:7:28: error: use of undeclared identifier 'BARE_KEY_RETURN'; did you mean 'BARE_KEY_RIGHT'?
+unknown.c:7:13: note: did you mean 'bare_key_pressed'?
+../../include/bare.h:1712:6: note: 'bare_key_pressed' declared here
+ 1712 | bool bare_key_pressed(BareKey key);     /* went down this frame, or auto-repeated while held (like keydown) */
+      |      ^
+unknown.c:7:28: error: use of undeclared identifier 'BARE_KEY_RETURN'
     7 |         if (bare_key_press(BARE_KEY_RETURN)) break;
-      |                            ^
+      |                            ^~~~~~~~~~~~~~~
 unknown.c:8:54: error: use of undeclared identifier 'BARE_GRAY'
     8 |         bare_box(.width = 20, .height = 20, .color = BARE_GRAY);
-      |                                                      ^
+      |                                                      ^~~~~~~~~
 4 errors generated.

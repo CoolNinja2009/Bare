@@ -253,7 +253,8 @@ int bare_run_rest(int from, char *const *argv, const char *output, bool *stopped
     if (error && !output) fprintf(stderr, "bare: can't start %s: %s\n", argv[from], strerror(error));
     bool by_signal = got == pid && !error && WIFSIGNALED(status);
     *stopped = told || by_signal;
-    if (by_signal && told == WTERMSIG(status)) raise(told);   /* so that ninja and make see the same end */
+    /* So that ninja and make see the same end. Not with an output: its folder is still there, and the caller deletes it. */
+    if (!output && by_signal && told == WTERMSIG(status)) raise(told);
     return error || got != pid ? 127 : by_signal ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
 }
 

@@ -1,2 +1,2 @@
 hint     raylib.c:6: BeginDrawing isn't in Bare: leave it out: while (bare_frame()) { ... } does it
-hint     raylib.c:7: DrawText isn't in Bare: use bare_text(str, ...)
+hint     raylib.c:7: if you mean raylib's DrawText, it isn't in Bare: use bare_text(str, ...)

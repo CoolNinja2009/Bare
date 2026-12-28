@@ -12,15 +12,16 @@ bool bare_source_open(BareSource *s, const char *path, char *const *args);
 
 /* These look from the start of a line on, and give the line where they found it in *line. The names are never freed; NULL: none. */
 
-/* The call that .member or ->member stands in: "bare_text" for bare_text("Hi", .size = 20). */
-const char *bare_source_around(const BareSource *s, const char *member, int *line);
+/* The call that .member or ->member stands in: "bare_text" for bare_text("Hi", .size = 20). kind: "BareTextStyle", what it must take. */
+const char *bare_source_around(const BareSource *s, const char *member, const char *kind, int *line);
 /* The call before a dot: "bare_slider" for bare_slider(&x, 0, 1).changed. *member is that word; if it is "" before, any is right.
  * assigned: only where a value is put into it. */
 const char *bare_source_before_dot(const BareSource *s, const char **member, bool assigned, int *line);
 /* The next bare_ call on this line with nothing behind its ), and its result is a condition or meets ! && || ?, or, with assigned, is
  * put into a variable. *at: 0 at first. */
 const char *bare_source_whole(const BareSource *s, int line, bool assigned, int *at);
-bool bare_source_says(const BareSource *s, const char *word, int line);   /* the word is in this line */
+/* What a .style is set to without an & before it, if it can have one: "card" or "bare_theme()->card". */
+const char *bare_source_style(const BareSource *s, int *line);
 /* What follows a word and "::", as Button in ImGui::Button. */
 const char *bare_source_after_colons(const BareSource *s, const char *word, int line);
 bool bare_source_makes(const BareSource *s, const char *name);   /* it has a function of this name */

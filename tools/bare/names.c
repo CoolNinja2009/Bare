@@ -207,7 +207,10 @@ static const char *add_function(Reader *r, const char *name, const char *stop) {
 static void read_header(Reader *r) {
     for (const char *p = r->code; *p; p++) {
         const char *was = r->text + (p - r->code);
-        if (!strncmp(was, "/* (", 4)) r->form = was + 3;
+        if (!strncmp(was, "/* (", 4)) {                        /* "(label, ...)", and not any remark in brackets */
+            const char *close = match(was + 3);
+            if (*close && !strncmp(close - 3, "...", 3)) r->form = was + 3;
+        }
         if (*p == '#') {
             const char *word = p + 1;
             while (*word == ' ') word++;

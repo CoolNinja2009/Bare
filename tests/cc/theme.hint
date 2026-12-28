@@ -1,2 +1,2 @@
 hint     theme.c:6: BareTheme has no "warning". It has: background surface text muted accent border selection (colours); panel card button primary row input (box styles: .style of a box or a button); title heading body caption (text styles: .style of bare_text)
-hint     theme.c:7: BareTheme has no "subtitle": do you mean .title?
+hint     theme.c:7: BareTheme has no "subtitle". The closest: .title

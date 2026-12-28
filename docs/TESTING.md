@@ -172,6 +172,7 @@ hint     main.c:12: Bare has no "bare_label": use bare_text(str, ...)
 They know mistakes with Bare's names, styles and answers, in the English messages of GCC, Clang and Visual Studio's compiler. No hint
 says nothing about the build. `-DBARE_HINTS=OFF` turns them off. They need CMake 3.25 and a Ninja or Makefiles generator: Visual
 Studio's own has no place for it. For another build system: `bare cc --header path/to/bare.h -- gcc -c main.c`.
+On Windows a command line has room for 32,767 characters, and the part up to `--` counts too.
 
 ### `bare time`
 

@@ -121,14 +121,20 @@ static bool read_place(const char *line, const char *end, BareError *e) {
     return true;
 }
 
+static const char *in_line(const char *line, const char *stop, const char *what) {   /* strstr would read on to the end of the output */
+    size_t n = strlen(what);
+    for (; line + n <= stop; line++) if (*line == *what && !strncmp(line, what, n)) return line;
+    return NULL;
+}
+
 /* GCC: what is wrong inside of a macro is in bare.h, and the notes below say who used the macro. */
 static void leave_header(const char *after, const char *header, BareError *e) {
     if (strcmp(bare_file_name(e->file), bare_file_name(header))) return;
     for (const char *line = after; *line; line += strcspn(line, "\n"), line += *line == '\n') {
-        const char *stop = line + strcspn(line, "\n"), *note = strstr(line, ": note: in expansion of macro "), *error = strstr(line, ": error: ");
-        if (error && error < stop) return;
+        const char *stop = line + strcspn(line, "\n"), *note = in_line(line, stop, ": note: in expansion of macro ");
+        if (in_line(line, stop, ": error: ")) return;
         BareError at;
-        if (!note || note > stop || !read_place(line, note, &at) || !strcmp(bare_file_name(at.file), bare_file_name(header))) continue;
+        if (!note || !read_place(line, note, &at) || !strcmp(bare_file_name(at.file), bare_file_name(header))) continue;
         e->file = at.file, e->line = at.line;
         return;
     }
@@ -136,15 +142,15 @@ static void leave_header(const char *after, const char *header, BareError *e) {
 
 int bare_next_error(const char **text, const char *header, BareError *e) {
     while (**text) {
-        const char *line = *text, *stop = line + strcspn(line, "\n"), *at = strstr(line, ": error");
-        const char *crash = strstr(line, ": fatal error C1001: ");
+        const char *line = *text, *stop = line + strcspn(line, "\n"), *at = in_line(line, stop, ": error");
+        const char *crash = in_line(line, stop, ": fatal error C1001: ");
         *text = *stop ? stop + 1 : stop;
         /* Visual Studio's compiler crashes over bool save = bare_button("Save"). Whether it was that is for the source to say. */
-        if (crash && crash < stop && read_place(line, crash, e)) {
+        if (crash && read_place(line, crash, e)) {
             e->kind = BARE_ERR_CONVERT, e->a = "BareState", e->b = "bool";
             return 1;
         }
-        if (!at || at > stop) continue;
+        if (!at) continue;
         const char *said = at + 7;
         if (*said == ' ') said += strcspn(said, ":\n");   /* C2039 */
         if (said[0] != ':' || said[1] != ' ' || !read_place(line, at, e)) continue;

@@ -1,34 +1,47 @@
-own.c:10:20: error: field designator 'font_size' does not refer to any field in type 'Card'
+own.c:10:20: error: field designator 'font_size' does not refer to any field in type 'Card' (aka 'struct Card')
    10 |     Card card = { .font_size = 3 };
-      |                    ^
+      |                   ~^~~~~~~~~~~~~
 own.c:13:10: error: no member named 'background' in 'struct Card'
    13 |     card.background = 2;
-      |          ^
+      |     ~~~~ ^
 own.c:14:16: error: member reference base type 'int' is not a structure or union
    14 |     if (count().clicked) card.size = 1;
-      |                ^
-own.c:15:9: error: statement requires expression of scalar type ('Task' (aka 'struct Task') invalid)
+      |         ~~~~~~~^~~~~~~~
+own.c:15:5: error: statement requires expression of scalar type ('Task' (aka 'struct Task') invalid)
    15 |     if (task) card.size = 2;
-      |         ^
+      |     ^   ~~~~
 own.c:16:16: error: member reference base type 'const char[20]' is not a structure or union
    16 |     first->text.done = true;
-      |                ^
+      |     ~~~~~~~~~~~^~~~~
 own.c:17:13: error: expression is not assignable
    17 |     count() = 4;
-      |             ^
+      |     ~~~~~~~ ^
 own.c:18:5: error: call to undeclared function 'DrawCard'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
    18 |     DrawCard(&card);
       |     ^
 own.c:19:17: error: call to undeclared function 'bare_total'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
    19 |     card.size = bare_total(&card);
       |                 ^
+own.c:19:17: note: did you mean 'bare_title'?
+../../include/bare.h:1637:7: note: 'bare_title' declared here
+ 1637 | void  bare_title(const char *title);
+      |       ^
 own.c:20:17: error: use of undeclared identifier 'UNKNOWN_SIZE'
    20 |     card.size = UNKNOWN_SIZE;
-      |                 ^
+      |                 ^~~~~~~~~~~~
 own.c:21:5: error: call to undeclared function 'bare_paint'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
    21 |     bare_paint(&card);
       |     ^
 own.c:24:13: error: static declaration of 'bare_paint' follows non-static declaration
    24 | static void bare_paint(Card *card) { card->size = 0; }
       |             ^
-11 errors generated.
+own.c:21:5: note: previous implicit declaration is here
+   21 |     bare_paint(&card);
+      |     ^
+own.c:25:12: error: static declaration of 'bare_total' follows non-static declaration
+   25 | static int bare_total(Card *card) { return card->size; }
+      |            ^
+own.c:19:17: note: previous implicit declaration is here
+   19 |     card.size = bare_total(&card);
+      |                 ^
+12 errors generated.

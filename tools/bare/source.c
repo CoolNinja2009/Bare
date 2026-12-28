@@ -81,15 +81,23 @@ static const char *call_around(const BareSource *s, const char *p) {
     return NULL;
 }
 
-const char *bare_source_around(const BareSource *s, const char *member, int *line) {
+static bool takes(const char *call, const char *kind) {   /* in bare_row(.padding = 8) { bare_text("Hi", .padding = 4); } it is the second */
+    bool text = !strncmp(call, "bare_text", 9) || !strcmp(call, "bare_paragraph") || !strcmp(call, "bare_span"), input = !strcmp(call, "bare_input");
+    return !strcmp(kind, "BareTextStyle") ? text : !strcmp(kind, "BareInput") ? input : !strcmp(kind, "BareBox") ? !text && !input : true;
+}
+
+const char *bare_source_around(const BareSource *s, const char *member, const char *kind, int *line) {
     for (int back = 0; back <= NEAR; back++) {
-        const char *from = line_at(s, *line - back), *to = from ? from + strcspn(from, back ? "\n" : ";") : NULL;
+        const char *from = line_at(s, *line - back), *to = from ? from + strcspn(from, "\n") : NULL;
         if (!from) continue;
+        if (!back && !memchr(from, ';', (size_t)(to - from))) to += strcspn(to, ";");   /* Visual Studio names the first line of a call */
         for (const char *at = from; (at = bare_find_word(at, member)) != NULL && at < to; at++) {
             const char *dot = before(s, at);
             if (!dot || (*dot != '.' && *dot != '>')) continue;
+            const char *call = call_around(s, dot);
+            if (call && !takes(call, kind)) continue;
             *line = line_of(s, at);
-            return call_around(s, dot);
+            return call;
         }
     }
     return NULL;
@@ -155,7 +163,24 @@ static const char *in_line(const BareSource *s, const char *word, int line) {
     return at && at < from + strcspn(from, "\n") ? at : NULL;
 }
 
-bool bare_source_says(const BareSource *s, const char *word, int line) { return in_line(s, word, line) != NULL; }
+const char *bare_source_style(const BareSource *s, int *line) {
+    static const int order[] = { 0, 1, -1, 2, -2, 3, -3 };
+    for (int i = 0; i < 7; i++) {
+        const char *from = line_at(s, *line + order[i]), *stop = from ? from + strcspn(from, "\n") : NULL;
+        for (const char *at = from; from && (at = bare_find_word(at, "style")) != NULL && at < stop; at++) {
+            const char *dot = before(s, at), *value = skip(at + 5), *end;
+            if (!dot || *dot != '.' || *value != '=' || value[1] == '=') continue;
+            end = value = skip(value + 1);
+            /* card, t->card, bare_theme()->card, styles[i]; not make_style(), which has no address, and not a ? b : c */
+            while (bare_is_word(*end) || *end == '.' || *end == '[' || *end == ']' || !strncmp(end, "->", 2) || !strncmp(end, "()", 2))
+                end += *end == '-' || *end == '(' ? 2 : 1;
+            if (end == value || end[-1] == ')' || !strchr(",)}", *skip(end))) continue;
+            *line += order[i];
+            return bare_piece(value, end);
+        }
+    }
+    return NULL;
+}
 
 const char *bare_source_after_colons(const BareSource *s, const char *word, int line) {
     const char *at = in_line(s, word, line);

@@ -1,119 +1,8 @@
 #include "alike.h"
+#include "meanings.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
-
-/* What people and models write from other libraries. The left side is without _ and capitals. Every name on the right is looked for in
- * bare.h before it is said (real), so a change there makes a line silent and not wrong. */
-static const struct { const char *words, *names, *kinds; } fields[] = {   /* kinds: only in these structs; else in any */
-    { "fontsize textsize fontheight", "size", NULL },
-    { "background backgroundcolor bg bgcolor fill fillcolor backcolor bgcolour", "color", "BareBox BareLook" },
-    { "foreground fg fontcolor fgcolor textcolour foregroundcolor", "text_color color", NULL },
-    { "borderradius cornerradius corner corners rounded rounding roundness", "radius", NULL },
-    { "borderwidth outline stroke strokewidth borderthickness", "border", NULL },
-    { "outlinecolor strokecolor", "border_color", NULL },
-    { "fontweight bold", "weight", NULL },
-    { "fontstyle", "italic", NULL },
-    { "fontfamily fontname", "font", NULL },
-    { "boxshadow elevation dropshadow", "shadow", NULL },
-    { "spacing itemspacing rowgap columngap", "gap", NULL },
-    { "alignitems valign verticalalign halign textalign alignment", "align", NULL },
-    { "justifycontent", "justify", NULL },
-    { "overflow scrollable", "scroll clip", NULL },
-    { "alpha transparency", "opacity", NULL },
-    { "enabled isenabled", "disabled", NULL },
-    { "hint placeholdertext", "placeholder", NULL },
-    { "ispassword secret", "password", NULL },
-    { "readonly", "read_only", NULL },
-    { "rows", "lines", NULL },
-    { "linespacing", "line_height", NULL },
-    { "underlined", "underline", NULL },
-    { "strikethrough", "strike", NULL },
-    { "src picture icon texture", "image", NULL },
-    { "transition animation", "animate", NULL },
-    { "w", "width", NULL },
-    { "h", "height", NULL },
-    { "red", "r", NULL }, { "green", "g", NULL }, { "blue", "b", NULL },
-};
-
-/* For what the name alone doesn't say enough. kind: only for this struct. */
-static const struct { const char *words, *kind, *note; } field_notes[] = {
-    { "margin margintop marginbottom marginleft marginright", NULL, "use .gap in the box around it, or .padding" },
-    { "direction flexdirection orientation", "BareBox", "call bare_row or bare_column for that" },
-    { "flex flexgrow expand fillwidth", "BareBox", "use .width = BARE_GROW or .height = BARE_GROW" },
-    { "visible isvisible hidden display show", NULL, "leave the call out while it isn't shown: if (shown) bare_box(...);" },
-    { "left top right bottom", "BareBox", "use .position = BARE_ABSOLUTE with .anchor, .x and .y" },
-};
-
-static const struct { const char *words, *note; } name_notes[] = {   /* whole words of the name */
-    { "event events callback handler listener", "there are no events. In each frame ask what a call gives back, as in "
-      "if (bare_button(...).clicked) { ... }" },
-    { "click clicked", "ask what a call gives back, as in if (bare_button(...).clicked) { ... }" },
-    { "update render present flush refresh begin end", "leave it out: while (bare_frame()) { ... } does it" },
-    { "gray grey red green blue yellow orange purple pink brown cyan magenta", "use BARE_HEX(rgb) or BARE_RGB(r, g, b)" },
-    { "transparent", "use BARE_CLEAR" },
-    { "separator divider", "use bare_box(.width = BARE_GROW, .height = 1, .color = bare_theme()->border)" },
-};
-
-/* Read before a name is taken apart. */
-static const struct { const char *words, *name; } calls[] = {
-    { "label heading title paragraphtext", "bare_text" },
-    { "textfield textbox textinput inputtext inputfield inputbox edit entry", "bare_input" },
-    { "panel div container vbox group view", "bare_column" },
-    { "hbox", "bare_row" },
-    { "toggle switch", "bare_checkbox" },
-    { "print printf", "bare_textf" },
-    { "sprintf format", "bare_fmt" },
-    { "clear clearbackground", "bare_background" },
-    { "timer", "bare_every" },
-};
-static const char font_note[] = "each text has its own .size and .font. Without .font it is Inter";
-
-static const struct { const char *from, *to; } words[] = {
-    { "return", "enter" }, { "esc", "escape" }, { "control", "ctrl" }, { "command", "super" }, { "del", "delete" },
-    { "colour", "color" }, { "centre", "center" }, { "middle", "center" }, { "fill", "grow" }, { "full", "grow" }, { "auto", "fit" },
-    { "textfield", "input" }, { "textbox", "input" }, { "field", "input" }, { "toggle", "checkbox" }, { "switch", "checkbox" },
-};
-
-/* raylib's and raygui's names, and Dear ImGui's behind "ImGui::" (or ig, in C). Without a note: nothing here is close. */
-static const struct { bool imgui; const char *words, *note; } foreign[] = {
-    { false, "InitWindow", "use bare_window(width, height, title)" },
-    { false, "WindowShouldClose", "the loop is while (bare_frame()) { ... }" },
-    { false, "BeginDrawing EndDrawing", "leave it out: while (bare_frame()) { ... } does it" },
-    { false, "SetTargetFPS", "leave it out: bare_frame waits by itself" },
-    { false, "CloseWindow", "use bare_quit() after the loop" },
-    { false, "ClearBackground", "use bare_background(color)" },
-    { false, "DrawText DrawTextEx GuiLabel", "use bare_text(str, ...)" },
-    { false, "DrawRectangle DrawRectangleRec DrawRectangleV DrawRectangleRounded DrawRectangleLines", "use bare_box(...)" },
-    { false, "TextFormat", "use bare_fmt(fmt, ...)" },
-    { false, "MeasureText", "use bare_text_width(str, style)" },
-    { false, "LoadTexture LoadImage", "use bare_image_load(path) before the loop" },
-    { false, "DrawTexture DrawTextureEx", "use bare_box(.image = image, .width = 96, .height = 96)" },
-    { false, "IsKeyPressed", "use bare_key_pressed(BARE_KEY_ENTER)" },
-    { false, "IsKeyDown", "use bare_key_down(BARE_KEY_SHIFT)" },
-    { false, "IsMouseButtonPressed IsMouseButtonReleased CheckCollisionPointRec",
-      "ask what a call gives back, as in if (bare_button(...).clicked) { ... }" },
-    { false, "GetMousePosition GetMouseX GetMouseY", "use bare_mouse(), which has .x and .y" },
-    { false, "GetFrameTime", "use bare_dt()" },
-    { false, "LoadSound", "use bare_sound_load(path) before the loop" },
-    { false, "PlaySound", "use bare_sound_play(sound, volume)" },
-    { false, "GuiButton", "use if (bare_button(...).clicked) { ... }" },
-    { false, "GuiSlider GuiSliderBar", "use bare_slider(&value, lo, hi, ...)" },
-    { false, "GuiCheckBox", "use bare_checkbox(label, &value, ...)" },
-    { false, "GuiTextBox", "use bare_input(buf, cap, ...)" },
-    { false, "DrawCircle DrawLine DrawFPS BeginMode2D EndMode2D UnloadTexture UnloadFont GetScreenWidth GetScreenHeight", "" },
-    { true, "Button SmallButton", "use if (bare_button(...).clicked) { ... }" },
-    { true, "Text TextUnformatted TextWrapped", "use bare_text(str, ...)" },
-    { true, "Checkbox", "use bare_checkbox(label, &value, ...)" },
-    { true, "SliderFloat SliderInt", "use bare_slider(&value, lo, hi, ...)" },
-    { true, "InputText InputTextWithHint", "use bare_input(buf, cap, ...)" },
-    { true, "InputTextMultiline", "use bare_input(buf, cap, .multiline = true)" },
-    { true, "Selectable", "use bare_list_item(label, selected, ...)" },
-    { true, "SameLine", "put them in bare_row(...) { }" },
-    { true, "Begin BeginChild BeginGroup", "use bare_column(...) { }" },
-    { true, "End EndChild EndGroup", "leave it out: the } of bare_column(...) { } does it" },
-    { true, "NewFrame Render", "leave it out: while (bare_frame()) { ... } does it" },
-};
 
 /* ---- words ------------------------------------------------------------------ */
 
@@ -121,6 +10,8 @@ static const struct { bool imgui; const char *words, *note; } foreign[] = {
 #define WORDS 8
 
 static bool in_list(const char *list, const char *word) { return bare_find_word(list, word) != NULL; }
+static bool capitals(const char *name) { return !strncmp(name, "BARE_", 5); }
+static const char *without_prefix(const char *name) { return !strncmp(name, "bare_", 5) || capitals(name) ? name + 5 : name; }
 
 static void flat(const char *name, char *to, size_t cap) {   /* without _ and capitals */
     size_t n = 0;
@@ -128,37 +19,34 @@ static void flat(const char *name, char *to, size_t cap) {   /* without _ and ca
     to[n] = 0;
 }
 
-static const char *without_prefix(const char *name) {
-    return !strncmp(name, "bare_", 5) || !strncmp(name, "BARE_", 5) ? name + 5 : name;
-}
-
-/* The words of font_size, fontSize and BARE_FONT_SIZE, without bare: small letters, and those of `words` replaced. */
+/* The words of font_size, fontSize and BARE_FONT_SIZE, without bare, in small letters. */
 static int split(const char *name, char to[WORDS][WORD]) {
+    static const char *const spelt[][2] = { { "colour", "color" }, { "centre", "center" }, { "grey", "gray" } };
     int count = 0;
-    bool capitals = !strncmp(name, "BARE_", 5);
-    for (name = without_prefix(name); *name && count < WORDS;) {
+    bool all_capitals = capitals(name);
+    for (name = without_prefix(name); *name && count < WORDS; count++) {
         size_t n = 0;
         while (*name == '_') name++;
         for (; *name && *name != '_' && n + 1 < WORD; name++) {
-            if (n && !capitals && isupper((unsigned char)*name) && !isupper((unsigned char)name[-1])) break;
+            if (n && !all_capitals && isupper((unsigned char)*name) && !isupper((unsigned char)name[-1])) break;
             to[count][n++] = (char)tolower((unsigned char)*name);
         }
         while (n + 1 == WORD && *name && *name != '_') name++;
         to[count][n] = 0;
         if (!n) break;
-        /* text_field and check_box are one word */
-        static const char *const second[] = { "field", "box", "input" };
-        for (size_t i = 0; count && i < 3; i++)
-            if (!strcmp(to[count], second[i]) && (!strcmp(to[count - 1], "text") || !strcmp(to[count - 1], "check"))) {
-                strcat(to[count - 1], to[count]);
-                to[count--][0] = 0;
-                break;
-            }
-        count++;
+        for (int i = 0; i < 3; i++) if (!strcmp(to[count], spelt[i][0])) strcpy(to[count], spelt[i][1]);
     }
-    for (int k = 0; k < count; k++)
-        for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) if (!strcmp(to[k], words[i].from)) { strcpy(to[k], words[i].to); break; }
     return count;
+}
+
+/* All of its words are in the list, and one of them is in `must`. */
+static bool only_of(char w[WORDS][WORD], int count, const char *list, const char *must) {
+    bool one = false;
+    for (int i = 0; i < count; i++) {
+        if (in_list(must, w[i])) one = true;
+        else if (!in_list(list, w[i])) return false;
+    }
+    return one;
 }
 
 /* How many letters must change (Levenshtein), where two that changed places are one. */
@@ -182,15 +70,24 @@ static int distance(const char *a, const char *b) {
     return last[n];
 }
 
-static bool same_word(const char *a, const char *b) {   /* press and pressed, center and centre */
-    size_t n = strlen(a), m = strlen(b), less = n < m ? n : m, more = n < m ? m : n;
-    if (!strcmp(a, b)) return true;
-    if (less < 4) return false;
-    if (!strcmp(n < m ? b + more - less : a + more - less, n < m ? a : b)) return true;   /* title and subtitle */
-    return (!strncmp(a, b, less) && more - less <= 3) || (less >= 5 && *a == *b && distance(a, b) == 1);
+/* A slip of the fingers: `a` was typed for b. Nobody mistypes the first letter (zorder isn't border), another digit is another key, and another
+ * last letter is another word: window_closed asks, and window_close does. */
+static bool is_slip(const char *a, const char *b) {
+    size_t n = strlen(a), m = strlen(b);
+    return (n < m || strncmp(a, b, n - 1)) && *a == *b && n >= 5 && m >= 5 && !strpbrk(a, "0123456789") && !strpbrk(b, "0123456789") && distance(a, b) == 1;
 }
 
-/* 0 to 1, and a little more for a better spelling: 0.5 is half of the words. Nobody mistypes the first letter: zorder isn't border. */
+static bool same_word(const char *a, const char *b) {   /* press and pressed, title and subtitle; not wrap and nowrap */
+    size_t n = strlen(a), m = strlen(b), less = n < m ? n : m, more = n < m ? m : n;
+    const char *small = n < m ? a : b, *large = n < m ? b : a;
+    if (!strcmp(a, b)) return true;
+    if (less < 4) return false;
+    if (more - less > 1 && more - less <= 3 && !strcmp(large + more - less, small)) return strncmp(large, "no", 2) && strncmp(large, "un", 2) && strncmp(large, "dis", 3);
+    return (!strncmp(a, b, less) && more - less <= 3) || is_slip(a, b);
+}
+
+/* How alike two names are, from 0 to 1, and a little more for a better spelling. `a` is what was asked for: a word of it that b hasn't got may
+ * be the one that matters (delta_time isn't time), so then the rest has to fit well. */
 static float likeness(const char *a, const char *b) {
     char x[WORDS][WORD], y[WORDS][WORD], p[64], q[64];
     int n = split(a, x), m = split(b, y), common = 0;
@@ -200,7 +97,8 @@ static float likeness(const char *a, const char *b) {
     flat(without_prefix(a), p, sizeof p), flat(without_prefix(b), q, sizeof q);
     size_t longest = strlen(p) > strlen(q) ? strlen(p) : strlen(q);
     float spelling = longest ? 1 - (float)distance(p, q) / (float)longest : 0, in_words = n + m ? 2.0f * (float)common / (float)(n + m) : 0;
-    if (longest >= 4 && *p == *q && spelling >= 0.75f && spelling > in_words) in_words = spelling;
+    if (common < n && in_words < 0.75f) in_words = 0;
+    if (is_slip(p, q)) in_words = 1;
     return in_words ? in_words + spelling * 0.01f : 0;
 }
 
@@ -222,23 +120,45 @@ static bool real(const BareNames *n, const char *note) {
     return true;
 }
 
-const char *bare_alike_meant(const BareStruct *s, const char *field) {
-    char key[64];
-    flat(field, key, sizeof key);
+static const char *if_real(const BareNames *n, const char *note) { return real(n, note) ? note : NULL; }
+
+static const char *joined(const char *a, const char *b) {
+    char all[400];
+    snprintf(all, sizeof all, "%s%s", a, b);
+    return bare_piece(all, all + strlen(all));
+}
+
+static const char *use(const BareName *c) { return c ? joined("use ", c->form) : NULL; }
+
+/* ---- fields ----------------------------------------------------------------- */
+
+static const char *same_field(const BareStruct *s, const char *key, bool slip) {
+    const char *found = NULL;
     for (int i = 0; i < s->count; i++) {   /* fontSize for font_size */
         char own[64];
         flat(s->fields[i].name, own, sizeof own);
-        if (!strcmp(own, key)) return s->fields[i].name;
+        if (slip ? !is_slip(key, own) : strcmp(own, key) != 0) continue;
+        if (found) return NULL;            /* two are as near: which is it? */
+        found = s->fields[i].name;
     }
-    for (size_t i = 0; i < sizeof fields / sizeof fields[0]; i++) {
-        if (!in_list(fields[i].words, key) || (fields[i].kinds && !in_list(fields[i].kinds, s->name))) continue;
-        for (const char *p = fields[i].names; *p; p += strspn(p, " ")) {
-            const char *end = p + strcspn(p, " ");
-            const BareField *f = bare_names_field(s, bare_piece(p, end));
-            if (f) return f->name;   /* the first that this struct has */
-            p = end;
-        }
-    }
+    return found;
+}
+
+const char *bare_alike_field(const BareStruct *s, const char *field) {
+    char key[64];
+    flat(field, key, sizeof key);
+    const char *same = same_field(s, key, false);
+    for (size_t i = 0; !same && i < sizeof fields / sizeof fields[0]; i++)
+        if (in_list(fields[i].kinds, s->name) && in_list(fields[i].words, key) && bare_names_field(s, fields[i].name)) same = fields[i].name;
+    return same ? same : same_field(s, key, true);
+}
+
+const char *bare_alike_field_note(const BareNames *n, const BareStruct *s, const char *field) {
+    char key[64];
+    flat(field, key, sizeof key);
+    if (same_field(s, key, false)) return NULL;
+    for (size_t i = 0; i < sizeof field_notes / sizeof field_notes[0]; i++)
+        if (in_list(field_notes[i].kinds, s->name) && in_list(field_notes[i].words, key)) return if_real(n, field_notes[i].note);
     return NULL;
 }
 
@@ -260,17 +180,117 @@ int bare_alike_fields(const BareStruct *s, const char *field, const char *to[], 
     return count;
 }
 
+/* ---- names ------------------------------------------------------------------- */
+
+typedef enum { FLAT, SAME_WORDS, SLIP } Way;
+
+static bool same_words(const char *a, const char *b) {   /* load_image and image_load */
+    char x[WORDS][WORD], y[WORDS][WORD];
+    int n = split(a, x), m = split(b, y), common = 0;
+    for (int i = 0; n == m && i < n; i++)
+        for (int k = 0; k < m; k++) if (!strcmp(x[i], y[k])) { y[k][0] = 0, common++; break; }
+    return n > 1 && common == n;
+}
+
+/* bare_rgb is BARE_RGB, but BARE_TITLE may be meant as a constant, and bare_title is a call: there it is only alike. */
+static const BareName *same_name(const BareNames *n, const char *name, Way way) {
+    const BareName *found = NULL;
+    char key[64], own[64];
+    flat(name + 5, key, sizeof key);
+    for (int small = 1; small >= 0 && !found; small--)
+        for (int i = 0; i < n->name_count; i++) {
+            const BareName *c = &n->names[i];
+            if (c->internal || capitals(c->name) == (small == 1) || (small && capitals(name)) || (!small && way != FLAT && !capitals(name))) continue;
+            if (!small && !capitals(name) && !strchr(c->form, '(')) continue;   /* bare_end() isn't BARE_END */
+            flat(c->name + 5, own, sizeof own);
+            if (way == FLAT ? strcmp(own, key) != 0 : way == SLIP ? !is_slip(key, own) : !same_words(name, c->name)) continue;
+            if (found) return NULL;
+            found = c;
+        }
+    return found;
+}
+
+static const char *say(const BareNames *n, const char *text) {
+    return strchr(text, ' ') ? if_real(n, text) : use(bare_names_find(n, text));
+}
+
+static bool begins(const char *name, const char *with) { return !strncmp(name, with, strlen(with)); }
+
+/* BARE_ALIGN_RIGHT is BARE_END, and never the anchor BARE_RIGHT. */
+static const char *align_name(const BareNames *n, char w[WORDS][WORD], int count) {
+    char rest[WORDS * WORD] = "";
+    bool sure = false, text = false;
+    for (int i = 0; i < count; i++) {
+        sure = sure || in_list(align_sure, w[i]), text = text || !strcmp(w[i], "text");
+        if (!in_list(align_about, w[i])) strcat(rest, w[i]);
+    }
+    if (!sure) return NULL;
+    for (size_t i = 0; i < sizeof aligns / sizeof aligns[0]; i++)
+        if (in_list(aligns[i].words, rest)) {
+            const char *answer = joined("use ", aligns[i].name);
+            return if_real(n, aligns[i].side && !text ? joined(answer, align_side) : answer);
+        }
+    return if_real(n, align_all);
+}
+
+/* bare_is_hovered, bare_clicked: the answer is in what a call gives back. */
+static const char *answer_name(const BareNames *n, char w[WORDS][WORD], int count) {
+    const char *answer = NULL;
+    for (int i = 0; i < count; i++) {
+        if (in_list(answer_words, w[i])) continue;
+        if (answer || (answer = bare_alike_answer(n, w[i])) == NULL) return NULL;
+    }
+    if (!answer) return NULL;
+    char note[200];
+    snprintf(note, sizeof note, "ask what a call gives back, as in if (%s(...).%s) { ... }",
+             in_list("changed submitted focused", answer) ? "bare_input" : "bare_button", answer);
+    return if_real(n, bare_piece(note, note + strlen(note)));
+}
+
+const char *bare_alike_name(const BareNames *n, const char *name) {
+    char w[WORDS][WORD], key[64];
+    int count = split(name, w);
+    bool constant = capitals(name);
+    const BareName *same = same_name(n, name, FLAT);
+    const char *found = NULL;
+    if (same) return use(same);
+    flat(name + 5, key, sizeof key);
+    for (size_t i = 0; !constant && i < sizeof calls / sizeof calls[0]; i++) if (in_list(calls[i].words, key)) return say(n, calls[i].say);
+    for (size_t i = 0; constant && i < sizeof constants / sizeof constants[0]; i++)
+        if (in_list(constants[i].words, key)) return say(n, constants[i].say);
+    for (int i = 0; i < count; i++) if (in_list(events, w[i])) return if_real(n, event_note);
+    if (constant && (found = align_name(n, w, count)) != NULL) return found;
+    if (only_of(w, count, colour_words, colours)) return if_real(n, colour_note);
+    if ((same = same_name(n, name, SAME_WORDS)) != NULL || (same = same_name(n, name, SLIP)) != NULL) return use(same);
+    if (constant) return NULL;
+    if (only_of(w, count, frame_words, frame_does)) return if_real(n, frame_note);
+    for (size_t i = 0; count == 2 && i < sizeof brackets / sizeof brackets[0]; i++)
+        if ((in_list(bracket_words, w[0]) && in_list(brackets[i].words, w[1])) || (in_list(bracket_words, w[1]) && in_list(brackets[i].words, w[0])))
+            return if_real(n, brackets[i].note);
+    if ((found = answer_name(n, w, count)) != NULL) return found;
+    const char *field = same_field(bare_names_struct(n, "BareBox"), key, false);   /* bare_padding(16) */
+    if (!field || in_list("id x y label style", field)) return NULL;
+    return joined("it is a field: bare_box(.", joined(field, " = ...)"));
+}
+
+static bool of_family(const BareName *c, const char *first) {   /* first: "key" for BARE_KEY_... */
+    char w[WORDS][WORD];
+    return !c->internal && capitals(c->name) && split(c->name, w) && !strcmp(w[0], first);
+}
+
 int bare_alike_names(const BareNames *n, const char *name, const BareName *to[], int cap) {
-    float score[8];
-    int count = 0;
-    char key[64];
-    if (cap > 8) cap = 8;
-    flat(without_prefix(name), key, sizeof key);
-    for (size_t i = 0; !strncmp(name, "bare_", 5) && i < sizeof calls / sizeof calls[0]; i++)
-        if (in_list(calls[i].words, key) && (to[0] = bare_names_find(n, calls[i].name)) != NULL) return 1;
+    float score[16];
+    char w[WORDS][WORD];
+    int count = 0, family = 0, asked = split(name, w);
+    if (cap > 16) cap = 16;
+    for (int i = 0; asked && capitals(name) && i < n->name_count; i++) family += of_family(&n->names[i], w[0]);
     for (int i = 0; i < n->name_count; i++) {
         const BareName *c = &n->names[i];
-        float x = c->internal || strncmp(c->name, name, 5) ? 0 : likeness(name, c->name);
+        bool other = capitals(name) && (family ? !of_family(c, w[0]) : of_family(c, "key") || of_family(c, "edit") || of_family(c, "role") || of_family(c, "max"));
+        /* A document's own calls are for who asks for them. */
+        other = other || strstr(c->name, "_NONE") || (begins(c->name, "bare_doc_") && !strstr(name, "doc")) || (begins(c->name, "bare_edit") && !strstr(name, "edit"));
+        float x = c->internal || other || capitals(c->name) != capitals(name) ? 0 : likeness(name, c->name);
+        if (family && family <= 12 && !other) x += 1;   /* so few that all of them are the choice */
         int at = count;
         if (x < 0.5f) continue;
         while (at && score[at - 1] < x) at--;
@@ -279,50 +299,25 @@ int bare_alike_names(const BareNames *n, const char *name, const BareName *to[],
         for (int k = count - 1; k > at; k--) score[k] = score[k - 1], to[k] = to[k - 1];
         score[at] = x, to[at] = c;
     }
-    /* BARE_FONT_BOLD and BARE_ALIGN_CENTER: a constant of one word, which is the last one asked for, is it. */
-    char asked[WORDS][WORD], own[WORD];
-    int words_asked = split(name, asked);
-    for (int i = 0; i < count && words_asked > 1 && !strncmp(name, "BARE_", 5); i++) {
-        flat(to[i]->name + 5, own, sizeof own);
-        if (strcmp(own, asked[words_asked - 1])) continue;
-        to[0] = to[i];
-        return 1;
-    }
-    while (count && score[count - 1] < score[0] * 0.8f) count--;   /* beside a good one, a poor one only leads astray */
     return count;
 }
 
-const char *bare_alike_field_note(const BareNames *n, const BareStruct *s, const char *field) {
-    char key[64];
-    flat(field, key, sizeof key);
-    for (size_t i = 0; i < sizeof field_notes / sizeof field_notes[0]; i++)
-        if (in_list(field_notes[i].words, key) && (!field_notes[i].kind || !strcmp(field_notes[i].kind, s->name)) &&
-            in_list("BareBox BareTextStyle BareInput", s->name))
-            return real(n, field_notes[i].note) ? field_notes[i].note : NULL;
-    return NULL;
-}
-
-const char *bare_alike_name_note(const BareNames *n, const char *name) {
-    char w[WORDS][WORD];
-    int count = split(name, w);
-    if (!strcmp(name, "bare_font") || !strcmp(name, "bare_set_font")) return real(n, font_note) ? font_note : NULL;
-    for (size_t i = 0; i < sizeof name_notes / sizeof name_notes[0]; i++)
-        for (int k = 0; k < count; k++)
-            if (in_list(name_notes[i].words, w[k])) return real(n, name_notes[i].note) ? name_notes[i].note : NULL;
-    return NULL;
-}
-
-const char *bare_alike_foreign(const BareNames *n, const char *name, bool imgui) {
-    for (size_t i = 0; i < sizeof foreign / sizeof foreign[0]; i++)
-        if (foreign[i].imgui == imgui && in_list(foreign[i].words, name)) return real(n, foreign[i].note) ? foreign[i].note : "";
+const char *bare_alike_foreign(const BareNames *n, const char *name, bool imgui, bool *unsure) {
+    *unsure = false;
+    for (size_t i = 0; i < sizeof foreign / sizeof foreign[0]; i++) {
+        if ((foreign[i].of == IMGUI) != imgui || !in_list(foreign[i].words, name)) continue;
+        *unsure = foreign[i].of == WINDOWS_TOO;
+        return real(n, foreign[i].note) ? foreign[i].note : "";
+    }
     return imgui ? "" : NULL;   /* whatever follows ImGui:: is ImGui's */
 }
+
+/* ---- calls and answers -------------------------------------------------------- */
 
 bool bare_alike_event(const char *field) {
     char key[64];
     flat(field, key, sizeof key);
-    return (key[0] == 'o' && key[1] == 'n' && (field[2] == '_' || isupper((unsigned char)field[2]) || in_list("onclick onchange onpress", key))) ||
-           in_list("callback handler action command func function click", key);
+    return in_list("callback handler action command func function onclick onpress ontap onactivate", key);
 }
 
 bool bare_alike_argument(const char *field) {
@@ -335,7 +330,9 @@ const char *bare_alike_answer(const BareNames *n, const char *word) {
     char key[64], own[64];
     const BareStruct *s = bare_names_struct(n, "BareState");
     flat(word, key, sizeof key);
-    const char *stem = !strncmp(key, "on", 2) ? key + 2 : key;
+    bool on = !strncmp(key, "on", 2);
+    const char *stem = on || !strncmp(key, "is", 2) ? key + 2 : key;
+    if (on && in_list("press tap", stem)) stem = "click";   /* React Native's onPress comes once; .pressed is true as long as it is held */
     for (int i = 0; s && *stem && i < s->count; i++) {
         flat(s->fields[i].name, own, sizeof own);
         size_t m = strlen(stem);

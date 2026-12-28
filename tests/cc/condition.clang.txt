@@ -1,7 +1,7 @@
-condition.c:8:13: error: statement requires expression of scalar type ('BareState' (aka 'struct BareState') invalid)
+condition.c:8:9: error: statement requires expression of scalar type ('BareState' (aka 'struct BareState') invalid)
     8 |         if (bare_button("Save")) saves++;
-      |             ^
+      |         ^   ~~~~~~~~~~~~~~~~~~~
 condition.c:9:19: error: invalid operands to binary expression ('int' and 'BareState' (aka 'struct BareState'))
     9 |         if (saves && bare_input(name, sizeof name, .width = 200)) saves = 0;
-      |                   ^
+      |             ~~~~~ ^  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 2 errors generated.

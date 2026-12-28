@@ -83,11 +83,11 @@ run("${WORK}/build/bin/bare" test build/bin/myapp app.test)
 if(OPTIONS MATCHES "Visual Studio|Xcode" OR CMAKE_VERSION VERSION_LESS 3.25)
     return()
 endif()
-# Built once more first, as if the tool alone were new: that is no reason to compile an app again.
+# Built once more first, as if the tool alone were new: that is no reason to compile an app again. Make always says "Built target myapp".
 file(GLOB tool "${WORK}/build/bin/bare" "${WORK}/build/bin/bare.exe")
 file(TOUCH "${tool}")
 execute_process(COMMAND "${CMAKE_COMMAND}" --build build WORKING_DIRECTORY "${WORK}" OUTPUT_VARIABLE said ERROR_VARIABLE said RESULT_VARIABLE code)
-if(NOT code EQUAL 0 OR said MATCHES "main\\.c|myapp")
+if(NOT code EQUAL 0 OR said MATCHES "(Building C object|Linking C executable) [^\n]*(myapp|main\\.c)")
     message(SEND_ERROR "a new tool compiles the app again:\n${said}")
 endif()
 file(READ "${WORK}/main.c" main)

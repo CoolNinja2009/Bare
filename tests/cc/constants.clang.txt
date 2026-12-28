@@ -1,10 +1,36 @@
-constants.c:6:27: error: use of undeclared identifier 'BARE_FILL'
+constants.c:6:27: error: use of undeclared identifier 'BARE_FILL'; did you mean 'BARE_BOLD'?
     6 |         bare_row(.width = BARE_FILL, .align = BARE_ALIGN_CENTER, .color = BARE_GRAY) { bare_text("Hi"); }
-      |                           ^
-constants.c:6:47: error: use of undeclared identifier 'BARE_ALIGN_CENTER'
+      |                           ^~~~~~~~~
+      |                           BARE_BOLD
+../../include/bare.h:976:60: note: expanded from macro 'bare_row'
+  976 | #define bare_row(...)     BARE__CONTAINER(.dir = BARE_ROW, __VA_ARGS__)
+      |                                                            ^~~~~~~~~~~
+../../include/bare.h:1804:85: note: expanded from macro 'BARE__CONTAINER'
+ 1804 | #define BARE__CONTAINER(...) BARE__CONTAINER_(BARE__CAT(bare__open_, BARE__UNIQUE), __VA_ARGS__)
+      |                                                                                     ^~~~~~~~~~~
+../../include/bare.h:1806:41: note: expanded from macro 'BARE__CONTAINER_'
+ 1806 |     for (int v = bare_open_(&(BareBox){ __VA_ARGS__ }, __FILE__, __LINE__); v; v = bare_close_())
+      |                                         ^~~~~~~~~~~
+../../include/bare.h:398:68: note: 'BARE_BOLD' declared here
+  398 | enum { BARE_REGULAR = 400, BARE_MEDIUM = 500, BARE_SEMIBOLD = 600, BARE_BOLD = 700 };
+      |                                                                    ^
+constants.c:6:47: error: use of undeclared identifier 'BARE_ALIGN_CENTER'; did you mean 'BARE_EDIT_ENTER'?
     6 |         bare_row(.width = BARE_FILL, .align = BARE_ALIGN_CENTER, .color = BARE_GRAY) { bare_text("Hi"); }
-      |                                               ^
+      |                                               ^~~~~~~~~~~~~~~~~
+      |                                               BARE_EDIT_ENTER
+../../include/bare.h:976:60: note: expanded from macro 'bare_row'
+  976 | #define bare_row(...)     BARE__CONTAINER(.dir = BARE_ROW, __VA_ARGS__)
+      |                                                            ^~~~~~~~~~~
+../../include/bare.h:1804:85: note: expanded from macro 'BARE__CONTAINER'
+ 1804 | #define BARE__CONTAINER(...) BARE__CONTAINER_(BARE__CAT(bare__open_, BARE__UNIQUE), __VA_ARGS__)
+      |                                                                                     ^~~~~~~~~~~
+../../include/bare.h:1806:41: note: expanded from macro 'BARE__CONTAINER_'
+ 1806 |     for (int v = bare_open_(&(BareBox){ __VA_ARGS__ }, __FILE__, __LINE__); v; v = bare_close_())
+      |                                         ^~~~~~~~~~~
+../../include/bare.h:1130:5: note: 'BARE_EDIT_ENTER' declared here
+ 1130 |     BARE_EDIT_ENTER,                                /* Enter: submit (single-line) or a new line */
+      |     ^
 constants.c:6:75: error: use of undeclared identifier 'BARE_GRAY'
     6 |         bare_row(.width = BARE_FILL, .align = BARE_ALIGN_CENTER, .color = BARE_GRAY) { bare_text("Hi"); }
-      |                                                                           ^
+      |                                                                           ^~~~~~~~~
 3 errors generated.

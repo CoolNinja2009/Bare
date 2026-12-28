@@ -1,16 +1,16 @@
-input.c:7:40: error: field designator 'focused' does not refer to any field in type 'BareInput'
+input.c:7:40: error: field designator 'focused' does not refer to any field in type 'BareInput' (aka 'struct BareInput')
     7 |         bare_input(name, sizeof name, .focused = true);
-      |                                        ^
-../../include/bare.h:973:44: note: expanded from macro 'bare_box'
-  973 | #define bare_box(...)  bare_box_(&(BareBox){ __VA_ARGS__ }, __FILE__, __LINE__)
-      |                                            ^~~~~~~~~~~
-input.c:8:40: error: field designator 'hint' does not refer to any field in type 'BareInput'
+      |         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~
+../../include/bare.h:1110:81: note: expanded from macro 'bare_input'
+ 1110 | #define bare_input(buf, cap, ...)  bare_input_((buf), (int)(cap), &(BareInput){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                                 ^~~~~~~~~~~
+input.c:8:40: error: field designator 'hint' does not refer to any field in type 'BareInput' (aka 'struct BareInput')
     8 |         bare_input(name, sizeof name, .hint = "Name");
-      |                                        ^
-../../include/bare.h:973:44: note: expanded from macro 'bare_box'
-  973 | #define bare_box(...)  bare_box_(&(BareBox){ __VA_ARGS__ }, __FILE__, __LINE__)
-      |                                            ^~~~~~~~~~~
-input.c:9:33: error: no member named 'click' in 'BareState'
+      |                                       ~^~~~~~~~~~~~~
+../../include/bare.h:1110:81: note: expanded from macro 'bare_input'
+ 1110 | #define bare_input(buf, cap, ...)  bare_input_((buf), (int)(cap), &(BareInput){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                                 ^~~~~~~~~~~
+input.c:9:33: error: no member named 'click' in 'struct BareState'
     9 |         if (bare_button("Save").click) name[0] = 0;
-      |                                 ^
+      |             ~~~~~~~~~~~~~~~~~~~ ^
 3 errors generated.
