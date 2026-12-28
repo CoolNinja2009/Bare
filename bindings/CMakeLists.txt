@@ -66,3 +66,10 @@ endforeach()
 foreach(name ids broken repl form editor two_windows run media)
     bare_python_app(${name})
 endforeach()
+
+if(Python3_Interpreter_FOUND AND TARGET bare_cli AND TARGET widgets AND BARE_TESTABLE)
+    add_test(NAME python_parity WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        COMMAND ${CMAKE_COMMAND} -DBARE=$<TARGET_FILE:bare_cli> -DAPP=$<TARGET_FILE:widgets> -DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/widgets.test
+            "-DOTHER=${Python3_EXECUTABLE};--;${CMAKE_CURRENT_SOURCE_DIR}/python/examples/widgets.py" -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/parity.cmake)
+    set_tests_properties(python_parity PROPERTIES TIMEOUT 120 ENVIRONMENT "${python_env}")
+endif()

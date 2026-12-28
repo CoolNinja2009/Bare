@@ -1,0 +1,17 @@
+# The widgets example in C and in another language: the same elements in the same places, and the same script passes on both.
+#   cmake -DBARE=bare -DAPP=widgets.exe -DSCRIPT=widgets.test "-DOTHER=python.exe;--;widgets.py" -P parity.cmake
+list(POP_FRONT OTHER program)
+foreach(run "c;${APP}" "other;${program};${OTHER}")
+    list(POP_FRONT run name app)
+    execute_process(COMMAND ${BARE} tree ${app} ${run} OUTPUT_VARIABLE ${name} RESULT_VARIABLE failed ERROR_VARIABLE why)
+    if(failed OR NOT ${name})
+        message(FATAL_ERROR "bare tree ${app}: ${failed}\n${why}${${name}}")
+    endif()
+    execute_process(COMMAND ${BARE} test ${app} ${SCRIPT} ${run} OUTPUT_VARIABLE told ERROR_VARIABLE told RESULT_VARIABLE failed)
+    if(failed)
+        message(FATAL_ERROR "bare test ${app}:\n${told}")
+    endif()
+endforeach()
+if(NOT c STREQUAL other)
+    message(FATAL_ERROR "the trees differ\n---- C\n${c}\n---- the other\n${other}")
+endif()

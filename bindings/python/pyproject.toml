@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bare"
+version = "0.1.0"
+description = "Bare, a small native UI framework, for Python"
+readme = "README.md"
+requires-python = ">=3.10"
+
+[tool.setuptools]
+packages = ["bare"]
+
+[tool.setuptools.package-data]
+# The compiled library, copied beside the package before a wheel is made. Git ignores it.
+bare = ["*.dll", "*.so", "*.dylib", "py.typed"]

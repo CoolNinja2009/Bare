@@ -13,3 +13,10 @@ __pycache__/
 
 # reel: the reference video and recordings with its soundtrack (not ours to publish)
 examples/reel/
+
+# the compiled library inside a language's package, and what packaging leaves
+bindings/python/bare/*.dll
+bindings/python/bare/*.so
+bindings/python/bare/*.dylib
+bindings/python/build/
+*.egg-info/

@@ -1,0 +1,15 @@
+# examples/widgets.c in any language does this.
+click checkbox "Night mode"
+click list-item "Kitchen"
+click slider "Volume"
+expect text "50%"
+click button "Save"
+expect text "Saved 1 time."
+click button "Save"
+expect text "Saved 2 times."
+expect checkbox "Night mode" checked
+click button "Reset"
+expect text "40%"
+expect checkbox "Night mode" unchecked
+click checkbox "Dark theme"
+expect checkbox "Dark theme" unchecked

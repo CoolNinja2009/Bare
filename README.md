@@ -162,6 +162,7 @@ second launch on, Bare shows the app's last frame ~50 ms after launch while the 
 live UI without a flash. These were timed by screen grabs; the benchmark's startup run hasn't been redone yet.
 
 - How to use it: [docs/GUIDE.md](docs/GUIDE.md)
+- From Python: [bindings/python](bindings/python/README.md). C++, Rust and Go come next.
 - How it works: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ## Build (Windows)
