@@ -1,346 +1,236 @@
 """STOP: if you write or change the guide for agents, don't read this file, and don't read what a model made of these tasks.
 
 They are held back for one measurement, of the finished guide: `python tests/models/apps.py --held-back`. It is worth something only as
-long as nobody who shapes the guide knows what is asked here. For everything before that there is open_tasks.py.
+long as nobody who shapes the guide knows what is asked here. For everything before that there are open_tasks.py and used_tasks.py.
 
-What to say beside the number: the guide's writer hadn't seen these tasks. Whoever repaired it knew their subjects from the plan, but not
-their texts and scripts. The guide's clock is close to the countdown. For a cleaner number, somebody else has to write six new tasks.
+These six are of 2026-12-28. They took the place of those that are in used_tasks.py now, and are about as hard: as long a description, as many
+checks, as long a solution. Who wrote them had read the guide, and wrote no word of it. Whoever maintains it was told their numbers only.
+Once they are measured they are used up too: move them, and let somebody else write new ones.
 
 TASKS: (name, text, script, solutions, broken), as open_tasks.py describes them."""
 
 TASKS = [
-("tip", """A tip calculator. There is a text field, empty at the start, for an amount that can have decimals. "Bill" is the field's own
-label, the name that a screen reader says for it. A slider goes from 0 to 30 percent and starts at 10. "Tip" is the slider's own label, the
-name that a screen reader says for it. A text shows the slider's value as a whole number, "Tip: 10%" at the start. Another text shows the
-bill with the tip added to it, with two decimals, "Total: 0.00" at the start. For a bill of 80 and a tip of 10 percent it is "Total: 88.00".
-Both texts follow at once when something is typed or the slider moves. The total uses the whole percentage that is shown. An empty field
-counts as 0.""",
-"""expect text "Tip: 10%"
-expect text "Total: 0.00"
-type "80" in edit "Bill"
-expect text "Total: 88.00"
-click slider "Tip"
-expect text "Tip: 15%"
-expect text "Total: 92.00"
-click edit "Bill"
-key shortcut+a
-type "19.99"
-expect text "Total: 22.99"
-expect text "Tip: 15%"
-key shortcut+a
-key delete
-expect text "Total: 0.00"
+("account", """A small bank account. A text shows the money in it, "Balance: 100" at the start. There is a text field, empty at the start, for
+a whole number. "Amount" is the field's own label, the name that a screen reader says for it. There are two buttons, "Deposit" and "Withdraw",
+and neither is ever disabled. "Deposit" adds the number in the field to the balance, "Withdraw" takes it away.
+If more is asked for than there is, "Withdraw" changes nothing, and the text "Not enough money" appears. It is gone after the next deposit
+or withdrawal that works. All of the money can be taken out.
+Each one that works empties the field. One that doesn't work leaves the number there. With an empty field neither button
+does anything. Another text counts those that worked, "Movements: 0" at the start.""",
+"""expect text "Balance: 100"
+expect text "Movements: 0"
+expect text "Not enough money" absent
+type "50" in edit "Amount"
+click button "Deposit"
+expect text "Balance: 150"
+expect text "Movements: 1"
+expect edit "Amount" value ""
+type "200" in edit "Amount"
+click button "Withdraw"
+expect text "Not enough money"
+expect text "Balance: 150"
+expect text "Movements: 1"
+expect edit "Amount" value "200"
+click button "Deposit"
+expect text "Balance: 350"
+expect text "Not enough money" gone
+type "350" in edit "Amount"
+click button "Withdraw"
+expect text "Balance: 0"
+expect text "Movements: 3"
+click button "Deposit"
+expect text "Movements: 3"
+type "1" in edit "Amount"
+click button "Withdraw"
+expect text "Not enough money"
+expect text "Balance: 0"
 """,
 [r'''#include "bare.h"
 #include <stdlib.h>
 
 int main(void) {
-    char bill[32] = "";
-    int tip = 10;
+    char amount[16] = "";
+    int balance = 100, movements = 0;
+    bool refused = false;
 
-    bare_window(420, 300, "Tip");
+    bare_window(420, 300, "Account");
     while (bare_frame()) {
         bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 16) {
-            bare_input(bill, sizeof bill, .label = "Bill", .width = 200);
-            bare_slider(&tip, 0, 30, .label = "Tip", .width = 300);
-            bare_text(bare_fmt("Tip: %d%%", tip));
-            bare_text(bare_fmt("Total: %.2f", atof(bill) * (100 + tip) / 100));
+            bare_text(bare_fmt("Balance: %d", balance), .size = 24);
+            bare_input(amount, sizeof amount, .label = "Amount", .width = 160);
+            int change = 0;
+            if (bare_button("Deposit").clicked) change = atoi(amount);
+            if (bare_button("Withdraw").clicked) change = -atoi(amount);
+            if (change) {
+                refused = balance + change < 0;
+                if (!refused) {
+                    balance += change;
+                    movements++;
+                    amount[0] = 0;
+                }
+            }
+            if (refused) bare_text("Not enough money");
+            bare_text(bare_fmt("Movements: %d", movements));
         }
     }
     bare_quit();
     return 0;
 }
 ''', r'''#include "bare.h"
-#include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
+#include <string.h>
+
+typedef struct { long money; int moves; char error[32]; } Account;
+static Account account = { 100, 0, "" };
+static char field[32];
+
+static void worked(void) {
+    account.moves++;
+    account.error[0] = 0;
+    memset(field, 0, sizeof field);
+}
 
 int main(void) {
-    static char bill[32];
-    float tip = 10;
-
-    bare_window(700, 500, "Restaurant");
+    bare_window(700, 260, "My bank");
     while (bare_frame()) {
-        float percent = roundf(tip);
-        char total[64];
-        snprintf(total, sizeof total, "Total: %.2f", strtod(bill, NULL) * (1 + percent / 100));
-        bare_row(.width = BARE_GROW, .height = BARE_GROW, .justify = BARE_CENTER, .align = BARE_CENTER, .gap = 30) {
-            bare_column(.gap = 8) {
-                bare_text(total, .size = 30, .weight = BARE_BOLD);
-                bare_textf("Tip: %.0f%%", percent);
+        const BareTheme *t = bare_theme();
+        long n;
+        bool number = sscanf(field, "%ld", &n) == 1;
+        bare_row(.width = BARE_GROW, .height = BARE_GROW, .padding = 30, .gap = 30, .align = BARE_CENTER) {
+            bare_column(.style = &t->card, .gap = 8, .width = 260) {
+                bare_text("My bank", .style = &t->heading);
+                bare_textf("Balance: %ld", account.money);
+                bare_textf("Movements: %d", account.moves);
+                bare_text(account.error);
             }
-            bare_column(.gap = 8) {
-                bare_slider(&tip, 0, 30, .label = "Tip", .width = 211);
-                bare_input(bill, sizeof bill, .placeholder = "Bill", .width = 211);
+            bare_column(.gap = 8, .width = BARE_GROW) {
+                bare_input(field, sizeof field, .placeholder = "Amount", .width = BARE_GROW);
+                bare_row(.gap = 8) {
+                    if (bare_button("Withdraw").clicked && number) {
+                        if (n > account.money) strcpy(account.error, "Not enough money");
+                        else { account.money -= n; worked(); }
+                    }
+                    if (bare_button("Deposit", .style = &t->primary).clicked && number) { account.money += n; worked(); }
+                }
             }
         }
     }
     bare_quit();
     return 0;
 }
-'''],
-[("the total leaves the tip out", ("atof(bill) * (100 + tip) / 100", "atof(bill)")),
- ("decimals are lost", ("atof(bill)", "atoi(bill)"), ("(100 + tip) / 100", "(100 + tip) / 100.0")),
- ("tip / 100 is 0", ("(100 + tip) / 100", "(1 + tip / 100)")),
- ("the slider starts over in every frame",
-  ("    int tip = 10;\n", ""), ("    while (bare_frame()) {\n", "    while (bare_frame()) {\n        int tip = 10;\n"))]),
-
-("quiz", """A quiz with three questions, one after the other. Each is a text, with three buttons to answer it:
-first "What is 2 + 3?" with "4", "5" and "6". "5" is right;
-then "What is the capital of France?" with "Rome", "Madrid" and "Paris". "Paris" is right;
-last "How many legs does a spider have?" with "8", "10" and "12". "8" is right.
-At the start only the first question and its buttons are there. A click on any answer, right or wrong, puts the next question and its
-buttons in place of the old ones. After the third answer no question is there any more. A text says how many answers were right,
-such as "Score: 2 of 3", and there is a button "Again".
-"Again" starts the quiz over: the first question is back, the score is gone, and the counting begins at 0.""",
-"""expect text "What is 2 + 3?"
-expect text "What is the capital of France?" absent
-expect button "Again" absent
-click button "5"
-expect text "What is the capital of France?"
-expect text "What is 2 + 3?" gone
-click button "Rome"
-expect text "How many legs does a spider have?"
-expect text "What is the capital of France?" gone
-click button "8"
-expect text "Score: 2 of 3"
-expect text "How many legs does a spider have?" gone
-click button "Again"
-expect text "What is 2 + 3?"
-expect text "Score: 2 of 3" gone
-click button "4"
-expect text "What is the capital of France?"
-click button "Paris"
-expect text "How many legs does a spider have?"
-click button "12"
-expect text "Score: 1 of 3"
-click button "Again"
-expect text "What is 2 + 3?"
-click button "5"
-click button "Paris"
-click button "8"
-expect text "Score: 3 of 3"
-""",
-[r'''#include "bare.h"
-
-typedef struct { const char *question, *answers[3]; int right; } Question;
-
-static const Question questions[3] = {
-    { "What is 2 + 3?", { "4", "5", "6" }, 1 },
-    { "What is the capital of France?", { "Rome", "Madrid", "Paris" }, 2 },
-    { "How many legs does a spider have?", { "8", "10", "12" }, 0 },
-};
+''', r'''#include "bare.h"
+#include <stdlib.h>
+#include <string.h>
 
 int main(void) {
-    int at = 0, score = 0;
+    static int history[1000];
+    static char amount[20];
+    int count = 0;
+    bool poor = false;
 
-    bare_window(420, 300, "Quiz");
+    bare_window(500, 500, "Bank");
+    bare_continuous(true);
     while (bare_frame()) {
-        bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 16) {
-            if (at < 3) {
-                const Question *q = &questions[at];
-                bare_text(q->question);
-                for (int i = 0; i < 3; i++) {
-                    if (bare_button(q->answers[i]).clicked) {
-                        if (i == q->right) score++;
-                        at++;
+        int balance = 100;
+        for (int i = 0; i < count; i++) balance += history[i];
+        bare_stack(.width = BARE_GROW, .height = BARE_GROW) {
+            bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 8) {
+                bare_row(.gap = 8, .align = BARE_CENTER) {
+                    bare_text("Amount");
+                    bare_input(amount, sizeof amount, .label = "Amount", .width = 120);
+                    BareState in = bare_button("Deposit"), out = bare_button("Withdraw");
+                    int n = (int)strtol(amount, NULL, 10);
+                    if ((in.clicked || out.clicked) && strlen(amount) > 0 && count < 1000) {
+                        poor = out.clicked && n > balance;
+                        if (!poor) {
+                            history[count++] = in.clicked ? n : -n;
+                            strcpy(amount, "");
+                        }
                     }
                 }
-            } else {
-                bare_text(bare_fmt("Score: %d of 3", score));
-                if (bare_button("Again").clicked) { at = 0; score = 0; }
+                bare_text(bare_fmt("Balance: %d", balance));
+                bare_text(bare_fmt("Movements: %d", count));
+                for (int i = 0; i < count; i++) bare_text(bare_fmt("%+d", history[i]), .size = 12);
             }
-        }
-    }
-    bare_quit();
-    return 0;
-}
-''', r'''#include "bare.h"
-
-static int step, right;
-
-static void ask(const char *question, const char *good, const char *bad, const char *worse) {
-    bare_text(question, .size = 22);
-    bare_row(.gap = 10) {
-        bool a = bare_button(good).clicked, b = bare_button(bad).clicked, c = bare_button(worse).clicked;
-        if (a) right++;
-        if (a || b || c) step++;
-    }
-}
-
-int main(void) {
-    bare_window(800, 300, "Three questions");
-    while (bare_frame()) {
-        bare_column(.width = BARE_GROW, .padding = 40, .gap = 20, .align = BARE_CENTER) {
-            bare_text("Quiz", .size = 32, .weight = BARE_BOLD);
-            switch (step) {
-            case 0: ask("What is 2 + 3?", "5", "6", "4"); break;
-            case 1: ask("What is the capital of France?", "Paris", "Rome", "Madrid"); break;
-            case 2: ask("How many legs does a spider have?", "8", "12", "10"); break;
-            default:
-                if (bare_button("Again").clicked) step = right = 0;
-                else bare_text(bare_fmt("Score: %d of 3", right));
-            }
+            if (poor)
+                bare_column(.position = BARE_ABSOLUTE, .anchor = BARE_BOTTOM, .y = -20, .style = &bare_theme()->card) bare_text("Not enough money");
         }
     }
     bare_quit();
     return 0;
 }
 '''],
-[("the score stays after Again", ("at = 0; score = 0;", "at = 0;")),
- ("every answer counts", ("if (i == q->right) score++;", "score++;")),
- ("a wrong answer doesn't go on", ("                        if (i == q->right) score++;\n                        at++;\n",
-                                    "                        if (i == q->right) { score++; at++; }\n")),
- ("it starts over in every frame",
-  ("    int at = 0, score = 0;\n", ""), ("    while (bare_frame()) {\n", "    while (bare_frame()) {\n        int at = 0, score = 0;\n"))]),
+[("the message stays after a deposit", ("refused = balance + change < 0;", "if (balance + change < 0) refused = true;"),
+  ("if (!refused) {", "if (balance + change >= 0) {")),
+ ("the last of the money can't be taken out", ("balance + change < 0", "balance + change <= 0")),
+ ("the balance goes below 0", ("if (!refused) {", "{")),
+ ("a click counts, whether it works or not", ("                    movements++;\n", ""), ("            if (change) {\n", "            if (change) {\n                movements++;\n")),
+ ("the field is emptied each time", ("                    amount[0] = 0;\n", ""),
+  ("                refused = balance", "                amount[0] = 0;\n                refused = balance")),
+ ("an empty field counts as a deposit of 0", ("int change = 0;", "int change = 0; bool clicked = false;"),
+  ('"Deposit").clicked) change', '"Deposit").clicked) clicked = true, change'), ("if (change) {", "if (clicked || change) {")),
+ ("the balance starts over in every frame", ("int balance = 100, movements = 0;", "int movements = 0;"),
+  ("    while (bare_frame()) {\n", "    while (bare_frame()) {\n        int balance = 100;\n"))]),
 
-("shopping", """A shopping list with a total. There are three items: Milk costs 2, Bread costs 3 and Cheese costs 7.
-Each item has a text with its name and how many of it are wanted, "Milk: 0", "Bread: 0" and "Cheese: 0" at the start.
-Each has two buttons, one that makes the number one higher and one that makes it one lower. For Milk they are called "+ Milk" and "- Milk",
-for Bread "+ Bread" and "- Bread", for Cheese "+ Cheese" and "- Cheese". A number never goes below 0,
-and no button is ever disabled.
-A text shows the price of everything together, "Total: 0" at the start. With two of Milk and one of Cheese it is "Total: 11".""",
-"""expect text "Milk: 0"
-expect text "Bread: 0"
-expect text "Cheese: 0"
-expect text "Total: 0"
-click button "+ Milk"
-click button "+ Milk"
-expect text "Milk: 2"
-expect text "Bread: 0"
-expect text "Total: 4"
-click button "+ Cheese"
-expect text "Cheese: 1"
-expect text "Milk: 2"
-expect text "Total: 11"
-click button "+ Bread"
-expect text "Bread: 1"
-expect text "Total: 14"
-click button "- Milk"
-expect text "Milk: 1"
-expect text "Cheese: 1"
-expect text "Total: 12"
-click button "- Bread"
-click button "- Bread"
-expect text "Bread: 0"
-expect text "Total: 9"
-click button "+ Bread"
-expect text "Bread: 1"
-expect text "Total: 12"
-""",
-[r'''#include "bare.h"
-
-typedef struct { const char *name; int price, count; } Item;
-
-int main(void) {
-    Item items[3] = { { "Milk", 2, 0 }, { "Bread", 3, 0 }, { "Cheese", 7, 0 } };
-
-    bare_window(480, 300, "Shopping");
-    while (bare_frame()) {
-        int total = 0;
-        bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 16) {
-            for (int i = 0; i < 3; i++) {
-                Item *item = &items[i];
-                bare_row(.id = BARE_IDI("item", i), .gap = 8, .align = BARE_CENTER) {
-                    if (bare_button(bare_fmt("- %s", item->name)).clicked && item->count > 0) item->count--;
-                    if (bare_button(bare_fmt("+ %s", item->name)).clicked) item->count++;
-                    bare_text(bare_fmt("%s: %d", item->name, item->count));
-                }
-                total += item->count * item->price;
-            }
-            bare_text(bare_fmt("Total: %d", total));
-        }
-    }
-    bare_quit();
-    return 0;
-}
-''', r'''#include "bare.h"
-
-static int milk, bread, cheese;
-
-static void item(const char *name, int price, int *n) {
-    bare_column(.padding = 14, .gap = 8, .radius = 10, .color = BARE_RGB(48, 52, 66)) {
-        bare_textf("%s: %d", name, *n);
-        bare_text(bare_fmt("%d each", price), .size = 12);
-        if (bare_button(bare_fmt("+ %s", name)).clicked) ++*n;
-        if (bare_button(bare_fmt("- %s", name)).clicked && *n) --*n;
-    }
-}
-
-int main(void) {
-    bare_window(800, 600, "Shop");
-    while (bare_frame()) {
-        bare_column(.padding = 20, .gap = 20) {
-            bare_text("Shopping list", .size = 28);
-            bare_textf("Total: %d", 2 * milk + 3 * bread + 7 * cheese);
-            bare_row(.gap = 12) {
-                item("Milk", 2, &milk);
-                item("Bread", 3, &bread);
-                item("Cheese", 7, &cheese);
-            }
-        }
-    }
-    bare_quit();
-    return 0;
-}
-'''],
-[("the total counts pieces, not prices", ("item->count * item->price", "item->count")),
- ("the total only grows", ("        int total = 0;\n", ""), ("    bare_window(480", "    int total = 0;\n    bare_window(480"),
-  ("                total += item->count * item->price;\n", ""), ("clicked) item->count++;", "clicked) { item->count++; total += item->price; }")),
- ("a number goes below 0", (" && item->count > 0", ""))]),
-
-("notes", """Notes with an Undo. There is a text field, empty at the start, and the buttons "Add" and "Undo". "Note" is the field's own
-label, the name that a screen reader says for it.
-A click on "Add" puts what is in the field into a list of notes below, as a text of its own, and empties the field. If the field is empty,
-"Add" does nothing.
-A click on "Undo" takes the note that was added last out of the list. Several clicks take out several notes, the newest first.
-While there is no note in the list, as at the start, "Undo" is disabled. "Add" is never disabled.""",
-"""expect button "Undo" disabled
-type "Buy milk" in edit "Note"
-expect button "Undo" disabled
-click button "Add"
-expect text "Buy milk"
-expect edit "Note" value ""
-expect button "Undo" enabled
-click button "Add"
-type "Call Ada" in edit "Note"
-click button "Add"
-expect text "Call Ada"
-expect text "Buy milk"
-expect edit "Note" value ""
-click button "Undo"
-expect text "Call Ada" gone
-expect text "Buy milk"
-expect button "Undo" enabled
-type "Water the plants" in edit "Note"
-click button "Add"
-expect text "Water the plants"
-click button "Undo"
-expect text "Water the plants" gone
-click button "Undo"
-expect text "Buy milk" gone
-expect button "Undo" disabled
+("door", """A door that opens with a PIN. The right PIN is 2580. At the start the texts "Locked" and "Tries left: 3" are there, and an empty
+text field and a button "Unlock". "PIN" is the field's own label, the name that a screen reader says for it.
+A click on "Unlock" tries what is in the field, and always empties the field. After a wrong PIN one try less is left. After the right one,
+the text "Open" and a button "Lock" are there instead of "Locked", the field and "Unlock".
+"Lock" locks the door again: everything is as it was at the start, with three tries.
+After the third wrong PIN in a row the text "Blocked" is there instead of "Locked", and the field and "Unlock" are gone for good.""",
+"""expect text "Locked"
+expect text "Tries left: 3"
+expect text "Open" absent
+expect button "Lock" absent
+type "1111" in edit "PIN"
+click button "Unlock"
+expect text "Tries left: 2"
+expect text "Locked"
+type "2580" in edit "PIN"
+click button "Unlock"
+expect text "Open"
+expect text "Locked" gone
+expect button "Unlock" gone
+click button "Lock"
+expect text "Locked"
+expect text "Tries left: 3"
+expect text "Open" gone
+type "2581" in edit "PIN"
+click button "Unlock"
+expect text "Tries left: 2"
+type "0" in edit "PIN"
+click button "Unlock"
+expect text "Tries left: 1"
+expect text "Blocked" absent
+type "8520" in edit "PIN"
+click button "Unlock"
+expect text "Blocked"
+expect text "Locked" gone
+expect button "Unlock" gone
 """,
 [r'''#include "bare.h"
 #include <string.h>
 
 int main(void) {
-    static char notes[50][64];
-    char note[64] = "";
-    int count = 0;
+    char pin[16] = "";
+    int tries = 3;
+    bool open = false;
 
-    bare_window(420, 500, "Notes");
+    bare_window(420, 300, "Door");
     while (bare_frame()) {
-        bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 12) {
-            bare_input(note, sizeof note, .label = "Note", .width = 300);
-            bare_row(.gap = 8) {
-                if (bare_button("Add").clicked && note[0] && count < 50) {
-                    strcpy(notes[count++], note);
-                    note[0] = 0;
+        bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 16) {
+            bare_text(open ? "Open" : tries > 0 ? "Locked" : "Blocked", .size = 24);
+            if (open) {
+                if (bare_button("Lock").clicked) open = false;
+            } else if (tries > 0) {
+                bare_text(bare_fmt("Tries left: %d", tries));
+                bare_input(pin, sizeof pin, .label = "PIN", .width = 120);
+                if (bare_button("Unlock").clicked) {
+                    open = strcmp(pin, "2580") == 0;
+                    tries = open ? 3 : tries - 1;
+                    pin[0] = 0;
                 }
-                if (bare_button("Undo", .disabled = count == 0).clicked) count--;
             }
-            for (int i = 0; i < count; i++) bare_text(notes[i]);
         }
     }
     bare_quit();
@@ -348,128 +238,377 @@ int main(void) {
 }
 ''', r'''#include "bare.h"
 #include <stdlib.h>
+
+typedef enum { LOCKED, OPEN, BLOCKED } Door;
+static Door door = LOCKED;
+static int wrong;
+static char code[5];
+
+static void locked(void) {
+    bare_text("Locked", .weight = BARE_BOLD);
+    bool go = bare_button("Unlock", .style = &bare_theme()->primary).clicked;
+    bare_input(code, sizeof code, .placeholder = "PIN", .password = true, .width = 200);
+    bare_text(bare_fmt("Tries left: %d", 3 - wrong));
+    if (!go) return;
+    if (atoi(code) == 2580) door = OPEN;
+    else if (++wrong == 3) door = BLOCKED;
+    code[0] = '\0';
+}
+
+int main(void) {
+    bare_window(600, 400, "Front door");
+    while (bare_frame()) {
+        bare_row(.width = BARE_GROW, .height = BARE_GROW, .justify = BARE_CENTER, .align = BARE_CENTER) {
+            bare_column(.style = &bare_theme()->card, .gap = 10, .align = BARE_CENTER) {
+                bare_text("Front door", .size = 28);
+                switch (door) {
+                case LOCKED: locked(); break;
+                case OPEN:
+                    bare_text("Open");
+                    if (bare_button("Lock").clicked) { door = LOCKED; wrong = 0; }
+                    break;
+                case BLOCKED: bare_text("Blocked"); bare_text("Call the owner."); break;
+                }
+            }
+        }
+    }
+    bare_quit();
+    return 0;
+}
+''', r'''#include "bare.h"
+#include <stdio.h>
 #include <string.h>
 
-typedef struct Note { struct Note *older; char text[100]; } Note;
-static Note *newest;
+int main(void) {
+    bool open = false;
+    int left = 3;
+    char pin[64] = "", state[16] = "Locked", tries[32] = "Tries left: 3";
 
-static void show(const Note *n) {
-    if (!n) return;
-    show(n->older);
-    bare_row(.padding = 10, .radius = 8, .color = BARE_RGB(60, 58, 40)) bare_text(n->text);
+    bare_window(500, 360, "Door");
+    while (bare_frame()) {
+        bool ask = !open && left > 0;
+        bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 12) {
+            bare_text(state, .size = 30);
+            bare_text(tries);
+            if (open && bare_button("Lock").clicked) {
+                open = false;
+                strcpy(state, "Locked");
+            }
+        }
+        if (ask) {      /* a panel in front, over most of the window */
+            bare_column(.position = BARE_ABSOLUTE, .anchor = BARE_BOTTOM, .style = &bare_theme()->card, .width = BARE_GROW, .height = 240, .gap = 12) {
+                bare_text("Enter the PIN");
+                bare_row(.gap = 8, .width = BARE_GROW) {
+                    bare_input(pin, sizeof pin, .label = "PIN", .width = BARE_GROW);
+                    if (bare_button("Unlock").clicked) {
+                        if (!strcmp(pin, "2580")) {
+                            open = true;
+                            left = 3;
+                            strcpy(state, "Open");
+                        } else if (--left == 0) strcpy(state, "Blocked");
+                        snprintf(tries, sizeof tries, "Tries left: %d", left);
+                        pin[0] = 0;
+                    }
+                }
+            }
+        }
+    }
+    bare_quit();
+    return 0;
 }
+'''],
+[("the tries aren't given back", ("tries = open ? 3 : tries - 1;", "if (!open) tries--;")),
+ ("the field isn't emptied", ("                    pin[0] = 0;\n", "")),
+ ("a right PIN uses up a try", ("tries = open ? 3 : tries - 1;", "tries--;")),
+ ("any PIN opens it", ('strcmp(pin, "2580") == 0', 'strcmp(pin, "2580")')),
+ ("it is never blocked", ('tries > 0 ? "Locked" : "Blocked"', '"Locked"'), ("else if (tries > 0) {", "else {")),
+ ("it is blocked one try too early", ('tries > 0 ? "Locked"', 'tries > 1 ? "Locked"'), ("else if (tries > 0) {", "else if (tries > 1) {")),
+ ("the field stays when it is blocked", ("else if (tries > 0) {", "else {"))]),
+
+("message", """Messages that can be called back. There is a text field, empty at the start, and a button "Send". "Message" is the field's own
+label, the name that a screen reader says for it.
+A click on "Send" empties the field, but the message goes out only eight seconds later, without the mouse or the keyboard being touched. Until
+then a text says what is on its way, such as "Sending: Hello", a button "Cancel" is there, and "Send" is disabled.
+Then that text and "Cancel" are gone, "Send" is enabled again, and a text says "Sent: Hello". Each message that went out has such a text, one
+below the other, and all of them stay.
+"Cancel" takes the text and itself away and puts the message back into the field. It isn't sent, unless "Send" is clicked again. That takes
+the full eight seconds again.""",
+# A clock may be a second or two off: 5 seconds after the click the message has to be on its way, after 10 it has to be there.
+# There is no wait before "Sent: Bye", as that would draw a frame. `expect` draws one after 5 seconds, which is too early for the message, and
+# none after that: so there the app has to wake by itself
+("""expect button "Cancel" absent
+type "Hello" in edit "Message"
+click button "Send"
+expect text "Sending: Hello"
+expect button "Send" disabled
+wait 4
+click button "Cancel"
+expect text "Sending: Hello" gone
+expect button "Cancel" gone
+expect edit "Message" value "Hello"
+wait 10
+expect text "Sent: Hello" absent
+click button "Send"
+wait 5
+expect text "Sending: Hello"
+expect text "Sent: Hello"
+expect text "Sending: Hello" gone
+expect edit "Message" value ""
+expect button "Send" enabled
+type "Bye" in edit "Message"
+click button "Send"
+expect text "Sending: Bye"
+expect text "Sent: Bye" absent
+expect text "Sent: Bye"
+expect text "Sent: Hello"
+""", """expect button "Cancel" absent
+type "Hello" in edit "Message"
+click button "Send"
+click button "Cancel"
+expect text "Sending: Hello" gone
+expect button "Cancel" gone
+expect edit "Message" value "Hello"
+wait 10
+expect text "Sent: Hello" absent
+click button "Send"
+expect text "Sending: Hello"
+expect text "Sent: Hello"
+expect text "Sending: Hello" gone
+expect edit "Message" value ""
+expect button "Send" enabled
+type "Bye" in edit "Message"
+click button "Send"
+expect text "Sending: Bye"
+wait 5
+expect text "Sent: Bye"
+expect text "Sent: Hello"
+"""),
+[r'''#include "bare.h"
+#include <string.h>
+
+int main(void) {
+    static char sent[50][64];
+    char message[64] = "", waiting[64] = "";
+    int count = 0, left = 0;
+
+    bare_window(420, 500, "Messages");
+    while (bare_frame()) {
+        if (left > 0 && bare_every(1) && --left == 0 && count < 50) strcpy(sent[count++], waiting);
+        bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 12) {
+            bare_input(message, sizeof message, .label = "Message", .width = 300);
+            if (bare_button("Send", .disabled = left > 0).clicked && message[0]) {
+                strcpy(waiting, message);
+                message[0] = 0;
+                left = 8;
+            }
+            if (left > 0) {
+                bare_text(bare_fmt("Sending: %s", waiting));
+                if (bare_button("Cancel").clicked) {
+                    strcpy(message, waiting);
+                    left = 0;
+                }
+            }
+            for (int i = 0; i < count; i++) bare_text(bare_fmt("Sent: %s", sent[i]));
+        }
+    }
+    bare_quit();
+    return 0;
+}
+''', r'''#include "bare.h"
+#include <stdio.h>
+#include <string.h>
+
+typedef struct { char text[100]; double due; bool sent; } Message;
+static Message all[100];
+static int count;
 
 int main(void) {
     static char draft[100];
-    bare_window(700, 600, "My notes");
+    bare_window(640, 480, "Chat");
     while (bare_frame()) {
-        bare_row(.width = BARE_GROW, .height = BARE_GROW, .padding = 20, .gap = 20) {
-            bare_column(.gap = 10) {
-                bare_text("My notes", .size = 24);
-                bool enter = bare_input(draft, sizeof draft, .placeholder = "Note", .width = 220).submitted;
-                if ((bare_button("Add").clicked || enter) && draft[0]) {
-                    Note *n = malloc(sizeof *n);
-                    if (n) {
-                        strcpy(n->text, draft);
-                        n->older = newest;
-                        newest = n;
-                        memset(draft, 0, sizeof draft);
+        Message *last = count ? &all[count - 1] : NULL;
+        if (last && !last->sent) {
+            float left = (float)(last->due - bare_time());
+            if (left <= 0) last->sent = true;
+            else bare_wake_in(left);
+        }
+        bool busy = last && !last->sent;
+        bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 20, .gap = 10) {
+            bare_column(.id = BARE_ID("all"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .gap = 6) {
+                for (int i = 0; i < count; i++)
+                    bare_row(.id = BARE_IDI("message", i), .style = &bare_theme()->card, .gap = 12, .align = BARE_CENTER) {
+                        bare_textf("%s: %s", all[i].sent ? "Sent" : "Sending", all[i].text);
+                        if (!all[i].sent && bare_button("Cancel").clicked) {
+                            snprintf(draft, sizeof draft, "%s", all[i].text);
+                            count--;
+                        }
                     }
-                }
-                if (bare_button("Undo", .disabled = !newest).clicked) {
-                    Note *n = newest;
-                    newest = n->older;
-                    free(n);
+            }
+            bare_row(.width = BARE_GROW, .gap = 8) {
+                bare_input(draft, sizeof draft, .placeholder = "Message", .width = BARE_GROW);
+                if (bare_button("Send", .disabled = busy, .style = &bare_theme()->primary).clicked && count < 100) {
+                    all[count].sent = false;
+                    all[count].due = bare_time() + 8;
+                    snprintf(all[count++].text, sizeof draft, "%s", draft);
+                    draft[0] = 0;
                 }
             }
-            bare_column(.id = BARE_ID("notes"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .gap = 6) show(newest);
+        }
+    }
+    bare_quit();
+    return 0;
+}
+''', r'''#include "bare.h"
+#include <string.h>
+
+int main(void) {
+    static char lines[40][80];
+    char text[64] = "", going[64] = "";
+    bool sending = false;
+    float time = 0;
+    int n = 0;
+
+    bare_window(560, 420, "Post");
+    while (bare_frame()) {
+        bare_continuous(sending);
+        if (sending) time += bare_dt();
+        if (sending && time >= 8) {
+            sending = false;
+            strcpy(lines[n], "Sent: ");
+            strcat(lines[n++], going);
+        }
+        bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 10) {
+            bare_input(text, sizeof text, .label = "Message", .width = BARE_GROW);
+            BareState send = bare_button("Send", .disabled = sending);
+            if (send.clicked) {
+                strcpy(going, text);
+                memset(text, 0, sizeof text);
+                sending = true, time = 0;
+            }
+            for (int i = n - 1; i >= 0; i--) bare_text(lines[i]);
+        }
+        if (sending) {
+            bare_box(.position = BARE_ABSOLUTE, .width = BARE_GROW, .height = BARE_GROW, .color = BARE_RGBA(0, 0, 0, 150));
+            bare_column(.position = BARE_ABSOLUTE, .anchor = BARE_MIDDLE, .style = &bare_theme()->card, .width = 300, .gap = 12) {
+                bare_text(bare_fmt("Sending: %s", going));
+                bare_row(.width = BARE_GROW, .height = 8, .color = bare_theme()->border) {
+                    bare_box(.width = BARE_PERCENT(100 * time / 8), .height = 8, .color = bare_theme()->accent);
+                }
+                if (bare_button("Cancel").clicked) sending = false, strcpy(text, going);
+            }
+        }
+    }
+    bare_quit();
+    return 0;
+}
+''', r'''#include "bare.h"
+#include <stdio.h>
+#include <string.h>
+
+int main(void) {
+    char field[64] = "", queued[64] = "";
+    static char log[20][64];
+    int logged = 0, seconds = 0;
+    bool busy = false;
+
+    bare_window(420, 420, "Undo send");
+    while (bare_frame()) {
+        bool tick = bare_every(1), stop = false;
+        if (busy && tick) seconds++;
+        if (busy && seconds >= 8) {
+            snprintf(log[logged++ % 20], 64, "%s", queued);
+            busy = false;
+        }
+        bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 20, .gap = 10) {
+            if (busy) {
+                stop = bare_button("Cancel").clicked;
+                bare_text(bare_fmt("Sending: %s", queued));
+                bare_text(bare_fmt("%d s left", 8 - seconds));
+            }
+            for (int i = 0; i < logged && i < 20; i++) bare_text(bare_fmt("Sent: %s", log[i]));
+            bare_row(.gap = 8) {
+                bare_input(field, sizeof field, .label = "Message", .width = 220);
+                if (bare_button("Send", .disabled = busy).clicked && field[0]) {
+                    snprintf(queued, sizeof queued, "%s", field);
+                    field[0] = 0, busy = true, seconds = 0;
+                }
+            }
+        }
+        if (stop) {
+            snprintf(field, sizeof field, "%s", queued);
+            busy = false;
         }
     }
     bare_quit();
     return 0;
 }
 '''],
-[("Undo is never disabled", ('bare_button("Undo", .disabled = count == 0).clicked', 'bare_button("Undo").clicked && count')),
- ("the field isn't emptied", ("                    note[0] = 0;\n", "")),
- ("Undo takes all notes", ("count--;", "count = 0;")),
- ("an empty note is added", ("clicked && note[0] && count", "clicked && count")),
- ("every note is the text of the field", ("static char notes[50][64];", "static char *notes[50];"),
-  ("strcpy(notes[count++], note);", "notes[count++] = note;"))]),
+[("nothing wakes it", ("int count = 0, left = 0;", "int count = 0, left = 0;\n    double end = 0;"),
+  ("left > 0 && bare_every(1) && --left == 0 && count < 50", "left > 0 && bare_time() >= end && (left = 0) == 0"),
+  ("left = 8;", "left = 8;\n                end = bare_time() + 8;")),
+ ("it counts frames", ("bare_every(1) && --left", "--left")),
+ ("it is sent at once", ("left = 8;", "left = 8;\n                strcpy(sent[count++], waiting);"), ("&& count < 50) strcpy(sent[count++], waiting);", "&& count < 50) { }")),
+ ("Cancel only hides it", ("int count = 0, left = 0;", "int count = 0, left = 0;\n    bool hidden = false;"),
+  ("left = 8;", "left = 8;\n                hidden = false;"), ("            if (left > 0) {", "            if (left > 0 && !hidden) {"),
+  ("                    left = 0;", "                    hidden = true;")),
+ ("Cancel throws it away", ("                    strcpy(message, waiting);\n", "")),
+ ("Send goes on with the rest of the time", ("int count = 0, left = 0;", "int count = 0, left = 8;\n    bool on = false;"),
+  ("left > 0 && bare_every(1) && --left == 0 && count < 50) strcpy(sent[count++], waiting);",
+   "on && bare_every(1) && --left == 0) { strcpy(sent[count++], waiting); on = false; left = 8; }"),
+  (".disabled = left > 0", ".disabled = on"), ("left = 8;\n            }", "on = true;\n            }"), ("            if (left > 0) {", "            if (on) {"),
+  ("                    left = 0;", "                    on = false;")),
+ ("only the last one stays", ("for (int i = 0; i < count; i++) bare_text", "for (int i = count - 1; i >= 0 && i == count - 1; i++) bare_text"))]),
 
-("countdown", """A countdown. There is a text field, empty at the start, for a whole number, and a button "Start". "Seconds" is the field's
-own label, the name that a screen reader says for it.
-A click on "Start" begins to count down from the number in the field, without the mouse or the keyboard being touched. With 5 in the field
-a text says "Left: 5" right after the click, "Left: 4" one second after the click, "Left: 3" two seconds after it, and so on.
-Five seconds after the click that text is gone, and the text "Time is up" is there instead, until "Start" is clicked again.
-Before the first click neither of the two texts is there. "Start" can be used again with another number once the time is up.""",
-# nothing touches the app before "4" and "3": it has to wake by itself. A wait would draw a frame at its end
-("""expect text "Time is up" absent
-type "5" in edit "Seconds"
-expect text "Left: 5" absent
-click button "Start"
-expect text "Left: 5"
-expect text "Time is up" absent
-expect text "Left: 4"
-expect text "Left: 3"
-wait 1.3
-expect text "Left: 2"
-expect text "Time is up" absent
-wait 2
-expect text "Left: 0" absent
-expect text "Time is up"
-expect text "Left: 1" absent
-click edit "Seconds"
-key shortcut+a
-type "12"
-click button "Start"
-expect text "Left: 12"
-expect text "Time is up" gone
-wait 2.4
-expect text "Left: 10"
-wait 10
-expect text "Time is up"
-""", """expect text "Time is up" absent
-type "60" in edit "Seconds"
-expect text "Left: 60" absent
-click button "Start"
-wait 4.5
-expect text "Left: 46"
-expect text "Time is up" absent
-wait 15
-expect text "Left: 16"
-expect text "Time is up" absent
-wait 1
-expect text "Left: 0" absent
-expect text "Time is up"
-click edit "Seconds"
-key shortcut+a
-type "30"
-click button "Start"
-wait 4.5
-expect text "Left: 16"
-expect text "Time is up" absent
-wait 10
-expect text "Time is up"
-"""),
+("rectangle", """A calculator for rectangles. There are two sliders, both from 0 to 20 in whole numbers. "Width" is the first slider's own
+label, the name that a screen reader says for it, and "Height" is the second one's. At the start the width is 4 and the height is 6.
+One text shows the width times the height, "Area: 24" at the start. Another shows the length of all four sides together,
+"Perimeter: 20" at the start. Both follow at once when a slider moves.
+There is also a checkbox "Square", unticked at the start. As soon as it is ticked, the height becomes the same as the width. While it is
+ticked, whichever slider is moved, the other one moves with it. When it is unticked, both keep their values, and each moves alone again.""",
+"""expect slider "Width" value "4"
+expect slider "Height" value "6"
+expect text "Area: 24"
+expect text "Perimeter: 20"
+expect checkbox "Square" unchecked
+click slider "Width"
+expect text "Area: 60"
+expect text "Perimeter: 32"
+key end
+expect text "Area: 120"
+expect slider "Height" value "6"
+click checkbox "Square"
+expect checkbox "Square" checked
+expect text "Area: 400"
+expect text "Perimeter: 80"
+click slider "Height"
+key home
+expect slider "Width" value "0"
+expect text "Area: 0"
+click slider "Width"
+key end
+expect slider "Height" value "20"
+expect text "Area: 400"
+click checkbox "Square"
+expect text "Area: 400"
+click slider "Height"
+key home
+expect slider "Width" value "20"
+expect text "Perimeter: 40"
+""",
 [r'''#include "bare.h"
-#include <stdlib.h>
 
 int main(void) {
-    char seconds[16] = "";
-    int left = 0;
-    bool started = false;
+    int width = 4, height = 6;
+    bool square = false;
 
-    bare_window(420, 300, "Countdown");
+    bare_window(420, 300, "Rectangle");
     while (bare_frame()) {
-        if (left > 0 && bare_every(1)) left--;
         bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 16) {
-            bare_input(seconds, sizeof seconds, .label = "Seconds", .width = 120);
-            if (bare_button("Start").clicked) {
-                left = atoi(seconds);
-                started = true;
-            }
-            if (left > 0) bare_text(bare_fmt("Left: %d", left));
-            else if (started) bare_text("Time is up");
+            if (bare_slider(&width, 0, 20, .label = "Width", .width = 300) && square) height = width;
+            if (bare_slider(&height, 0, 20, .label = "Height", .width = 300) && square) width = height;
+            if (bare_checkbox("Square", &square) && square) height = width;
+            bare_text(bare_fmt("Area: %d", width * height));
+            bare_text(bare_fmt("Perimeter: %d", 2 * (width + height)));
         }
     }
     bare_quit();
@@ -477,168 +616,346 @@ int main(void) {
 }
 ''', r'''#include "bare.h"
 #include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
+
+static float w = 4, h = 6;
+
+static void side(const char *name, float *value) {
+    bare_row(.width = BARE_GROW, .gap = 12, .align = BARE_CENTER) {
+        bare_text(name);
+        bare_slider(value, 0, 20, .label = name, .width = BARE_GROW);
+        bare_text(bare_fmt("%.0f", *value));
+    }
+}
 
 int main(void) {
-    static char field[8];
-    double end = -1;
-
-    bare_window(600, 200, "Egg timer");
+    bool square = false;
+    bare_window(800, 420, "Rectangles");
     while (bare_frame()) {
-        char text[32] = "Ready";
-        double left = end - bare_time();
-        bool counting = end >= 0 && left > 0;
-        if (counting) {
-            snprintf(text, sizeof text, "Left: %d", (int)ceil(left));
-            bare_wake_in(0.05f);
-        } else if (end >= 0) snprintf(text, sizeof text, "Time is up");
-        bare_row(.padding = 30, .gap = 14, .align = BARE_CENTER) {
-            bare_text(text, .size = 24);
-            bare_input(field, sizeof field, .placeholder = "Seconds", .width = 100);
-            if (bare_button("Start", .disabled = counting).clicked) end = bare_time() + strtol(field, NULL, 10);
+        float old_w = w, old_h = h;
+        bare_row(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 24) {
+            bare_column(.gap = 10, .width = 200) {
+                bare_text(bare_fmt("Perimeter: %.0f", 2 * roundf(w) + 2 * roundf(h)), .size = 20);
+                bare_text(bare_fmt("Area: %.0f", roundf(w) * roundf(h)), .size = 20);
+                bare_box(.width = w * 6 + 1, .height = h * 6 + 1, .color = bare_theme()->accent);
+            }
+            bare_column(.style = &bare_theme()->card, .width = BARE_GROW, .gap = 14) {
+                bare_checkbox("Square", &square);
+                side("Height", &h);
+                side("Width", &w);
+            }
         }
+        if (square && h != old_h) w = h;
+        else if (square && w != old_w) h = w;
+        else if (square) h = w;
     }
     bare_quit();
     return 0;
 }
 ''', r'''#include "bare.h"
-#include <stdlib.h>
+#include <stdio.h>
 
 int main(void) {
-    char seconds[16] = "";
-    float left = 0;
-    bool counting = false, up = false;
+    int width = 4, own_height = 6;
+    bool square = false;
+    char area[32], around[32];
 
-    bare_window(420, 300, "Countdown");
+    bare_window(500, 400, "Rectangle");
     bare_continuous(true);
     while (bare_frame()) {
-        if (counting) left -= bare_dt();
-        if (counting && left <= 0) counting = false, up = true;
-        bare_column(.padding = 24, .gap = 16) {
-            bare_input(seconds, sizeof seconds, .label = "Seconds", .width = 120);
-            if (bare_button("Start").clicked) left = (float)atoi(seconds), counting = true, up = false;
-            int shown = (int)left;
-            if (shown < left) shown++;
-            if (counting) bare_textf("Left: %d", shown);
-            if (up) bare_text("Time is up");
+        int height = square ? width : own_height;
+        bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 16, .align = BARE_CENTER) {
+            snprintf(area, sizeof area, "Area: %i", width * height);
+            snprintf(around, sizeof around, "Perimeter: %i", width + width + height + height);
+            bare_text(area);
+            bare_text(around);
+            bare_slider(&width, 0, 20, .label = "Width", .width = 260);
+            if (bare_slider(&height, 0, 20, .label = "Height", .width = 260)) {
+                if (square) width = height;
+                own_height = height;
+            }
+            bool before = square;
+            bare_checkbox("Square", &square);
+            if (before && !square) own_height = width;
         }
     }
     bare_quit();
     return 0;
 }
 '''],
-[("nothing wakes it", ("    int left = 0;\n", "    int left = 0;\n    double end = 0;\n"),
-  ("        if (left > 0 && bare_every(1)) left--;\n", "        if (left > 0) left = (int)(end - bare_time() + 0.999);\n"),
-  ("left = atoi(seconds);", "left = atoi(seconds);\n                end = bare_time() + left;")),
- ("it counts frames", ("left > 0 && bare_every(1)", "left > 0")),
- ("the time is up before the start", ("else if (started) bare_text", "else bare_text")),
- ("it shows 0 for a second", ("    int left = 0;", "    int left = -1;"), ("if (left > 0 && bare_every(1))", "if (left >= 0 && bare_every(1))"),
-  ("if (left > 0) bare_text", "if (left >= 0) bare_text")),
- ("it stops at 1", ("left > 0 && bare_every(1)", "left > 1 && bare_every(1)"))]),
+[("ticking it changes nothing yet", ('bare_checkbox("Square", &square) && square', 'bare_checkbox("Square", &square) && false')),
+ ("the width doesn't follow the height", ("&& square) width = height;", "&& square) height = width;")),
+ ("the height doesn't follow the width", ('.label = "Width", .width = 300) && square)', '.label = "Width", .width = 300) && false)')),
+ ("they stay tied after it is unticked", ("    bool square = false;\n", "    bool square = false, tied = false;\n"),
+  ('.label = "Width", .width = 300) && square)', '.label = "Width", .width = 300) && tied)'), ("&& square) width = height;", "&& tied) width = height;"),
+  ('&square) && square) height = width;', '&square) && square) { height = width; tied = true; }')),
+ ("the area is worked out before the loop", ("int width = 4, height = 6;", "int width = 4, height = 6, area = width * height;"),
+  ('"Area: %d", width * height', '"Area: %d", area')),
+ ("only two sides count", ("2 * (width + height)", "width + height")),
+ ("the sliders start over in every frame", ("    int width = 4, height = 6;\n", ""),
+  ("    while (bare_frame()) {\n", "    while (bare_frame()) {\n        int width = 4, height = 6;\n"))]),
 
-("profile", """A form for a profile. There are two text fields. "Name" and "City" are the fields' own labels, the names that a screen reader
-says for them. At the start "Name" holds Ada and "City" holds London, and that counts as saved. A text shows what was saved last,
-"Saved: Ada, London" at the start.
-There are two buttons. "Save" is disabled while both fields hold what was saved last, and it is enabled as soon
-as something else is in one of them. A click on "Save" saves both fields, so that the text shows the new values, and "Save" is disabled
-again. A click on "Reset" puts what was saved last back into both fields, and "Save" is disabled again. "Reset" is never disabled.""",
-"""expect edit "Name" value "Ada"
-expect edit "City" value "London"
-expect text "Saved: Ada, London"
-expect button "Save" disabled
-click edit "Name"
-key shortcut+a
-type "Grace"
-expect button "Save" enabled
-key shortcut+a
-type "Ada"
-expect button "Save" disabled
-key shortcut+a
-type "Grace"
-expect button "Save" enabled
-expect text "Saved: Ada, London"
-click button "Reset"
-expect edit "Name" value "Ada"
-expect button "Save" disabled
-click edit "City"
-key shortcut+a
-type "Paris"
-expect button "Save" enabled
-click edit "Name"
-key shortcut+a
-type "Alan"
-click button "Save"
-expect text "Saved: Alan, Paris"
-expect button "Save" disabled
-expect edit "Name" value "Alan"
-expect edit "City" value "Paris"
-click edit "Name"
-key shortcut+a
-type "Linus"
-click edit "City"
-key shortcut+a
-type "Helsinki"
-expect button "Save" enabled
-click button "Reset"
-expect edit "Name" value "Alan"
-expect edit "City" value "Paris"
-expect text "Saved: Alan, Paris"
-expect button "Save" disabled
+("reader", """A reader for a book with five pages. Only the number of the page is shown, as a text, "Page 1 of 5" at the start.
+The button "Next" goes to the next page and is disabled on the last one. "Back" goes to the page before and is disabled on the first one.
+There is one bookmark. A text says where it is: "Bookmark: none" at the start, and "Bookmark: page 3" when it is on page 3.
+The button "Set bookmark" puts it on the page that is shown, also if it was on another one before. This button is never disabled.
+The button "Go to bookmark" shows the page with the bookmark. The bookmark stays where it is. While there is none, or its page
+is shown already, "Go to bookmark" is disabled.""",
+"""expect text "Page 1 of 5"
+expect button "Back" disabled
+expect text "Bookmark: none"
+expect button "Go to bookmark" disabled
+click button "Next"
+click button "Next"
+expect text "Page 3 of 5"
+click button "Set bookmark"
+expect text "Bookmark: page 3"
+expect button "Go to bookmark" disabled
+click button "Next"
+click button "Next"
+expect text "Page 5 of 5"
+expect button "Next" disabled
+expect text "Bookmark: page 3"
+click button "Go to bookmark"
+expect text "Page 3 of 5"
+click button "Back"
+click button "Set bookmark"
+expect text "Bookmark: page 2"
+click button "Back"
+expect text "Page 1 of 5"
+expect button "Back" disabled
+click button "Go to bookmark"
+expect text "Page 2 of 5"
+expect text "Bookmark: page 2"
+expect button "Next" enabled
 """,
 [r'''#include "bare.h"
-#include <string.h>
 
 int main(void) {
-    char name[64] = "Ada", city[64] = "London";
-    char saved_name[64] = "Ada", saved_city[64] = "London";
+    int page = 1, bookmark = 0;
 
-    bare_window(420, 360, "Profile");
+    bare_window(420, 300, "Reader");
     while (bare_frame()) {
         bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 16) {
-            bare_input(name, sizeof name, .label = "Name", .width = 240);
-            bare_input(city, sizeof city, .label = "City", .width = 240);
-            bool same = !strcmp(name, saved_name) && !strcmp(city, saved_city);
+            bare_text(bare_fmt("Page %d of 5", page), .size = 24);
             bare_row(.gap = 8) {
-                if (bare_button("Save", .disabled = same).clicked) {
-                    strcpy(saved_name, name);
-                    strcpy(saved_city, city);
-                }
-                if (bare_button("Reset").clicked) {
-                    strcpy(name, saved_name);
-                    strcpy(city, saved_city);
-                }
+                if (bare_button("Back", .disabled = page == 1).clicked) page--;
+                if (bare_button("Next", .disabled = page == 5).clicked) page++;
             }
-            bare_text(bare_fmt("Saved: %s, %s", saved_name, saved_city));
+            bare_text(bookmark ? bare_fmt("Bookmark: page %d", bookmark) : "Bookmark: none");
+            if (bare_button("Set bookmark").clicked) bookmark = page;
+            if (bare_button("Go to bookmark", .disabled = bookmark == 0 || bookmark == page).clicked) page = bookmark;
         }
     }
     bare_quit();
     return 0;
 }
 ''', r'''#include "bare.h"
-#include <string.h>
 
-typedef struct { char name[80], city[80]; } Profile;
-static Profile saved = { "Ada", "London" }, now = { "Ada", "London" };
+#define PAGES 5
+static bool marked[PAGES];
+static int at;
 
-static void field(const char *label, char *text, int size) {
-    bare_row(.gap = 12, .align = BARE_CENTER) {
-        bare_text(label);
-        bare_input(text, size, .label = label, .width = 260);
+static int mark(void) {
+    for (int i = 0; i < PAGES; i++) if (marked[i]) return i;
+    return -1;
+}
+
+int main(void) {
+    bare_window(760, 520, "Book");
+    while (bare_frame()) {
+        const BareTheme *t = bare_theme();
+        int m = mark();
+        bare_row(.width = BARE_GROW, .height = BARE_GROW) {
+            bare_column(.width = 220, .height = BARE_GROW, .padding = 16, .gap = 10, .color = t->surface) {
+                if (m < 0) bare_text("Bookmark: none");
+                else bare_textf("Bookmark: page %d", m + 1);
+                bool go = bare_button("Go to bookmark", .disabled = m < 0 || m == at).clicked;
+                bool set = bare_button("Set bookmark").clicked;
+                if (go) at = m;
+                if (set) for (int i = 0; i < PAGES; i++) marked[i] = i == at;
+            }
+            bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 30, .gap = 20, .align = BARE_CENTER) {
+                bare_text("The book", .style = &t->title);
+                bare_column(.style = &t->card, .width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER, .justify = BARE_CENTER)
+                    bare_text(bare_fmt("Page %d of %d", at + 1, PAGES));
+                bare_row(.width = BARE_GROW) {
+                    if (bare_button("Back", .disabled = !at).clicked) at--;
+                    bare_box(.width = BARE_GROW);
+                    if (bare_button("Next", .disabled = at + 1 >= PAGES).clicked) at++;
+                }
+            }
+        }
+    }
+    bare_quit();
+    return 0;
+}
+''', r'''#include "bare.h"
+#include <stdio.h>
+
+int main(void) {
+    int page = 1, saved = 1;
+    char bookmark[32] = "Bookmark: none";
+    bool any = false;
+
+    bare_window(360, 420, "Reader");
+    bare_continuous(true);
+    while (bare_frame()) {
+        BareState set, go, back, next;
+        bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 20, .gap = 12) {
+            set = bare_button("Set bookmark", .width = BARE_GROW);
+            go = bare_button("Go to bookmark", .width = BARE_GROW, .disabled = !any || saved == page);
+            next = bare_button("Next", .width = BARE_GROW, .disabled = page > 4);
+            back = bare_button("Back", .width = BARE_GROW, .disabled = page < 2);
+            bare_text(bookmark, .color = bare_theme()->muted);
+            bare_textf("Page %d of 5", page);
+        }
+        if (next.clicked) page++;
+        if (back.clicked) page--;
+        if (go.clicked) page = saved;
+        if (set.clicked) {
+            saved = page, any = true;
+            snprintf(bookmark, sizeof bookmark, "Bookmark: page %d", saved);
+        }
+    }
+    bare_quit();
+    return 0;
+}
+'''],
+[("the bookmark moves along with the page", ("int page = 1, bookmark = 0;", "int page = 1, bookmark = 0;\n    bool marked = false;"),
+  ('bookmark ? bare_fmt("Bookmark: page %d", bookmark)', 'marked ? bare_fmt("Bookmark: page %d", page)'),
+  ("bookmark = page;", "{ bookmark = page; marked = true; }")),
+ ("the bookmark can't be moved", ('"Set bookmark").clicked)', '"Set bookmark").clicked && !bookmark)')),
+ ("the bookmark is gone once it was used", (".clicked) page = bookmark;", ".clicked) { page = bookmark; bookmark = 0; }")),
+ ("Go to bookmark is enabled on its page", ("bookmark == 0 || bookmark == page", "bookmark == 0")),
+ ("the last page is never reached", (".disabled = page == 5", ".disabled = page == 4")),
+ ("it goes on after the last page", ('"Next", .disabled = page == 5)', '"Next")')),
+ ("the bookmark is lost in every frame", ("int page = 1, bookmark = 0;", "int page = 1;"),
+  ("    while (bare_frame()) {\n", "    while (bare_frame()) {\n        int bookmark = 0;\n"))]),
+
+("books", """Lending books. There are three books: Dune, Emma and Ulysses. Each has a text that says where it is, "Dune: here", "Emma: here" and
+"Ulysses: here" at the start, and one button at a time. While a book is here, that is "Borrow Dune", "Borrow Emma" or
+"Borrow Ulysses". A click on it lends the book: then the text is "Dune: lent", and the button "Return Dune" is there instead of
+"Borrow Dune". A click on "Return Dune" brings the book back. The other two do the same, with their own names.
+No more than two books can be lent at once. While two are lent, the "Borrow" button of the third one is disabled.
+A text says how many are lent, "Lent: 0 of 2" at the start.
+A button "Return all" brings back all that are lent. It is disabled while none is.""",
+"""expect text "Dune: here"
+expect text "Lent: 0 of 2"
+expect button "Return all" disabled
+click button "Borrow Dune"
+expect text "Dune: lent"
+expect text "Emma: here"
+expect button "Borrow Dune" gone
+expect button "Borrow Emma" enabled
+click button "Borrow Ulysses"
+expect text "Ulysses: lent"
+expect text "Lent: 2 of 2"
+expect button "Borrow Emma" disabled
+click button "Return Dune"
+expect text "Dune: here"
+expect button "Return Dune" gone
+expect text "Lent: 1 of 2"
+click button "Borrow Emma"
+expect text "Emma: lent"
+expect button "Borrow Dune" disabled
+click button "Return all"
+expect text "Emma: here"
+expect text "Ulysses: here"
+expect text "Lent: 0 of 2"
+expect button "Return all" disabled
+click button "Borrow Dune"
+expect text "Lent: 1 of 2"
+""",
+[r'''#include "bare.h"
+
+int main(void) {
+    const char *names[3] = { "Dune", "Emma", "Ulysses" };
+    bool lent[3] = { false, false, false };
+
+    bare_window(480, 360, "Books");
+    while (bare_frame()) {
+        int count = lent[0] + lent[1] + lent[2];
+        bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 16) {
+            for (int i = 0; i < 3; i++) {
+                bare_row(.id = BARE_IDI("book", i), .gap = 8, .align = BARE_CENTER) {
+                    bare_text(bare_fmt("%s: %s", names[i], lent[i] ? "lent" : "here"));
+                    if (lent[i]) {
+                        if (bare_button(bare_fmt("Return %s", names[i])).clicked) lent[i] = false;
+                    } else if (bare_button(bare_fmt("Borrow %s", names[i]), .disabled = count == 2).clicked) lent[i] = true;
+                }
+            }
+            bare_text(bare_fmt("Lent: %d of 2", count));
+            if (bare_button("Return all", .disabled = count == 0).clicked) lent[0] = lent[1] = lent[2] = false;
+        }
+    }
+    bare_quit();
+    return 0;
+}
+''', r'''#include "bare.h"
+#include <stdio.h>
+
+typedef struct { const char *title; bool out; } Book;
+static Book books[] = { { "Dune", false }, { "Emma", false }, { "Ulysses", false } };
+static int out;
+
+static void card(Book *b) {
+    char line[40], action[40];
+    snprintf(line, sizeof line, "%s: %s", b->title, b->out ? "lent" : "here");
+    snprintf(action, sizeof action, "%s %s", b->out ? "Return" : "Borrow", b->title);
+    bare_column(.id = BARE_ID(b->title), .style = &bare_theme()->card, .width = BARE_GROW, .gap = 12) {
+        bare_text(b->title, .style = &bare_theme()->heading);
+        bare_text(line);
+        if (bare_button(action, .disabled = !b->out && out >= 2).clicked) {
+            b->out = !b->out;
+            out += b->out ? 1 : -1;
+        }
     }
 }
 
 int main(void) {
-    bare_window(640, 480, "Edit profile");
+    bare_window(800, 400, "Library");
     while (bare_frame()) {
-        bare_column(.padding = 32, .gap = 12) {
-            bare_text(bare_fmt("Saved: %s, %s", saved.name, saved.city), .size = 20);
-            field("City", now.city, sizeof now.city);
-            field("Name", now.name, sizeof now.name);
-            bare_row(.gap = 8) {
-                if (bare_button("Reset").clicked) now = saved;
-                bool dirty = strcmp(now.name, saved.name) || strcmp(now.city, saved.city);
-                if (bare_button("Save", .disabled = !dirty, .style = &bare_theme()->primary).clicked) saved = now;
+        bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 20, .gap = 20) {
+            bare_row(.width = BARE_GROW, .gap = 20, .align = BARE_CENTER) {
+                bare_textf("Lent: %d of %d", out, 2);
+                if (bare_button("Return all", .disabled = out == 0).clicked) {
+                    for (int i = 0; i < 3; i++) books[i].out = false;
+                    out = 0;
+                }
+            }
+            bare_row(.width = BARE_GROW, .gap = 20) for (int i = 0; i < 3; i++) card(&books[i]);
+        }
+    }
+    bare_quit();
+    return 0;
+}
+''', r'''#include "bare.h"
+
+static bool dune, emma, ulysses;
+
+static void book(const char *borrow, const char *give_back, const char *here, const char *away, bool *lent, bool full) {
+    bool change = false;
+    bare_row(.width = BARE_GROW, .padding = 6, .justify = BARE_SPACE_BETWEEN, .align = BARE_CENTER) {
+        if (*lent) change = bare_button(give_back).clicked;
+        if (!*lent) change = bare_button(borrow, .disabled = full).clicked;
+        if (change) *lent = !*lent;
+        bare_text(*lent ? away : here);
+    }
+}
+
+int main(void) {
+    bare_window(420, 420, "Books");
+    bare_continuous(true);
+    while (bare_frame()) {
+        int n = dune + emma + ulysses;
+        bool full = n > 1;
+        bare_column(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 10) {
+            if (bare_button("Return all", .disabled = !n).clicked) dune = emma = ulysses = false;
+            bare_text(n == 0 ? "Lent: 0 of 2" : n == 1 ? "Lent: 1 of 2" : "Lent: 2 of 2");
+            bare_column(.id = BARE_ID("books"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y) {
+                book("Borrow Ulysses", "Return Ulysses", "Ulysses: here", "Ulysses: lent", &ulysses, full);
+                book("Borrow Emma", "Return Emma", "Emma: here", "Emma: lent", &emma, full);
+                book("Borrow Dune", "Return Dune", "Dune: here", "Dune: lent", &dune, full);
             }
         }
     }
@@ -646,10 +963,12 @@ int main(void) {
     return 0;
 }
 '''],
-[("Save is never disabled", ('"Save", .disabled = same', '"Save"')),
- ("Reset goes back to the start", ("strcpy(name, saved_name);", 'strcpy(name, "Ada");'), ("strcpy(city, saved_city);", 'strcpy(city, "London");')),
- ("the text follows the typing", ('"Saved: %s, %s", saved_name, saved_city', '"Saved: %s, %s", name, city')),
- ("only the name counts", ("!strcmp(name, saved_name) && !strcmp(city, saved_city)", "!strcmp(name, saved_name)")),
- ("Save keeps only the city", ("                    strcpy(saved_name, name);\n", "")),
- ("Save compares pointers", ("!strcmp(name, saved_name) && !strcmp(city, saved_city)", "(void *)name == (void *)saved_name"))]),
+[("a third book can be lent", (", .disabled = count == 2)", ")")),
+ ("all three are one", ("int count = lent[0] + lent[1] + lent[2];", "int count = lent[0];"), ("lent[i] = true;", "lent[0] = lent[1] = lent[2] = true;")),
+ ("the count only grows", ("        int count = lent[0] + lent[1] + lent[2];\n", ""), ("    bare_window(480", "    int count = 0;\n    bare_window(480"),
+  ("lent[i] = true;", "{ lent[i] = true; count++; }")),
+ ("Return all leaves the last one", ("lent[0] = lent[1] = lent[2] = false;", "lent[0] = lent[1] = false;")),
+ ("Return all is never disabled", ('"Return all", .disabled = count == 0)', '"Return all")')),
+ ("Return is disabled too", ('bare_fmt("Return %s", names[i]))', 'bare_fmt("Return %s", names[i]), .disabled = count == 2)')),
+ ("the Borrow button stays", ("                    } else if (bare_button", "                    }\n                    if (bare_button"))]),
 ]

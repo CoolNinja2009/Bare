@@ -8,8 +8,8 @@ A model gets a page about Bare and the description of an app, and writes its mai
 a script clicks and types in it with `bare test`. If something fails, the model gets the page, the task, its last program and what was
 printed, and may try again, twice. No model sees the script.
 
-There are two sets of six tasks: open_tasks.py, and held_back.py for one measurement at the end (--held-back). Whoever writes or changes
-the guide doesn't read the second, or its results.
+There are three sets of six tasks: open_tasks.py; held_back.py for one measurement at the end (--held-back), which whoever writes or changes
+the guide doesn't read, nor its results; and used_tasks.py, which were held back until they were measured (--used).
 
 What a model writes is a program, and it runs on this computer. So `refused` reads it before the compiler does, and it only runs under
 `bare test`, on a hidden desktop, with an empty home folder and a time limit. That stops what a model does by habit or by mistake.
@@ -23,6 +23,7 @@ from pathlib import Path
 from trial import MODELS, ROOM, ROOT, ask, needs, wait_for_gpu
 from open_tasks import TASKS as OPEN
 from held_back import TASKS as HELD_BACK
+from used_tasks import TASKS as USED
 
 PAGES = {"guide": "agents please read this file and do what it tells.md", "readme": "README.md"}
 TRIES = 3
@@ -522,13 +523,13 @@ def check(app, folder, open_names):
           f"{len(bad)} wrong")
 
     programs, rows = {}, []
-    for tasks, shown in ((OPEN, True), (HELD_BACK, open_names)):
+    for tasks, shown in ((OPEN, True), (USED, True), (HELD_BACK, open_names)):
         for n, (name, text, script, solutions, broken) in enumerate(tasks):
             title = name if shown else f"held back {n + 1}"
             cases = [(f"solution {i + 1}", s, 0) for i, s in enumerate(solutions)] + \
                     [(what if shown else f"broken {i + 1}", other(solutions[0], changes), 1) for i, (what, *changes) in enumerate(broken)]
             # what a check leaves in --out doesn't tell about the held-back tasks either
-            keys = [f"{name if tasks is OPEN else f'held_{n + 1}'}_{i + 1}" for i in range(len(cases))]
+            keys = [f"{f'held_{n + 1}' if tasks is HELD_BACK else name}_{i + 1}" for i in range(len(cases))]
             programs.update(zip(keys, (source for _, source, _ in cases)))
             rows.append((title, [(key, what, wanted, script) for key, (what, _, wanted) in zip(keys, cases)]))
             for label in re.findall(r'(?:button|slider|edit|checkbox) "([^"]+)"', str(script)):
@@ -557,7 +558,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--model", action="append", help=f"an Ollama model, more than once for more of them (default: {', '.join(MODELS)})")
     p.add_argument("--with", dest="page", choices=PAGES, default="guide", help="what a model gets to read (default: guide)")
-    p.add_argument("--held-back", action="store_true", help="the six tasks of held_back.py, for the one measurement at the end")
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--held-back", action="store_true", help="the six tasks of held_back.py, for the one measurement at the end")
+    which.add_argument("--used", action="store_true", help="the six tasks of used_tasks.py, which were held back once")
     p.add_argument("--check", action="store_true", help="no model: only the tasks and the refusals")
     p.add_argument("--out", type=Path, default=ROOT / "build-apps", help="a folder for the build, each program and what was said of it")
     p.add_argument("--deps", type=Path, help="a folder with sdl3-src and stb-src (default: those of this copy's build/, if it has them)")
@@ -577,6 +580,7 @@ def main():
     app = App(out, deps, a.cmake)
     if a.check:
         return check(app, out / "check", a.held_back)
+    tasks, what = (HELD_BACK, "-held-back") if a.held_back else (USED, "-used") if a.used else (OPEN, "")
     page = (ROOT / PAGES[a.page]).read_text(encoding="utf-8")
     app.make()
     left_out = 0
@@ -590,9 +594,9 @@ def main():
             print(f"{model}: not loaded, {why}")
             left_out = 2
             continue
-        folder = out / f"{a.page}{'-held-back' if a.held_back else ''}-{re.sub(r'[^A-Za-z0-9.]+', '-', model)}"
+        folder = out / f"{a.page}{what}-{re.sub(r'[^A-Za-z0-9.]+', '-', model)}"
         try:
-            if not try_model(model, app, page, HELD_BACK if a.held_back else OPEN, folder):
+            if not try_model(model, app, page, tasks, folder):
                 left_out = 2
         except OSError as e:
             print(f"{model}: no answer: run broken off ({e})")
