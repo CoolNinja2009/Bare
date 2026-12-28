@@ -1155,7 +1155,8 @@ void   bare_edit_bind(int key, int mods, BareEditAction action);
 /* Keyboard focus: clicking a .focusable element (or a field) focuses it,
  * clicking anything else or Escape blurs it, Tab / Shift+Tab walk the
  * focusable elements in the order they're declared. While a field has focus
- * the keys it uses don't reach bare_key_pressed / bare_key_down. */
+ * the keys it uses don't reach bare_key_pressed, and those that type don't
+ * reach bare_key_down either (Enter and the arrows do). */
 void   bare_focus(BareId id);                  /* 0 blurs */
 BareId bare_focused(void);                     /* 0 = nothing */
 

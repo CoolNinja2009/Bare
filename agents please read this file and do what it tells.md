@@ -538,7 +538,7 @@ In the loop, after `int removed = -1;`: `for (int i = 0; i < count; i++) if (tas
 | `bare_checkbox("Wrap", &wrap, ...)` | `bool`: true if it was changed now. `wrap` is a `bool` | box |
 | `bare_slider(&volume, 0, 100, .label = "Volume", ...)` | `bool`: true if it was moved now. `volume` is an `int` or a `float` | box |
 | `bare_input(name, sizeof name, ...)` | `.changed`, `.submitted`, `.focused`. `name` is a `char` array | input |
-| `bare_key_pressed(BARE_KEY_S)`, `bare_key_down(BARE_KEY_SHIFT)` | `bool`: went down in this frame; is held. False while a field uses the key | |
+| `bare_key_pressed(BARE_KEY_S)`, `bare_key_down(BARE_KEY_SHIFT)` | `bool`: went down in this frame; is held. In a field `pressed` is false for the keys it uses, `down` only for those that type | |
 | `bare_image_load("a.png")` | a `BareImage`, for `bare_box(.width = 96, .height = 96, .image = image)` | |
 | `bare_window_close();` | ends the loop. In a test: `expect exit` as the last line | |
 
@@ -574,7 +574,7 @@ Read the first message only, repair it, and build again. A warning is a mistake 
 | `container opened at main.c:10 was never closed` | rule 3: a `return` or `break` in its `{ }` |
 | `duplicate element id at main.c:10` | rule 9: `BARE_IDI` with a different number for each item |
 | `2 elements match, and it must be one` | rule 10, or say where it is: `click button "Delete" in #task[2]` |
-| `! no name: give it .label` | rule 10 |
+| `! no name: give it .label`; `! no role` | rule 10 |
 | `no element matches`, with `near` or `instead` below it | use the name that stands there. If it is `text`, but in a button: `button "Save"` |
 | `it has no size`; a list doesn't scroll; a slider can't be moved | rule 8: give each parent a size too |
 | the first Escape does nothing; Enter or Space presses a button again | a clicked button keeps the focus and takes these keys: `bare_focus(0)` after the click, as in `dialog.c` |
@@ -591,5 +591,5 @@ Read one of these when your app needs it:
 - [glass.md](docs/agents/glass.md), [animation.md](docs/agents/animation.md), [shaders.md](docs/agents/shaders.md), [ray-tracing.md](docs/agents/ray-tracing.md)
 - [windows.md](docs/agents/windows.md): more windows, your own title bar. [media.md](docs/agents/media.md): sound, video, dropped files.
 - [editor.md](docs/agents/editor.md): long text and code. [accessibility.md](docs/agents/accessibility.md): screen readers, keys.
-- [docs/TESTING.md](docs/TESTING.md): every command of a test. [docs/GUIDE.md](docs/GUIDE.md): everything in more detail.
+- [docs/TESTING.md](docs/TESTING.md): every command of a test, and `bare time`: how fast the app starts. [docs/GUIDE.md](docs/GUIDE.md): everything in more detail.
 - [include/bare.h](include/bare.h): every call and field. Search it for a name before you use one that isn't on this page.

@@ -86,6 +86,7 @@ The plain CMake way does the same without those checks:
 ```cmake
 cmake_minimum_required(VERSION 3.24)
 project(MyApp C)
+set(CMAKE_C_STANDARD 11)
 add_subdirectory(../Bare bare)          # path to Bare
 add_executable(myapp main.c)
 target_link_libraries(myapp PRIVATE bare)
