@@ -368,7 +368,7 @@ if(TARGET bare_cli AND BARE_TESTABLE)
 
     # A clock that stands still, seen by an expect alone.
     set(clock "\n  hint     only the numbers differ. The number may be worked out wrong. if time should change it, call bare_every.1. in each frame, as the app slept while this waited\n")
-    set(stands "\n  hint     only the numbers differ, and frames came. If it is a clock: time.. and clock.. stand still in a test, bare_time.. is the app's clock\n")
+    set(stands "\n  hint     only the numbers differ, and frames came. The number may be worked out wrong. if it is a clock, time.. and clock.. stand still in a test: use bare_time..\n")
     set(later "expect text \"Time: 30 s\"")
     cli_test(clock_asleep 1 ${hints} "ARGS=--\;timer" "DO=click button \"Start\"\; ${later}" "MATCH=no element matches.*${clock}"
         "NOT_MATCH=  hint     .*  hint     ")
@@ -409,6 +409,7 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     cli_test(runaway_not_typing 1 ${hints} "ARGS=--\;quiz-score" "DO=type \"abcdef\" in edit \"Note\"\; expect text \"7 letters\"" "MATCH=no element matches" NOT_MATCH=changed)
 
     cli_test(clock_moves 1 ${hints} "ARGS=--\;quiz-always" "DO=expect text \"Score: 0 of 3\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(clock_a_wrong_sum 1 ${hints} "ARGS=--\;quiz-score-every" "DO=${paris}\; ${two}" "MATCH=no element matches.*${stands}")
     cli_test(clock_a_caret 1 ${hints} "ARGS=--\;quiz-score" "DO=click edit \"Note\"\; ${two}" "MATCH=no element" "NOT_MATCH=frames came")
     cli_test(clock_a_runaway 1 ${hints} "ARGS=--\;quiz-runaway-every" "DO=${paris}\; ${two}" "MATCH=no element matches" "${no_hint}")
 
@@ -422,6 +423,12 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     cli_test(alone_gone 0 ${hints} "ARGS=--\;alarm-none" "DO=${start}\; expect text \"Running\" gone" "MATCH=${only}expect text \"Running\" gone\n")
     cli_test(alone_second_after_wait 0 ${hints} "ARGS=--\;alarm-none" "DO=${start}\; wait 4\; expect text \"Bright\"\; ${up}"
         "MATCH=${only}${up}\n" "NOT_MATCH=picture. Call[^\n]*Bright")
+    # The check is for another window than the one before the wait, and that is where it has to have been untrue.
+    cli_test(alone_other_window 0 ${hints} "ARGS=--\;alarm-windows" "DO=${start}\; wait 4\; window \"Second\"\; ${up}" "MATCH=${only}${up}\n")
+    cli_test(alone_other_window_and_back 0 ${hints} "ARGS=--\;alarm-windows" "DO=${start}\; wait 4\; window \"Second\"\; window \"Hints\"\; ${up}"
+        "MATCH=${only}${up}\n")
+    cli_test(alone_not_in_the_other_window 0 ${hints} "ARGS=--\;alarm-windows"
+        "DO=${start}\; wait 4\; window \"Second\"\; expect text \"Steady\"\; expect text \"Bright\" absent" MATCH=passed "${alone}")
     cli_test(alone_asked_too_late 0 ${hints} "ARGS=--\;alarm-late-every" "DO=${start}\; ${up}" "MATCH=${only}${up}\n")
     foreach(how every wake-in continuous)   # the app asked for it
         cli_test(alone_not_${how} 0 ${hints} "ARGS=--\;alarm-${how}" "DO=${start}\; ${up}" MATCH=passed "${alone}")

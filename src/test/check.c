@@ -70,7 +70,9 @@ void bare__check_script(const BareScript *s, bool all) {
     k.acted = k.just_acted = false;
 }
 
-static bool only_looks(const BareCommand *c) { return c->kind == BARE_CMD_EXPECT || c->kind == BARE_CMD_SHOT || c->kind == BARE_CMD_TREE; }
+static bool only_looks(const BareCommand *c) {
+    return c->kind == BARE_CMD_EXPECT || c->kind == BARE_CMD_SHOT || c->kind == BARE_CMD_TREE || c->kind == BARE_CMD_WINDOW;
+}
 
 void bare__check_turn(double wait) {
     k.wait = wait;
@@ -442,10 +444,19 @@ void bare__check_unasked(const BareCommand *wait) {
     k.checks = (int)(wait - at) + 1;
     k.wakes = bare__headless_wakes();
     k.untrue = 0;
+    bare__aim_ahead();
     for (int i = 0; i < 64 && k.checks + i < k.script->count && only_looks(&at[k.checks + i]); i++) {
         k.c = &at[k.checks + i];
+        if (k.c->kind == BARE_CMD_WINDOW) {   /* the checks after it are for that one */
+            int count;
+            bool hidden;
+            void *w = bare__aim_titled(k.c->text, &count, &hidden);
+            if (count != 1) break;            /* it comes later, or has another title now: what is in it isn't known */
+            bare__aim_pick(w);
+        }
         if (k.c->kind == BARE_CMD_EXPECT && !is_true()) k.untrue |= (uint64_t)1 << i;
     }
+    bare__aim_back();
     k.c = running;
 }
 

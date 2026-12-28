@@ -201,13 +201,13 @@ static const struct { const char *words, *say; } constants[] = {
     { "positionabsolute", "BARE_ABSOLUTE" },
     { "positionfixed positionsticky", "use BARE_ABSOLUTE, in a box outside of the one that scrolls" },
     { "flexwrap wrap", "no row wraps: make more rows in a bare_column" },
-    { "textleft", "BARE_START" }, { "textright", "BARE_END" }, { "textcenter", "BARE_CENTER" },
+    { "textleft", "BARE_START" }, { "textright", "BARE_END" }, { "textcenter centre", "BARE_CENTER" },
     { "anchorcenter anchormiddle", "BARE_MIDDLE" },
     { "relative positionrelative static positionstatic", "leave .position out: that is the flow" },
     { "flexrow directionrow horizontal directionhorizontal rowdirection", "use bare_row(...) { ... }" },
     { "flexcolumn directioncolumn vertical directionvertical columndirection", "use bare_column(...) { ... }" },
     { "scrollvertical overflowscroll scrollauto overflowauto", "BARE_SCROLL_Y" },
-    { "scrollhorizontal", "BARE_SCROLL_X" },
+    { "scrollhorizontal", "BARE_SCROLL_X" }, { "scrollxy", "BARE_SCROLL_BOTH" },
     { "overflowhidden", "use .clip = true" },
     { "pointer cursorpointer hand", "BARE_CURSOR_HAND" },
     { "cursoribeam cursorbeam", "BARE_CURSOR_TEXT" },
@@ -236,6 +236,9 @@ static const struct { const char *words, *say; } constants[] = {
     { "keyleftshift keyrightshift keylshift modshift shift", "BARE_KEY_SHIFT" }, { "keyleftalt keyrightalt keyoption modalt alt", "BARE_KEY_ALT" },
     { "keycommand keycmd keywin keywindows keymeta keyleftsuper", "BARE_KEY_SUPER" },
     { "keypgup", "BARE_KEY_PAGE_UP" }, { "keypgdn keypgdown", "BARE_KEY_PAGE_DOWN" }, { "keyequal", "BARE_KEY_EQUALS" }, { "keydot", "BARE_KEY_PERIOD" },
+    { "keyzero", "BARE_KEY_0" }, { "keyone", "BARE_KEY_1" }, { "keytwo", "BARE_KEY_2" }, { "keythree", "BARE_KEY_3" }, { "keyfour", "BARE_KEY_4" },
+    { "keyfive", "BARE_KEY_5" }, { "keysix", "BARE_KEY_6" }, { "keyseven", "BARE_KEY_7" }, { "keyeight", "BARE_KEY_8" }, { "keynine", "BARE_KEY_9" },
+    { "keybslash", "BARE_KEY_BACKSLASH" },
 };
 
 /* BARE_ALIGN_..., BARE_JUSTIFY_..., BARE_FLEX_...: what is left of the name, without the words of `about`. side: the axis has to be right too. */

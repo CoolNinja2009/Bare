@@ -59,7 +59,7 @@ BARE_KEY_PGUP | use BARE_KEY_PAGE_UP
 BARE_KEY_F13 | -
 BARE_KEY_KP_ENTER | The closest: BARE_KEY_ENTER
 BARE_KEY_PLUS | -
-BARE_KEY_ENTR | use BARE_KEY_ENTER
+BARE_KEY_ENTR | The closest: BARE_KEY_ENTER
 BARE_KEY_BACK_SPACE | use BARE_KEY_BACKSPACE
 BARE_KEY_CAPS_LOCK | -
 BARE_KEY_LMB | -
@@ -68,7 +68,7 @@ BARE_ESCAPE | use BARE_KEY_ESCAPE
 BARE_SPACEBAR | use BARE_KEY_SPACE
 BARE_TAB | use BARE_KEY_TAB
 BARE_ARROW_UP | use BARE_KEY_UP
-BARE_KEYS_ENTER | use BARE_KEY_ENTER
+BARE_KEYS_ENTER | The closest: BARE_KEY_ENTER
 BARE_KEY_a | use BARE_KEY_A
 BARE_SEMI_BOLD | use BARE_SEMIBOLD
 BARE_FONT_BOLD | use BARE_BOLD
@@ -164,7 +164,7 @@ BARE_PI | -
 BARE_FILE_OPEN_DIALOG | The closest: BARE_FILE_OPEN; BARE_FILE_SAVE; BARE_FILE_FOLDER
 BARE_CHECKED | -
 BARE_START_CENTER | The closest: BARE_START
-BARE_ROLE_BUTON | use BARE_ROLE_BUTTON
+BARE_ROLE_BUTON | The closest: BARE_ROLE_BUTTON; BARE_ROLE_SPLIT_BUTTON
 BARE_ROLE_TEXTBOX | The closest: BARE_ROLE_TEXT
 BARE_MULTILINE | -
 BARE_INFINITY | -
@@ -802,10 +802,22 @@ bare_window_minimised | -
 bare_begin_list | use bare_column(.height = 200, .scroll = BARE_SCROLL_Y) { ... }, whose } is the end
 bare_buttons | The closest: bare_button(label, ...)
 bare_texf | -
-BARE_CENTR | use BARE_CENTER
+BARE_CENTR | The closest: BARE_CENTER
 BARE_GRWO | -
 BARE_NOT_ALLOWED | The closest: BARE_CURSOR_NOT_ALLOWED
 bare_mouse_hover | ask what a call gives back, as in if (bare_button(...).hovered) { ... }
 bare_doc_txt | use bare_doc_text(BareDoc *doc, int *len)
 bare_is_open | the loop is while (bare_frame()) { ... }
 BARE_SPACE_EVEN | The closest: BARE_SPACE_EVENLY; BARE_SPACE_BETWEEN; BARE_SPACE_AROUND
+BARE_KEY_ZERO | use BARE_KEY_0
+BARE_KEY_ONE | use BARE_KEY_1
+BARE_KEY_TWO | use BARE_KEY_2
+BARE_KEY_THREE | use BARE_KEY_3
+BARE_KEY_FOUR | use BARE_KEY_4
+BARE_KEY_FIVE | use BARE_KEY_5
+BARE_KEY_SIX | use BARE_KEY_6
+BARE_KEY_SEVEN | use BARE_KEY_7
+BARE_KEY_EIGHT | use BARE_KEY_8
+BARE_KEY_NINE | use BARE_KEY_9
+BARE_KEY_BSLASH | use BARE_KEY_BACKSLASH
+BARE_SCROLL_XY | use BARE_SCROLL_BOTH

@@ -28,6 +28,10 @@ typedef struct BareSpot {
 /* The window that commands are for: the picked one, else the main one, else the oldest. NULL: it is closed or hidden, or none is open. */
 void         *bare__aim_window(void);
 void          bare__aim_pick(void *window);                 /* NULL: none is picked */
+void         *bare__aim_titled(const char *title, int *count, bool *hidden);   /* the last window on the screen with it; how many; one isn't shown */
+/* A look ahead: picks made between the two are taken back by the second. */
+void          bare__aim_ahead(void);
+void          bare__aim_back(void);
 bool          bare__aim_picked_closed(void);                /* the commands are for a window that is gone */
 bool          bare__aim_no_window(void);                    /* fails: why bare__aim_window is NULL. Always false */
 const char   *bare__aim_no_window_short(void);

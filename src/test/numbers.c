@@ -154,6 +154,7 @@ const char *bare__numbers_hint(void *window, const BareSeen *s, bool slept) {
                "app slept while this waited";
     /* The real second may have ended just then: one step, where a clock would have made several. */
     if (n.came && t < end && (!t->moved || (t->moved == 1 && fabs(t->by) == 1 && n.came >= 4)))
-        return "only the numbers differ, and frames came. If it is a clock: time() and clock() stand still in a test, bare_time() is the app's clock";
+        return "only the numbers differ, and frames came. The number may be worked out wrong; if it is a clock, time() and clock() stand still in a "
+               "test: use bare_time()";
     return NULL;
 }

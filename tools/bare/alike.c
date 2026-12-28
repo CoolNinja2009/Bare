@@ -261,8 +261,9 @@ const char *bare_alike_name(const BareNames *n, const char *name) {
     for (int i = 0; i < count; i++) if (in_list(events, w[i])) return if_real(n, event_note);
     if (constant && (found = align_name(n, w, count)) != NULL) return found;
     if (only_of(w, count, colour_words, colours)) return if_real(n, colour_note);
-    if ((same = same_name(n, name, SAME_WORDS)) != NULL || (same = same_name(n, name, SLIP)) != NULL) return use(same);
-    if (constant) return NULL;
+    if ((same = same_name(n, name, SAME_WORDS)) != NULL) return use(same);
+    if (constant) return NULL;   /* a slip isn't sure here: one letter off, KEY_EIGHT is KEY_RIGHT */
+    if ((same = same_name(n, name, SLIP)) != NULL) return use(same);
     if (only_of(w, count, frame_words, frame_does)) return if_real(n, frame_note);
     for (size_t i = 0; count == 2 && i < sizeof brackets / sizeof brackets[0]; i++)
         if ((in_list(bracket_words, w[0]) && in_list(brackets[i].words, w[1])) || (in_list(bracket_words, w[1]) && in_list(brackets[i].words, w[0])))
@@ -286,7 +287,7 @@ int bare_alike_names(const BareNames *n, const char *name, const BareName *to[],
     for (int i = 0; asked && capitals(name) && i < n->name_count; i++) family += of_family(&n->names[i], w[0]);
     for (int i = 0; i < n->name_count; i++) {
         const BareName *c = &n->names[i];
-        bool other = capitals(name) && (family ? !of_family(c, w[0]) : of_family(c, "key") || of_family(c, "edit") || of_family(c, "role") || of_family(c, "max"));
+        bool other = capitals(name) && (family ? !of_family(c, w[0]) : (of_family(c, "key") && !strstr(name, "KEY")) || of_family(c, "edit") || of_family(c, "role") || of_family(c, "max"));
         /* A document's own calls are for who asks for them. */
         other = other || strstr(c->name, "_NONE") || (begins(c->name, "bare_doc_") && !strstr(name, "doc")) || (begins(c->name, "bare_edit") && !strstr(name, "edit"));
         float x = c->internal || other || capitals(c->name) != capitals(name) ? 0 : likeness(name, c->name);

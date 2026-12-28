@@ -61,6 +61,8 @@ static void quiz(const char *how) {
     if (clicked) answered = true, start = bare_time();
     if (!strcmp(how, "score") && clicked) score++;
     if (runaway && answered) score++;
+    if (!strcmp(how, "score-every") && clicked) score++;           /* worked out wrong, and another thing wakes the app */
+    if (!strcmp(how, "score-every")) bare_every(1);
     if (!strcmp(how, "runaway-every")) bare_every(1);
     if (!strcmp(how, "always")) score++, bare_wake();              /* moves without a click too */
     if (!strcmp(how, "counts-up") && answered && shown < 40) score = ++shown, bare_wake_in(0);   /* an animation of the app's own */
@@ -75,11 +77,13 @@ static void quiz(const char *how) {
 }
 
 /* Three seconds after the click it says so, and one thing or another brings the frame that shows it, or nothing does. */
+static bool time_is_up;
+
 static void alarm_clock(const char *how) {
     static double start = -1;
     static bool plain;
     if (bare_button("Start").clicked) start = bare_time();
-    bool over = start >= 0 && bare_time() - start > 3;
+    bool over = time_is_up = start >= 0 && bare_time() - start > 3;
     if (!strcmp(how, "every")) bare_every(1);
     if (!strcmp(how, "wake-in") && start >= 0 && !over) bare_wake_in(3.1f);
     if (!strcmp(how, "continuous")) bare_continuous(true);
@@ -130,6 +134,7 @@ static void keys(const char *how) {
 int main(int argc, char **argv) {
     const char *how = argc > 1 ? argv[1] : "";
     if (!bare_window(600, 700, "Hints")) return 1;
+    BareWindow second = strcmp(how, "alarm-windows") ? 0 : bare_window_new(.width = 200, .height = 100, .title = "Second");
     while (bare_frame()) {
         bare_column(.padding = 20, .gap = 10) {
             if (!strcmp(how, "cramped")) cramped();
@@ -146,6 +151,7 @@ int main(int argc, char **argv) {
             else if (!strncmp(how, "alarm-", 6)) alarm_clock(how + 6);
             else keys(how);
         }
+        if (bare_use(second)) bare_text(time_is_up ? "Time is up" : "Waiting", .size = 14), bare_text("Steady", .size = 14);
     }
     bare_quit();
     return 0;

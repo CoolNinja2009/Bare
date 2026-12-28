@@ -14,7 +14,7 @@
 
 /* ---- windows ------------------------------------------------------------------ */
 
-static struct { void *window; char title[256]; } picked;
+static struct Picked { void *window; char title[256]; } picked, kept;
 
 /* A user sees it, and it has had a frame. */
 static bool usable(const void *w) {
@@ -30,6 +30,22 @@ static void keep_title(void) {
 void bare__aim_pick(void *window) {
     picked.window = window;
     keep_title();
+}
+
+void bare__aim_ahead(void) { kept = picked; }
+void bare__aim_back(void) { picked = kept; }
+
+void *bare__aim_titled(const char *title, int *count, bool *hidden) {
+    void *w, *found = NULL;
+    *count = 0;
+    *hidden = false;
+    for (int i = 0; (w = bare__headless_window(i)) != NULL; i++) {
+        const char *has = bare__window_title(w);
+        if (!has || strcmp(has, title)) continue;
+        if (!bare__headless_shown(w)) *hidden = true;
+        else found = w, ++*count;
+    }
+    return found;
 }
 
 void *bare__aim_window(void) {
