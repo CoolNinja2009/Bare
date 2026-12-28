@@ -98,7 +98,7 @@ expect text "Count: 0"
 - Without input the app sleeps, and the loop stands still.
 
 ## 4. The rules
-1. **State is declared before the loop.** A variable declared in the loop is new in each frame. What you can compute, such as a total, isn't state: compute it in the loop, in each frame.
+1. **State is declared before the loop.** A variable declared in the loop is new in each frame. What you can compute, such as a total, isn't state: compute it in the loop, in each frame. What is true for one frame only, such as a click, is declared in the loop too: `enter` and `click` in `todo.c`.
 2. **Use only calls and fields that are on this page or in [include/bare.h](include/bare.h).** Nothing from raylib, Dear ImGui, SDL or React exists here. A row or column ends with its `}`: there is no call to end it. There is no `;` between `bare_row(...)` and its `{`.
 3. **Never leave the `{ }` of a row, column or stack with `return`, `break`, `continue` or `goto`.** Set a variable, and use it after the `}`.
 4. **A text with a number in it is `bare_text(bare_fmt("Total: %d", n), .size = 20)`.** Without `bare_fmt` the window shows the characters `%d`. It works for labels too. Its text is gone in the next frame: what you want to keep, `snprintf` into a `char` array declared before the loop.
@@ -531,7 +531,7 @@ In the loop, after `int removed = -1;`: `for (int i = 0; i < count; i++) if (tas
 ## 7. Calls, fields and values
 | Call | What it returns | Fields |
 |---|---|---|
-| `bare_row(...) { }`, `bare_column(...) { }`, `bare_stack(...) { }` | nothing. In its `{ }`: `bare_this().clicked`. A click on a button in it counts too. If that button sets a `bool deleted`, write after it `if (bare_this().clicked && !deleted)` | box |
+| `bare_row(...) { }`, `bare_column(...) { }`, `bare_stack(...) { }` | nothing. In its `{ }`: `bare_this().clicked`. A click on a button in it counts too. So in the row: `bool deleted = bare_button("Delete").clicked;` and after it `if (bare_this().clicked && !deleted)` | box |
 | `bare_box(...);` | `.clicked`, `.hovered`, `.pressed` | box |
 | `bare_text("Hi", ...);` | | text |
 | `bare_button("Save", ...)`, `bare_list_item("Inbox", i == selected, ...)` | `.clicked` | box |
