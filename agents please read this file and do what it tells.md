@@ -553,7 +553,7 @@ In the loop, after `int removed = -1;`: `for (int i = 0; i < count; i++) if (tas
 - **Text:** `.weight = BARE_BOLD`, `.font = BARE_MONO`. **Shadow:** `.shadow = BARE_SHADOW_SOFT`. **Mouse:** `.cursor = BARE_CURSOR_HAND`.
 
 ## 8. When it goes wrong
-Read the first message only, repair it, and build again. A warning is a mistake too. GCC, Visual Studio and Clang say, in this order:
+Read the first message and the `hint` lines at the end, repair it, and build again. A warning is a mistake too. GCC, Visual Studio and Clang say, in this order:
 
 | Message, or what you see | Repair |
 |---|---|
