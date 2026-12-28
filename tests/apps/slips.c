@@ -21,6 +21,7 @@ int main(void) {
         bare_input(name, sizeof name);
         snprintf(row, sizeof row, "%s", name);   /* cut at 15 letters */
         bare_text(row);
+        bare_textf(row);   /* works until there is a % in it */
         bare_text(bare_fmt("%zu letters", strlen(name)));
         bare_textf("%lld %zu", big, sizeof big);
         bare_box(.width = 50, .height = 50, .opacity = 0.5);

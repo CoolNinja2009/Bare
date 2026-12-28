@@ -13,7 +13,7 @@
 # starter/ is a whole app made with it, to copy.
 
 # Clang warns about much that is only untidy, such as if ((x == 1)), so there the errors are named. Not every version knows all of them.
-set(BARE_APP_ERRORS)
+set(BARE_APP_ERRORS "")   # not without a value: that would bring back the list of the last configure
 if(CMAKE_C_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
     include(CheckCCompilerFlag)
     foreach(name constant-conversion excess-initializers format return-type incompatible-pointer-types int-conversion
@@ -24,6 +24,10 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
             list(APPEND BARE_APP_ERRORS -Werror=${name})
         endif()
     endforeach()
+    check_c_compiler_flag(-Wformat-security BARE_KNOWS_format_security)   # a part of format: bare_textf(name), which mostly works
+    if(BARE_KNOWS_format_security)
+        list(APPEND BARE_APP_ERRORS -Wno-error=format-security)
+    endif()
 endif()
 set(BARE_APP_ERRORS "${BARE_APP_ERRORS}" CACHE INTERNAL "")   # for a bare_add_app outside of the folder that added Bare
 
@@ -42,9 +46,10 @@ function(bare_add_app name)
         endif()
     else()
         # GCC's warning about {8, 16} has no name, so it can't be picked out: all that are on without -Wall count. The exceptions:
-        # Linux has unused-result for fgets, system and others in a Release build, and snprintf that cuts a long text off is no bug
+        # Linux has unused-result for fgets, system and others in a Release build, snprintf that cuts a long text off is no bug, and
+        # Ubuntu turns format-security on, for bare_textf(name)
         set(options -Werror -Wformat -Wreturn-type -Wno-error=deprecated-declarations -Wno-error=unused-result
-                    -Wno-error=format-truncation)
+                    -Wno-error=format-truncation -Wno-error=format-security)
     endif()
     target_compile_options(${name} PRIVATE "$<$<COMPILE_LANGUAGE:C>:${options}>")   # not for an icon's .rc
 endfunction()

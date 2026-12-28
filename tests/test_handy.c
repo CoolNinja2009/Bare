@@ -89,8 +89,8 @@ TEST(fmt_takes_long_text) {
 
 TEST(fmt_of_null_is_empty) {
     begin(0);
-    const char *none = NULL;
-    CHECK(!strcmp(bare_fmt(none), ""));
+    const char *none = NULL;   /* the 0 below: Clang warns about a format from a variable with nothing after it */
+    CHECK(!strcmp(bare_fmt(none, 0), ""));
     end();
     reset();
 }
