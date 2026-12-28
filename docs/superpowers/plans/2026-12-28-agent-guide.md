@@ -15,7 +15,8 @@
 - The project's `CLAUDE.md` holds: C11, 4 spaces, `bare_` / `bare__` names, no allocation in a steady frame except from the frame arena, no globals in `src/core/`, files under about 600 lines, comments that say why.
 - The guide's file is named exactly `agents please read this file and do what it tells.md`, at the top of the repository: at most **600 lines and 32 KB** (32,768 bytes). Topic files: at most 200 lines each.
 - At most **twelve** rules, **eight** complete programs in the guide, four in `docs/agents/programs.md`.
-- An app that works today keeps working. The only new complaint is about loading a file in every frame.
+- **Nothing old is removed, renamed or marked as outdated** (the owner has many apps that use it): `bare_textf`, `bare_wake_in`, `bare_wake`, `bare_slider` with a `float *`, `.a11y.label` and all the rest compile and behave as before, beside the new ones. Each has a test that says so.
+- An app that works today keeps working. The only new complaint is about loading a file in every frame, and the app still runs.
 - GCC and MSVC build Bare without new warnings, and every existing test passes on both.
 - Nothing opens a window. Apps run only through `bare test`, `bare tree` or `bare time`, with `SDL_VIDEO_DRIVER=dummy`. Never run `bench/bench.ps1`.
 - Temporary files go into a folder of your own, never straight into the system's temp folder.
