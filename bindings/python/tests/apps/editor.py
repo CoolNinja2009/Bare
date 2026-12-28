@@ -43,6 +43,8 @@ while bare.frame():
     if bare.lib.bare_key_pressed(bare.KEY_F2):
         fail = not fail
         doc.insert("!")
+    if bare.key_pressed(bare.KEY_F4):
+        bare.editor_open(doc, bare.EDITOR_BAR_REPLACE)         # its shortcut is another one on a Mac
     whole = whole or bare.lib.bare_key_pressed(bare.KEY_F3)
     with bare.column(width=bare.GROW, height=bare.GROW):
         try:

@@ -1,4 +1,4 @@
-"""The window's module where no app is needed, and Ctrl+C on SDL's dummy driver, which has no desktop."""
+"""The window's module where no app is needed, and Ctrl+C on a driver of SDL's without a desktop."""
 import os
 import re
 import subprocess
@@ -10,6 +10,7 @@ import bare
 
 HERE = Path(__file__).resolve().parent
 PACKAGE = HERE.parent / "bare"
+DRIVER = "offscreen" if sys.platform == "linux" else "dummy"        # neither shows anything; the dummy has no Vulkan
 
 # The design leaves these to bare.raw.
 RAW_ONLY = """bare_canvas_ bare_canvas_read bare_shader bare_shader_free bare_pass_ bare_draw_ bare_compute_ bare_buffer bare_buffer_update
@@ -56,9 +57,9 @@ class Interrupt(unittest.TestCase):
         for loop in ("frame", "run"):
             with self.subTest(loop=loop):
                 run = subprocess.run([sys.executable, str(HERE / "apps" / "interrupt.py"), loop], capture_output=True, text=True, timeout=15,
-                                     env={**os.environ, "SDL_VIDEO_DRIVER": "dummy"})
+                                     env={**os.environ, "SDL_VIDEO_DRIVER": DRIVER})
                 if "no window" in run.stdout:
-                    self.skipTest("the dummy driver can't open a window here")
+                    self.skipTest("no window without a desktop here")
                 self.assertRegex(run.stdout, "interrupted", run.stderr)
                 self.assertLess(float(run.stdout.split()[-1]), 1.0)
                 self.assertEqual(run.returncode, 0, run.stderr)

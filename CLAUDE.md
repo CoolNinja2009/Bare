@@ -182,7 +182,9 @@ then update `bench/README.md` and the **Optimizations** list below. Keep `docs/G
 handwritten layer per language sits on top. Python (ctypes, 3.10+): everything but the GPU programming calls, which stay raw.
 `bare.h` gained `bare_free`. Automatic ids hash the *address* of the file name, so a layer keeps one C string per file for ever.
 Tests (`python_*`, `bindings_*`): layout of every struct against the C compiler, apps driven by `bare test`, and `python_parity`: the
-widgets example has the same `bare tree` in C and Python. 1,000 boxes: ~3.5 ms of Python. VMSTATUS Not done: C++, Rust, Go, packages
+widgets example has the same `bare tree` in C and Python. 1,000 boxes: ~3.5 ms of Python. All 531
+tests pass with GCC and MSVC, all 514 on Arch (Ctrl+C there on SDL's offscreen driver); on macOS 26 (Intel) the Python tests ran by hand
+with its Python 3.9, as ctest wants 3.10, and Ctrl+C and the generator weren't checked. Not done: C++, Rust, Go, packages
 for download, a run by hand with a real mouse and keyboard.
 
 **2026-12-27: invisible testing (branch `invisible-testing`, TESTING.md, ARCHITECTURE §14).** `bare test APP script` runs an unchanged

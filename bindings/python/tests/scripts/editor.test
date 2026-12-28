@@ -15,7 +15,7 @@ expect text "fine"
 key shortcut+a
 type "x1 y22"
 expect text "'x1 y22'"
-key shortcut+h
+key f4
 click button ".*"
 type "(\\d+" in edit "Find"
 expect text "bad: missing ), unterminated subpattern"
