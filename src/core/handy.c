@@ -74,7 +74,10 @@ bool bare_every_(float seconds, const char *file, int line) {
     }
     bool now = ctx->time + 1e-4 >= e->last + seconds;
     /* Keeps the beat, but makes up nothing: after a long sleep it is true once. */
-    if (now) e->last = ctx->time - (e->last + seconds) < seconds ? e->last + seconds : ctx->time;
+    if (now) {
+        e->last = ctx->time - (e->last + seconds) < seconds ? e->last + seconds : ctx->time;
+        ctx->acted = true;   /* as after a click: what was declared before this call shows the old value */
+    }
     bare__want_frame_at(ctx, e->last + seconds);
     return now;
 }

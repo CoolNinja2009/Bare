@@ -509,7 +509,8 @@ struct BareContext {
     uint8_t       key_down[BARE_KEY_COUNT_], key_pressed[BARE_KEY_COUNT_];
     BareCursor    cursor;
     bool          mouse_moved;       /* since the last frame ended */
-    bool          acted;             /* a press, a release, a drag or the wheel reached an element since the last frame ended */
+    bool          acted;             /* a press, a release, a drag or the wheel reached an element since the last frame
+                                      * ended, or bare_every was true: one more frame */
     BareVec2      wheel;             /* bare_wheel: DOM deltas since the last frame ended */
     uint8_t       side_pressed;      /* bit 0 Back, bit 1 Forward: pressed since the last frame ended */
     BareVec2      press_pos;         /* where the left button last went down */

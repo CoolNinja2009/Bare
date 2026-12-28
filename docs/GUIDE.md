@@ -512,12 +512,12 @@ if (bare_key_down(BARE_KEY_SHORTCUT) && bare_key_pressed(BARE_KEY_S)) save();
 is true once per period and wakes the app for it:
 
 ```c
-if (running && bare_every(1)) seconds++;
 bare_text(bare_fmt("%d s", seconds), .size = 32);
+if (running && bare_every(1)) seconds++;
 ```
 
-Call it before the elements that show what it changes. A frame without the call starts it over (here: pausing), and
-after a long sleep it is true once, not once for each period missed.
+One more frame follows a true one, so text declared before the call shows the new value at once. A frame without the
+call starts it over (here: pausing), and after a long sleep it is true once, not once for each period missed.
 
 ### Text fields and keyboard focus
 

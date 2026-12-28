@@ -194,6 +194,49 @@ TEST(every_steady_frame_allocates_nothing) {
     reset();
 }
 
+/* One frame that shows a counter before the call that steps it; true if another frame was asked for. */
+static int ticks;
+static bool shows_then_steps(double time) {
+    bool more = false;
+    begin(time);
+    bare_text(bare_fmt("%d", ticks), .size = 16);
+    if (bare_every(1)) ticks++;
+    bare_ctx_end(ctx, &more);
+    return more;
+}
+static char shown(void) { return ctx->elems[ctx->elem_count - 1].text->str[0]; }
+
+TEST(every_shows_the_new_value_at_once) {
+    ticks = 0;
+    CHECK(!shows_then_steps(0.0));
+    CHECK(!shows_then_steps(0.5));
+    CHECK(shows_then_steps(1.0));      /* stepped after the text was declared */
+    CHECK(shown() == '0');
+    CHECK(!shows_then_steps(1.0));     /* the follow-up, and no other after it */
+    CHECK(shown() == '1');
+    reset();
+}
+
+/* Runs as bare_frame does: the next frame at once when asked for, otherwise at the wake time. */
+TEST(every_true_frame_is_followed_by_one_frame) {
+    ticks = 0;
+    double t = 0;
+    int frames = 0, asked = 0;
+    while (t < 3.5) {
+        int before = ticks;
+        bool more = shows_then_steps(t);
+        frames++;
+        asked += more;
+        CHECK(more == (ticks != before));
+        if (more) t += 0.016;
+        else t = bare_ctx_wake_time(ctx);
+        CHECK(t >= 0 && frames < 20);
+    }
+    CHECK(ticks == 3 && asked == 3);
+    CHECK(frames == 7);                /* the first, then two for each period */
+    reset();
+}
+
 /* The older calls stand beside the new ones. */
 TEST(textf_still_shows_its_text) {
     begin(0);
@@ -229,6 +272,8 @@ int main(void) {
     RUN(every_of_two_components_are_apart);
     RUN(every_leaves_automatic_ids_alone);
     RUN(every_needs_a_positive_time);
+    RUN(every_shows_the_new_value_at_once);
+    RUN(every_true_frame_is_followed_by_one_frame);
     RUN(every_steady_frame_allocates_nothing);
     RUN(textf_still_shows_its_text);
     RUN(wake_in_and_every_the_earlier_wins);
