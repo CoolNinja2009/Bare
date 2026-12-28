@@ -177,6 +177,13 @@ then update `bench/README.md` and the **Optimizations** list below. Keep `docs/G
 
 ## Current status
 
+**2026-12-28 (later): one hidden desktop for all `bare test` runs (branch `one-test-desktop`, Windows).** Each run made its own, and Windows'
+compositor (`dwm.exe`) works for every new one. Measured from a fresh sign-in at 10 runs a second, in % of a core while a window moves: 15
+before, 22 after 1,800 runs on one shared desktop, then 50-60 after 1,800 with one each, and still about 45 a few minutes later. The frame rate stayed at
+200, so this is a likely cause of the user's lag, not a proven one. `spawn_win32.c` opens `bare-test`; `waitfor.exe` keeps it for 5 minutes
+between runs. Test: `one_hidden_desktop`. All 515 tests pass with GCC and MSVC. Limits: the load with the fixed tool was measured only on a
+busy PC, which says nothing; a run after one with administrator rights makes its own desktop (untested).
+
 **2026-12-28: Bare for other languages, Python first (branch `language-bindings`, bindings/python/README.md).** One shared library,
 `bare_shared`, that exports exactly `bare.h`; `bindings/generate.py` writes the raw module and export lists from the header, and a
 handwritten layer per language sits on top. Python (ctypes, 3.10+): everything but the GPU programming calls, which stay raw.
