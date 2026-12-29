@@ -1067,7 +1067,7 @@ expect #rows contains "Row 3"
     # bare cc: the hints after a failed build. test_cc has the output of all three compilers in files, the others ask the compiler of this
     # build. A failed build of the folder's own files is no failure of a test, so they aren't targets.
     set(tool ${PROJECT_SOURCE_DIR}/tools/bare)
-    add_executable(test_cc test_cc.c ${tool}/advice.c ${tool}/alike.c ${tool}/errors.c ${tool}/mixup.c ${tool}/names.c ${tool}/source.c
+    add_executable(test_cc test_cc.c ${tool}/advice.c ${tool}/alike.c ${tool}/around.c ${tool}/errors.c ${tool}/mixup.c ${tool}/names.c ${tool}/source.c
                    ${tool}/spawn_$<IF:$<BOOL:${WIN32}>,win32,posix>.c)
     add_executable(fake_cc apps/fake_cc.c)
     set_target_properties(fake_cc PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/apps)
@@ -1098,7 +1098,7 @@ expect #rows contains "Row 3"
         set_tests_properties(cc_variables PROPERTIES FIXTURES_SETUP cc_variables)
         list(APPEND cc -DVARIABLES=${variables})
     endif()
-    foreach(name fine theme fields other_kind input style no_address no_struct unknown constants events raylib imgui condition to_bool assign own mixed mixed_color callback number brackets label headers)
+    foreach(name fine theme fields other_kind input style no_address no_struct unknown constants events raylib imgui condition to_bool assign own mixed mixed_color callback number brackets label headers obeyed)
         add_test(NAME cc_${name} COMMAND ${cc} -DCASE=${name} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cc/${name} -P ${CMAKE_CURRENT_SOURCE_DIR}/cc.cmake)
         set_tests_properties(cc_${name} PROPERTIES FIXTURES_REQUIRED cc_variables TIMEOUT 120)
     endforeach()

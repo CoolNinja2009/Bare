@@ -532,7 +532,7 @@ BareBox.scrollY | use .scroll = BARE_SCROLL_Y, or .clip = true to cut off what s
 BareBox.alpha | use .opacity, from 0 to 1
 BareBox.transparency | .opacity is the opposite: 1 is solid, near 0 can hardly be seen
 BareBox.visible | take it out, and put the whole call in an if: if (shown) { ... }
-BareBox.hidden | take it out, and put the whole call in an if: if (shown) { ... }
+BareBox.hidden | take it out, and put the whole call in an if: if (!hidden) { ... }
 BareBox.display | -
 BareBox.enabled | .disabled is the opposite
 BareBox.is_disabled | use .disabled
@@ -666,7 +666,7 @@ BareTextStyle.border | take it out, and put bare_row(.border = ...) { } around t
 BareTextStyle.radius | take it out, and put bare_row(.radius = ...) { } around this bare_text. Nothing else changes
 BareTextStyle.gap | take it out, and put bare_row(.gap = ...) { } around this bare_text. Nothing else changes
 BareTextStyle.visible | take it out, and put the whole call in an if: if (shown) { ... }
-BareTextStyle.hidden | take it out, and put the whole call in an if: if (shown) { ... }
+BareTextStyle.hidden | take it out, and put the whole call in an if: if (!hidden) { ... }
 BareTextStyle.z_index | what comes later lies on top
 BareTextStyle.alpha | use .opacity, from 0 to 1
 BareTextStyle.transparency | .opacity is the opposite: 1 is solid, near 0 can hardly be seen

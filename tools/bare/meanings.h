@@ -289,9 +289,9 @@ static const char colour_note[] = "use BARE_HEX(rgb) or BARE_RGB(r, g, b)";
 static const struct { const char *header, *functions, *values; } standard[] = {
     { "stdlib.h", "atof atoi atol strtol strtod strtof strtoul abs malloc calloc realloc free exit qsort bsearch rand srand getenv", "RAND_MAX EXIT_SUCCESS EXIT_FAILURE" },
     { "string.h", "strlen strcmp strncmp strcpy strncpy strcat strncat strstr strchr strrchr strtok strdup memcpy memmove memset memcmp", "" },
-    { "stdio.h", "snprintf sprintf printf fprintf sscanf puts fopen fclose fgets fputs fread fwrite fscanf remove rename", "EOF" },
+    { "stdio.h", "snprintf sprintf printf fprintf sscanf puts fopen fclose fgets fputs fread fwrite fscanf", "EOF" },
     { "ctype.h", "tolower toupper isdigit isalpha isalnum isspace isupper islower ispunct", "" },
-    { "math.h", "fabs fabsf sin sinf cos cosf tan tanf atan2 atan2f exp log log10 floor floorf ceil ceilf round roundf lround pow powf sqrt sqrtf fmod fmodf fmin fmax", "" },
+    { "math.h", "fabs fabsf sin sinf cos cosf tan tanf atan2 atan2f exp log10 floor floorf ceil ceilf round roundf lround pow powf sqrt sqrtf fmod fmodf fmin fmax", "" },
     { "time.h", "time clock localtime gmtime strftime mktime difftime", "CLOCKS_PER_SEC" },
     { "limits.h", "", "INT_MAX INT_MIN UINT_MAX LONG_MAX" },
     { "float.h", "", "FLT_MAX DBL_MAX FLT_EPSILON" },

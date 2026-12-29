@@ -1,1 +1,1 @@
-hint     number.c:7: bare_input edits a text, and "celsius" is none. Before the loop: char celsius_text[64] = ""; Then: bare_input(celsius_text, sizeof celsius_text, ...). In the loop: celsius = atof(celsius_text);
+hint     number.c:7: bare_input edits a text, and "celsius" is none. Before the loop: char celsius_text[64] = ""; Then: if (bare_input(celsius_text, sizeof celsius_text, ...).changed) celsius = atof(celsius_text);

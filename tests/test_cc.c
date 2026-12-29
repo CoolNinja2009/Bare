@@ -344,6 +344,18 @@ TEST(nothing_is_lost) {
         { "bare_text(\"a\", .padding = n * 2, .size = 9);", "BareTextStyle padding", ": take it out, and put bare_row(.padding = n * 2) { } around this bare_text. N" },
         { "bare_text(\"a\", .maxWidth = 90);", "BareTextStyle maxWidth", "put bare_row(.max_width = 90) { } around this bare_text. N" },
         { "bare_span(\"a\", .label = \"b\");", "BareTextStyle label", ": leave it out: a text is its own name." },
+        { "bare_span(\"a\", .padding = 4);", "BareTextStyle padding", ": leave it out, a span flows with its paragraph." },
+        { "bare_span(\"a\", .hover = { .color = t->accent });", "BareTextStyle hover", ": leave it out, a span flows with its paragraph." },
+        { "bare_span(\"a\", .margin = 4);", "BareTextStyle margin", ": leave it out, a span flows with its paragraph." },
+        { "bare_text(\"a\", .hover = { .color = t->accent });", "BareTextStyle hover", ": take it out, and put bare_row(.hover = { .text_color = t->accent }) { } around this bare_text. N" },
+        { "bare_text(\"a\", .color = t->muted, .size = 9, .press = { .shadow = { .color = t->text }, .color = t->accent });", "BareTextStyle press",
+          ": take .color and .press out, and put bare_row(.text_color = t->muted, .press = { .shadow = { .color = t->text }, .text_color = t->accent }) { } around this bare_text. N" },
+        { "bare_text(\"a\", .border = 1, .size = 9,\n    .border_color = t->border);", "BareTextStyle border",
+          ": take .border and .border_color out, and put bare_row(.border = 1, .border_color = t->border) { } around this bare_text. N" },
+        { "BareTextStyle s = { .width = 90, .size = 9 };", "BareTextStyle width", ": take it out, and put bare_row(.width = 90) { } around the bare_text that uses it. N" },
+        { "bare_text(\"a\", .hidden = done);", "BareTextStyle hidden", ": take it out, and put the whole call in an if: if (!done) { ... } It" },
+        { "bare_row(.gap = 4, .hidden = n > 3) {}", "BareBox hidden", ": take it out, and put the whole call in an if: if (!(n > 3)) { ... } It" },
+        { "bare_button(\"a\", .visible = open);", "BareBox visible", ": take it out, and put the whole call in an if: if (open) { ... } It" },
         { "bare_text(\"a\", .width = 90); bare_text(\"b\", .width = 80);", "BareTextStyle width", "put bare_row(.width = ...) { } around" },
         { "bare_text(\"a\", .image = load(\"b\"));", "BareTextStyle image", "put bare_row(.image = ...) { } around" },
         { "bare_row(.width = 90, .text = \"a\") {}", "BareBox text", "put a bare_text(...) with it in the { } of this bare_row. N" },
@@ -351,12 +363,13 @@ TEST(nothing_is_lost) {
         { "bare_row(.font_size = 20) {}", "BareBox font_size", ": take it out, and give the bare_text in its { } .size. It" },
         { "bare_row(.bold = true) {}", "BareBox bold", ": that is for the bare_text in its { }: use .weight = BARE_BOLD. It" },
         { "bare_button(\"a\", .bold = true);", "BareBox bold", ": leave it out: only bare_text has that. It" } };
-    char path[600], output[900];
+    char path[600], output[900], *obeyed = read_file("obeyed", "c");
+    CHECK(obeyed);
     snprintf(path, sizeof path, "%s.c", scratch);
     for (int i = 0; i < (int)(sizeof lines / sizeof lines[0]); i++) {
         FILE *f = bare_open(path, "wb");
         CHECK(f);
-        if (!f) return;
+        if (!f || !obeyed) return;
         fprintf(f, "    %s\n", lines[i][0]);
         fclose(f);
         const char *member = strchr(lines[i][1], ' ');
@@ -365,7 +378,33 @@ TEST(nothing_is_lost) {
         bool right = strstr(got, lines[i][2]) != NULL;
         if (!right) printf("    %s\n      %s\n", lines[i][0], got);
         CHECK(right);
+        /* What it says to write is in obeyed.c, which the compiler reads. */
+        const char *code = strstr(got, "bare_row(."), *end = code ? strstr(code, " { }") : NULL;
+        if (!code && (code = strstr(got, "if (")) != NULL) end = strstr(code, " { ...");
+        if (!code || !end || strstr(code, "= ...)") || !strncmp(code, "bare_row(...", 12)) continue;
+        code = bare_piece(code, end);
+        if (!strstr(obeyed, code)) printf("    obeyed.c hasn't got %s\n", code);
+        CHECK(strstr(obeyed, code));
     }
+}
+
+/* Each field of a call is an error of its own, and the first hint has them all. */
+TEST(one_row_for_all) {
+    char path[600], output[2400];
+    snprintf(path, sizeof path, "%s.c", scratch);
+    FILE *f = bare_open(path, "wb");
+    CHECK(f);
+    if (!f) return;
+    fprintf(f, "bare_text(\"a\", .border = 1, .border_color = red, .radius = 4); bare_text(\"b\", .gap = 2);\n");
+    fclose(f);
+    static const struct { const char *name; int column; } fields[] = { { "border", 17 }, { "border_color", 30 }, { "radius", 51 }, { "gap", 80 } };
+    *output = 0;
+    for (int i = 0; i < 4; i++)
+        snprintf(output + strlen(output), sizeof output - strlen(output), "%s:1:%d: error: 'BareTextStyle' has no member named '%s'\n", path, fields[i].column, fields[i].name);
+    const char *got = hints(output, HEADER), *second = strchr(got, '\n');
+    CHECK(strstr(got, "take .border, .border_color and .radius out, and put bare_row(.border = 1, .border_color = red, .radius = 4) { } around"));
+    CHECK(second && strstr(second, "take it out, and put bare_row(.gap = 2) { } around"));
+    CHECK(second && !strchr(second + 1, '\n')[1]);
 }
 
 /* A function of C whose header isn't there. */
@@ -377,6 +416,7 @@ TEST(headers) {
         { "n = floor(x);", "implicit declaration of function 'floor'", "#include <math.h>\n" },
         { "n = strcmp(a, b);", "implicit declaration of function 'atof'\ncc.c:1:2: error: implicit declaration of function 'strcmp'", "atof is C's own. Put this line" },
         { "n = RAND_MAX;", "'RAND_MAX' undeclared", "#include <stdlib.h>\n" },
+        { "n = remove(s);", "implicit declaration of function 'remove'", NULL },          /* a word that apps use themselves */
         { "time = 3;", "'time' undeclared", NULL },                                     /* a variable is missing */
         { "n = round(x); } static int round(int x) {", "implicit declaration of function 'round'", NULL },
         { "\n#include <math.h>\n floor(x);", "implicit declaration of function 'floor'", NULL } };
@@ -492,6 +532,7 @@ int main(int argc, char **argv) {
     RUN(right_beside_wrong);
     RUN(missing_colours);
     RUN(nothing_is_lost);
+    RUN(one_row_for_all);
     RUN(headers);
     RUN(syntax);
     RUN(own_style);

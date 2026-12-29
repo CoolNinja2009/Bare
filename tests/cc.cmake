@@ -77,7 +77,7 @@ if(CASE)
     file(READ "${CMAKE_CURRENT_LIST_DIR}/cc/${CASE}.hint" want)
     string(REPLACE "\r" "" want "${want}")
     # Else a compiler that finds no header would do for the files that get no hint.
-    if((CASE STREQUAL "fine" AND NOT plain EQUAL 0) OR (NOT CASE STREQUAL "fine" AND plain EQUAL 0) OR before MATCHES "stdbool")
+    if((CASE MATCHES "^(fine|obeyed)$" AND NOT plain EQUAL 0) OR (NOT CASE MATCHES "^(fine|obeyed)$" AND plain EQUAL 0) OR before MATCHES "stdbool")
         message(SEND_ERROR "the compiler says something else about ${CASE}.c than it should:\n${before}")
     endif()
     cc("${COMPILER}" ${OPTIONS})

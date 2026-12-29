@@ -36,6 +36,7 @@ typedef struct BareValue {
     const char *nest[3];         /* .hover = { .color = ... }: "hover", the innermost first */
     int depth;                   /* how many of nest */
     const char *from, *to;       /* its place in the text */
+    const char *open;            /* the bracket right around it, the same one for all fields of a call */
 } BareValue;
 /* The line, and with it the whole of a call that goes on over several lines: a compiler can name another line of it than the one that is wrong. */
 bool bare_source_region(const BareSource *s, int line, const char **from, const char **to);

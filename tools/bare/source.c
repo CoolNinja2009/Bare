@@ -272,7 +272,7 @@ static const char *cast_before(const BareSource *s, const char *open) {
 
 /* Fills root and nest: what the brackets around p are. */
 static void find_root(const BareSource *s, const char *p, BareValue *v) {
-    v->root = NULL, v->depth = 0;
+    v->root = v->open = NULL, v->depth = 0;
     for (;;) {
         int depth = 0;
         for (;; p--) {
@@ -281,6 +281,7 @@ static void find_root(const BareSource *s, const char *p, BareValue *v) {
             if (strchr(")]}", c)) depth++;
             else if (strchr("([{", c) && depth-- == 0) break;
         }
+        if (!v->open) v->open = p - 1;
         const char *open = p - 1, *last = before(s, open), *name = last ? name_until(s, last + 1) : NULL;
         if (*open == '(') {
             if (name) v->root = bare_piece(name, last + 1);

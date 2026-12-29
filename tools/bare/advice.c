@@ -1,5 +1,6 @@
 #include "advice.h"
 #include "alike.h"
+#include "around.h"
 #include "errors.h"
 #include "mixup.h"
 #include "names.h"
@@ -24,6 +25,7 @@ typedef struct Advice {
     int count;
     const char *listed[HINTS];   /* the structs whose names stand in an earlier hint */
     int listed_count;
+    const char *places[HINTS + 1];   /* the calls that a hint of a row around a text was about */
     const char *noted;           /* the last answer about a name: once is enough for all of BARE_EVENT_... */
     const char *headers[HEADERS], *header_users[HEADERS], *header_file;   /* the headers of C that are missing, and a name out of each */
     int header_count, header_line;
@@ -96,6 +98,7 @@ static bool add_answer(const Advice *a, Hint *h, const BareStruct *s, const char
     const BareStruct *state = bare_names_struct(&a->names, "BareState");
     const char *answer = bare_names_field(state, member) ? member : bare_alike_answer(&a->names, member);
     if (!answer && !bare_alike_event(member)) return false;
+    if (call && !strcmp(call, "bare_span")) return false;   /* it gives nothing back */
     if (!strcmp(s->name, "BareTextStyle") && bare_names_field(bare_names_struct(&a->names, "BareBox"), member)) return false;   /* .hover: a row's look */
     bool input = !strcmp(s->name, "BareInput");
     if (!answer) answer = input ? "changed" : "clicked";
@@ -113,22 +116,8 @@ static bool add_answer(const Advice *a, Hint *h, const BareStruct *s, const char
     return true;
 }
 
-/* What the line gives to .member, to say it again. "...": it has a text in it, which isn't in the source here, or it is there twice. */
-static const char *given(const Advice *a, const char *member, int line) {
-    const char *from, *to, *value = NULL;
-    BareValue v;
-    if (!a->has_source || !bare_source_region(&a->source, line, &from, &to)) return "...";
-    for (const char *at = from; bare_source_value(&a->source, &at, to, &v);) {
-        if (strcmp(v.field, member)) continue;
-        const char *start = strchr(v.from, '=') + 1;
-        if (value || v.to - start > 60 || memchr(start, '"', (size_t)(v.to - start)) || memchr(start, '\n', (size_t)(v.to - start))) return "...";
-        value = bare_piece(start, v.to);
-    }
-    return value && *value ? value : "...";
-}
-
 /* It has the name in another struct: a text has no padding, a button no font size. The rest of the call must outlive the repair. */
-static bool add_other(const Advice *a, Hint *h, const BareStruct *s, const char *call, const char *member, int line) {
+static bool add_other(const Advice *a, Hint *h, const BareStruct *s, const char *call, const char *member, const BareAround *around) {
     static const char *const others[][3] = { { "BareTextStyle", "BareBox", "" }, { "BareInput", "BareBox", "" }, { "BareBox", "BareTextStyle", "bare_text" },
                                              { "BareBox", "BareInput", "bare_input" } };
     for (int i = 0; i < 4; i++) {
@@ -137,6 +126,10 @@ static bool add_other(const Advice *a, Hint *h, const BareStruct *s, const char 
         const char *note = other && !name ? bare_alike_field_note(&a->names, other, member) : NULL;
         if (note && i == 2 && !strncmp(note, "leave it out", 12)) continue;   /* a text can't have it either */
         bool inside = i == 2 && is_block(a, call);   /* there can be a text in its { } */
+        if (!i && (note || name) && call && !strcmp(call, "bare_span")) {   /* a row would end the paragraph */
+            add(h, ": leave it out, a span flows with its paragraph");
+            return true;
+        }
         if (note && !i) add(h, ": that is for a row around the text: %s", note);
         else if (note && inside) add(h, ": that is for the bare_text in its { }: %s", note);
         else if (note && i > 1) add(h, ": leave it out: only %s has that", others[i][2]);
@@ -146,10 +139,25 @@ static bool add_other(const Advice *a, Hint *h, const BareStruct *s, const char 
         else if (i > 1) add(h, ": leave it out: only %s has .%s", others[i][2], name);
         else if (i && !strstr("color border border_color radius padding pad shadow opacity min_width max_width", name)) continue;
         else if (i) add(h, ": that is its box: .style = &(BareBox){ .style = &bare_theme()->input, .%s = ... }", name);
-        else add(h, ": take it out, and put bare_row(.%s = %s) { } around this %s. Nothing else changes", name, given(a, member, line), call ? call : "bare_text");
+        else add(h, ": take %s out, and put bare_row(%s) { } around %s%s. Nothing else changes", around->out, around->fields, around->variable ? "the " : "this ",
+                 around->variable ? "bare_text that uses it" : call);
         return true;
     }
     return false;
+}
+
+/* "... if (shown) { ... }", with what the app gave: .hidden = done: if (!done) { ... } */
+static void add_note(const Advice *a, Hint *h, const BareError *e, const char *note) {
+    const char *test = strstr(note, "if (shown)");
+    if (!test) {
+        add(h, ": %s", note);
+        return;
+    }
+    bool hidden = strstr(e->a, "idden") != NULL;
+    const char *value = a->has_source ? bare_around_value(&a->source, e) : NULL;
+    bool plain = !value || !value[strcspn(value, " &|<>=?+-*/!")];
+    add(h, ": %.*sif (%s%s%s%s)%s", (int)(test - note), note, hidden ? "!" : "", hidden && !plain ? "(" : "", value ? value : hidden ? "hidden" : "shown",
+        hidden && !plain ? ")" : "", test + 10);
 }
 
 static bool advise_member(Advice *a, const BareError *e, Hint *h, int *line) {
@@ -164,6 +172,11 @@ static bool advise_member(Advice *a, const BareError *e, Hint *h, int *line) {
     bool options = strstr("BareBox BareTextStyle BareInput", s->name) != NULL;
     int count = 0;
     char group[600];
+    const char *row = !strcmp(s->name, "BareTextStyle") && !note && !meant ? bare_alike_field(bare_names_struct(&a->names, "BareBox"), e->a) : NULL;
+    BareAround around = { "it", "", NULL, false };
+    if (row) around = bare_around(&a->names, a->has_source ? &a->source : NULL, e, row);
+    for (int i = 0; i < a->count; i++) if (around.place && a->places[i] == around.place) return false;   /* the hint had all fields of the call */
+    a->places[a->count] = around.place;
     add(h, "%s has no \"%s\"", s->name, e->a);
     if (!strcmp(s->name, "BareTheme") && a->has_source && bare_mixup_group(&a->names, &a->source, e, group, sizeof group)) {
         add(h, ": %s", group);
@@ -176,7 +189,8 @@ static bool advise_member(Advice *a, const BareError *e, Hint *h, int *line) {
         const char *rgb = a->has_source && !strcmp(s->name, "BareTheme") ? strstr(note, "Write BARE_RGB(") : NULL;
         const char *write = rgb ? bare_mixup_missing(&a->names, &a->source, e, rgb + 6) : NULL;
         if (write) add(h, ": %.*s%s", (int)(rgb - note), note, write);
-        else add(h, ": %s", note);
+        else if (call && !strcmp(call, "bare_span") && strstr(note, "around")) add(h, ": leave it out, a span flows with its paragraph");
+        else add_note(a, h, e, note);
     } else if (options && bare_alike_argument(e->a)) {   /* no likeness here: .text isn't .text_color */
         if (form && !is_block(a, call) && strncmp(form->form + strlen(call), "(...", 4))
             add(h, ": what comes first in the call has no name: %s", form->form);
@@ -184,7 +198,7 @@ static bool advise_member(Advice *a, const BareError *e, Hint *h, int *line) {
             add(h, call && !strcmp(call, "bare_box") ? ": bare_box has no { }. Make it a bare_row(...) { } with all its other fields, and put its text in a bare_text(...) in the { }"
                    : call ? ": take it out, and put a bare_text(...) with it in the { } of this %s. Nothing else changes"
                           : ": take it out, and put a bare_text(...) with it in the { }. Nothing else changes", call);
-    } else if (!options || (!add_answer(a, h, s, call, e->a) && !add_other(a, h, s, call, e->a, *line))) {
+    } else if (!options || (!add_answer(a, h, s, call, e->a) && !add_other(a, h, s, call, e->a, &around))) {
         count = bare_alike_fields(s, e->a, first, 4);
         for (int i = 0; i < count; i++) add(h, "%s.%s", i ? " " : ". The closest: ", first[i]);
     }
@@ -302,8 +316,8 @@ static bool advise_syntax(Advice *a, const BareError *e, Hint *h) {
 static bool advise_text(Advice *a, const BareError *e, Hint *h) {
     const char *name = a->has_source ? bare_source_number(&a->source, "bare_input", e->line) : NULL;
     if (!name) return false;
-    add(h, "bare_input edits a text, and \"%s\" is none. Before the loop: char %s_text[64] = \"\"; Then: bare_input(%s_text, sizeof %s_text, ...). "
-           "In the loop: %s = atof(%s_text);", name, name, name, name, name, name);
+    add(h, "bare_input edits a text, and \"%s\" is none. Before the loop: char %s_text[64] = \"\"; Then: "
+           "if (bare_input(%s_text, sizeof %s_text, ...).changed) %s = atof(%s_text);", name, name, name, name, name, name);
     return true;
 }
 
