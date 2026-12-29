@@ -1,10 +1,28 @@
 """Correct uses that a type checker has to accept (test_window.py). It is never run."""
+# mypy: warn-unused-ignores
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import bare
+
+if TYPE_CHECKING:
+    from typing_extensions import Unpack
+
+    from bare._options import BoxOptions
 
 
 class Finder:
     def prepare(self, query: str, flags: int) -> None: ...
     def match(self, line: str, start: int) -> None: ...
+
+
+def own_button(label: str, **o: Unpack[BoxOptions]) -> bool:        # an app's own, from before boxes had a label
+    return bare.button(label, **o).clicked
+
+
+def own_slider(value: int, whole: bool) -> float:
+    return bare.slider(value, 0, 10, whole=whole)
 
 
 bare.window(400, 300, "typed", frameless=True)
@@ -23,6 +41,8 @@ while bare.frame():
         if bare.every(1):
             count += 1
         count = bare.slider(count, 0, 10, whole=True, label="Count")
+        bare.slider(1.5, 0, 2, whole=True)              # type: ignore[call-overload]   # it has to be refused
+        own_button("a", width=50)
         volume = bare.slider(volume, 0, 1, label="Volume")
         wrap = bare.checkbox("Wrap", wrap, label="Wrap lines")
         wrap = bare.checkbox(label="Wrap", value=wrap, width=100)
