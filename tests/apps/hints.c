@@ -1,4 +1,4 @@
-/* What `bare test` explains: controls that got no room, and keys that a focused element took. The first argument says which. */
+/* What `bare test` explains: controls that got no room, keys that a focused element took, what is drawn only once. The first argument says which. */
 #include "bare.h"
 #include <string.h>
 #include <time.h>
@@ -131,11 +131,75 @@ static void keys(const char *how) {
     bare_text(bare_fmt("deleted %d", deleted), .size = 14);
 }
 
+/* What is drawn for one frame by mistake, as a model writes it, and what leaves at once for another reason. */
+static void once(void) {
+    static bool kept, loading, saved, news, left;
+    static char word[32], name[32];
+    static double toast = -1;
+    bool local = false;   /* starts over in every frame */
+    if (bare_button("Delete").clicked) {
+        bare_text("Are you sure?", .size = 14);
+        bare_row(.gap = 8) {
+            if (bare_button("Yes").clicked) kept = true;
+            (void)bare_button("No");
+        }
+    }
+    if (bare_button("Local").clicked) local = true;
+    if (local) bare_text("Local question", .size = 14);
+    if (bare_input(name, sizeof name, .label = "Name", .width = 200).submitted) bare_text("Sent", .size = 14);
+    if (bare_input(word, sizeof word, .label = "Word", .width = 200).changed) bare_text("Edited", .size = 14);
+    if (!strcmp(word, "a")) bare_text("Ant", .size = 14);
+    if (bare_checkbox("News", &news)) bare_text("Changed", .size = 14);
+    if (bare_key_pressed(BARE_KEY_F5)) bare_text("Refreshed", .size = 14);
+    if (bare_key_down(BARE_KEY_F6)) bare_text("Scores", .size = 14);
+    BareState hold = bare_button("Hold");
+    if (hold.pressed) bare_text("Held", .size = 14);
+    if (hold.hovered) bare_text("A tip", .size = 14);
+    if (bare_button("Toast").clicked) toast = bare_time();
+    if (toast >= 0 && bare_time() - toast < 2) bare_text("Copied", .size = 14), bare_wake_in(0.1f);
+    if (bare_button("Leave").clicked) left = true;
+    if (!left) bare_text("Until then", .size = 14);
+    /* the frame after the one that says so does the work */
+    if (loading) loading = false, saved = true;
+    if (bare_button("Load").clicked) loading = true;
+    bare_text(loading ? "Loading" : saved ? "Loaded" : "Nothing yet", .size = 14);
+    bare_text(kept ? "Yes was clicked" : "Waiting", .size = 14);
+}
+
+/* A window that is too small for what is in it. */
+static void small(const char *how) {
+    static char text[32];
+    float grow = strcmp(how, "fit") ? BARE_GROW : 0;
+    if (!strcmp(how, "wide")) {
+        bare_row(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 16) {
+            bare_box(.width = 270, .height = 40, .color = BARE_RGB(60, 60, 60));
+            (void)bare_button("Convert", .width = 90);
+        }
+        return;
+    }
+    if (!strcmp(how, "drawer")) {   /* put there on purpose */
+        bare_column(.position = BARE_ABSOLUTE, .y = 160) { (void)bare_button("Convert"); }
+        return;
+    }
+    if (!strcmp(how, "window-high")) bare_box(.width = 20, .height = bare_window_size().y);   /* no window is large enough */
+    if (!strcmp(how, "percent")) bare_box(.width = 20, .height = BARE_PERCENT(100));
+    bool clip = !strcmp(how, "clip");
+    bare_column(.width = BARE_GROW, .height = grow, .padding = 24, .gap = 16, .clip = clip,
+                .scroll = !strcmp(how, "scroll") ? BARE_SCROLL_Y : BARE_SCROLL_NONE) {
+        bare_box(.width = 100, .height = !strcmp(how, "huge") ? 3000.0f : 60.0f, .color = BARE_RGB(60, 60, 60));
+        bare_input(text, sizeof text, .label = "Celsius", .width = 200, .height = 40);
+        (void)bare_button("Convert", .height = 40);
+        bare_text("Result", .size = 20, .line_height = 1);
+    }
+}
+
 int main(int argc, char **argv) {
     const char *how = argc > 1 ? argv[1] : "";
-    if (!bare_window(600, 700, "Hints")) return 1;
+    bool is_small = !strncmp(how, "small-", 6);
+    if (!bare_window(is_small ? 300 : 600, is_small ? 150 : 700, "Hints")) return 1;
     BareWindow second = strcmp(how, "alarm-windows") ? 0 : bare_window_new(.width = 200, .height = 100, .title = "Second");
     while (bare_frame()) {
+        if (is_small) { small(how + 6); continue; }
         bare_column(.padding = 20, .gap = 10) {
             if (!strcmp(how, "cramped")) cramped();
             else if (!strcmp(how, "roomy")) roomy();
@@ -146,6 +210,7 @@ int main(int argc, char **argv) {
                 if (muted) for (int i = 0; i < 2; i++) bare_box(.id = BARE_ID("twice"), .width = 4, .height = 4);
             }
             else if (!strcmp(how, "timer") || !strcmp(how, "ticking")) timer(how[1] == 'i' && how[2] == 'c');
+            else if (!strcmp(how, "once")) once();
             else if (!strcmp(how, "editor")) editor();
             else if (!strncmp(how, "quiz-", 5)) quiz(how + 5);
             else if (!strncmp(how, "alarm-", 6)) alarm_clock(how + 6);

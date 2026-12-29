@@ -9,6 +9,7 @@
 #include "aim.h"
 #include "clock.h"
 #include "events.h"
+#include "flash.h"
 #include "numbers.h"
 #include "run.h"
 #include "sight.h"
@@ -403,12 +404,12 @@ static BareActResult fail(void) {
     if (!look(&ctx, &l)) { bare__test_fail("the elements of the window can't be read"); return r; }
     if (says_gone(c) || c->want == BARE_WANT_COUNT) {
         say_count(ctx, &l);
-        if (!says_gone(c) && count_there(ctx, &l, &c->target) < (int)c->x) say_slept();
+        if (!says_gone(c) && count_there(ctx, &l, &c->target) < (int)c->x && !bare__flash_hint(&c->target)) say_slept();
         return r;
     }
     if (!bare__aim_find(&c->target, true, BARE_HOLDS, &window, &l, &i)) {
         /* Beside a word about what is wrong in the script it would lead away from that. */
-        if (c->want != BARE_WANT_ABSENT && bare__aim_plain_miss() && !say_slept()) see_number();
+        if (c->want != BARE_WANT_ABSENT && bare__aim_plain_miss() && !bare__flash_hint(&c->target) && !say_slept()) see_number();
         return r;
     }
     const char *why = not_so(ctx, &l, i, c);

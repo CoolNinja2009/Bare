@@ -9,6 +9,10 @@ const char *bare__unseen(const struct BareContext *ctx, const BareSeenList *l, i
 /* A bare_slider or bare_input that got no room to be used in: why, with the .width = BARE_GROW that did it if that is certain.
  * mark: as it goes after a line of the tree, else after the element's name in a sentence. false: it is fine, out is "". */
 bool        bare__cramped(const struct BareContext *ctx, const BareSeenList *l, int i, bool mark, char *out, size_t size);
+/* Element i lies past the right or lower edge of its window, or partly, because the window is too small for all that is in it. How large it would
+ * have to be, in *w and *h (an axis on which that isn't so: its size now), 0 if that isn't certain; and which box a .scroll in would help,
+ * written as "give the column around it .scroll = BARE_SCROLL_Y", "" if none surely does. false: neither is known. */
+bool        bare__outgrown(const struct BareContext *ctx, const BareSeenList *l, int i, int *w, int *h, char *scroll, size_t size);
 /* "   ! covered by box #sheet [...]", or "". */
 void        bare__sight_mark(const struct BareContext *ctx, const BareSeenList *l, int i, char *out, size_t size);
 /* The line of element i in `bare tree`, indented, with all its marks. all: the list is of all elements, and mistakes in the layout

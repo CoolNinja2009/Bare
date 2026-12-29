@@ -174,6 +174,7 @@ if(BARE_BACKEND STREQUAL "SDL3")
                 src/test/desk.c
                 src/test/events.c
                 src/test/faults.c
+                src/test/flash.c
                 src/test/guard.c
                 src/test/hints.c
                 src/test/numbers.c

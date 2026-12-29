@@ -127,6 +127,14 @@ sleeps until there is input, so a clock of its own stands still. `bare_every(1)`
 `hint     the app asked for the Enter key, but edit "Name" took it`: a focused field or button gets some keys before the app
 does, so `bare_key_pressed` said false. For Enter in a one-line field use its `.submitted`; a field keeps what it types with; else `bare_focus(0)` after the click.
 
+`hint     text "Are you sure?" was there for one frame only, right after the click`: `.clicked`, `.submitted`, `.changed` and
+`bare_key_pressed` are true in one frame, so what stands inside their `if` is drawn once. Set a bool there, `asking = true;`, and draw the
+question under `if (asking)`. The bool is declared before the loop: in the loop it starts over in every frame, which looks the same.
+
+`hint     the window is 300 x 150 and this needs at least 216 of height`: a click or a check is for something past the lower or right
+edge. Make the window larger, or let the outermost box scroll: it needs a `.height` for that, as `.height = BARE_GROW`. The number is the least
+that everything there now has room in, so what is shown later needs more.
+
 `hint     only the numbers differ`: a wrong sum looks like this, and so does a clock that stands still. Look at how the number is
 worked out first. If time should change it, call `bare_every(1)` in each frame.
 

@@ -213,7 +213,10 @@ static bool asked(BareContext *ctx, BareKey key, bool got) {
 
 bool bare_key_down(BareKey key) {
     BareContext *ctx = bare_ctx_current();
-    return ctx && asked(ctx, key, bare__key_down(ctx, key));
+    bool down = ctx && asked(ctx, key, bare__key_down(ctx, key));
+    if (down && key != BARE_KEY_SHORTCUT && key != BARE_KEY_CTRL && key != BARE_KEY_SHIFT && key != BARE_KEY_ALT && key != BARE_KEY_SUPER)
+        ctx->saw_key_down = true;
+    return down;
 }
 
 bool bare_key_pressed(BareKey key) {

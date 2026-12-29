@@ -208,6 +208,71 @@ bool bare__cramped(const BareContext *ctx, const BareSeenList *l, int i, bool ma
     return true;
 }
 
+static float side(const BareBox *b, int a) { return a ? b->height : b->width; }
+
+/* What the layout can't do without along an axis: the root's own .minc is the size of the window. */
+static float least_room(const BareContext *ctx, int a) {
+    const BareElem *root = &ctx->elems[0];
+    bool along = root->box.dir == (a ? BARE_COLUMN : BARE_ROW);
+    float room = along && root->child_count > 1 ? root->box.gap * (float)(root->child_count - 1) : 0;
+    for (int c = root->first_child; c >= 0; c = ctx->elems[c].next_sibling) {
+        float least = ctx->elems[c].minc[a];
+        room = along ? room + least : BARE__MAX(room, least);
+    }
+    return room + (a ? root->box.pad.top + root->box.pad.bottom : root->box.pad.left + root->box.pad.right);
+}
+
+/* A larger window would have room for it: nothing in the layout grows along with the window by more than its content asks for. */
+static bool window_would_do(const BareContext *ctx, int a, float window, float end) {
+    if (least_room(ctx, a) + 0.5f < end) return false;   /* something is larger than its content, as with BARE_PERCENT */
+    for (int i = 1; i < ctx->elem_count; i++) {
+        const BareElem *e = &ctx->elems[i];
+        float s = side(&e->box, a);
+        if (e->own || e->box.position == BARE_ABSOLUTE) continue;
+        if (s <= -2 || fabsf(s - window) < 0.5f) return false;   /* a percentage, or bare_window_size() */
+    }
+    return true;
+}
+
+bool bare__outgrown(const BareContext *ctx, const BareSeenList *l, int i, int *w, int *h, char *scroll, size_t size) {
+    const BareElem *root = &ctx->elems[0];
+    const float window[2] = { ctx->width, ctx->height };
+    BareRect r = l->at[i].rect;
+    const float end[2] = { r.x + r.w, r.y + r.h };
+    bool past[2] = { end[0] > window[0] + 0.5f, end[1] > window[1] + 0.5f };
+    int outer = l->at[i].hit, needs[2];
+    scroll[0] = 0;
+    *w = *h = 0;
+    if (!past[0] && !past[1]) return false;
+    /* Cut off by a box around it, or put there on purpose. */
+    for (int p = outer; p > 0; p = ctx->elems[p].parent) {
+        const BareBox *b = &ctx->elems[p].box;
+        if (b->position == BARE_ABSOLUTE || b->offset.x || b->offset.y || (p != l->at[i].hit && (b->clip || b->scroll))) return false;
+        outer = p;
+    }
+    bool would = true;
+    for (int a = 0; a < 2; a++) {
+        if (past[a]) would = would && window_would_do(ctx, a, window[a], end[a]);
+        needs[a] = (int)ceilf(past[a] ? least_room(ctx, a) - 0.01f : window[a]);
+    }
+    if (would) *w = needs[0], *h = needs[1];
+
+    /* The outermost box, if it has the window for itself and isn't larger than it by a size of its own. */
+    const BareElem *e = &ctx->elems[outer];
+    bool helps = outer != l->at[i].hit && root->child_count == 1;
+    char grow[64] = "";
+    for (int a = 0; a < 2; a++) {
+        if (!past[a]) continue;
+        float s = side(&e->box, a);
+        helps = helps && (s == 0 || s == BARE_GROW);
+        if (s == 0) snprintf(grow + strlen(grow), sizeof grow - strlen(grow), "%s = BARE_GROW, ", a ? ".height" : ".width");
+    }
+    if (helps)
+        snprintf(scroll, size, "give the %s around it %s.scroll = BARE_SCROLL_%s", e->box.dir == BARE_ROW ? "row" : e->box.dir == BARE_COLUMN ? "column" : "box",
+                 grow, past[0] && past[1] ? "BOTH" : past[0] ? "X" : "Y");
+    return would || helps;
+}
+
 void bare__tree_line(const BareContext *ctx, const BareSeenList *l, int i, bool all, char *out, size_t size) {
     static char line[BARE_SEEN_LINE], more[BARE_SEEN_LINE], hidden[BARE_SEEN_LINE + 100];
     const BareSeen *s = &l->at[i];

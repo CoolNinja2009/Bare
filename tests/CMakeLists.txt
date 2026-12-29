@@ -413,6 +413,66 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     cli_test(clock_a_caret 1 ${hints} "ARGS=--\;quiz-score" "DO=click edit \"Note\"\; ${two}" "MATCH=no element" "NOT_MATCH=frames came")
     cli_test(clock_a_runaway 1 ${hints} "ARGS=--\;quiz-runaway-every" "DO=${paris}\; ${two}" "MATCH=no element matches" "${no_hint}")
 
+    # What is drawn only in the frame of a click or a key.
+    set(delete "click button \"Delete\"")
+    set(sure "expect text \"Are you sure?\"")
+    set(set_a_bool " is drawn once: set a bool there, declared before the loop, and draw it under if [(]the bool[)]\n")
+    set(clicked "What stands inside if [(]....clicked[)]${set_a_bool}")
+    set(one_hint "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(once_click 1 ${hints} "ARGS=--\;once" "DO=${sure} absent\; ${delete}\; ${sure}"
+        "MATCH=no element matches.*\n  hint     text \"Are you sure[?]\" was there for one frame only, right after the click. ${clicked}" "${one_hint}")
+    cli_test(once_local 1 ${hints} "ARGS=--\;once" "DO=click button \"Local\"\; expect text \"Local question\"" "MATCH=text \"Local question\" was there.*${clicked}" "${one_hint}")
+    cli_test(once_next_action 1 ${hints} "ARGS=--\;once" "DO=${delete}\; expect text \"Waiting\"\; click button \"Yes\"" "MATCH=hint     button \"Yes\" was there for one frame only, right after the click")
+    cli_test(once_count 1 ${hints} "ARGS=--\;once" "DO=${delete}\; expect button \"No\" count 1" "MATCH=hint     button \"No\" was there for one frame only")
+    cli_test(once_after_wait 1 ${hints} "ARGS=--\;once" "DO=${delete}\; wait 1\; ${sure}" "MATCH=was there for one frame only" "${one_hint}")
+    cli_test(once_double_click 1 ${hints} "ARGS=--\;once" "DO=double-${delete}\; ${sure}" "MATCH=was there for 2 frames only, right after the double-click. ${clicked}")
+    cli_test(once_submitted 1 ${hints} "ARGS=--\;once" "DO=click edit \"Name\"\; key enter\; expect text \"Sent\""
+        "MATCH=text \"Sent\" was there for one frame only, right after the key. What stands inside if [(]bare_key_pressed[(]...[)][)] or if [(]....submitted[)]${set_a_bool}")
+    cli_test(once_key 1 ${hints} "ARGS=--\;once" "DO=key f5\; expect text \"Refreshed\"" "MATCH=text \"Refreshed\" was there for one frame only, right after the key")
+    cli_test(once_changed 1 ${hints} "ARGS=--\;once" "DO=type \"abc\" in edit \"Word\"\; expect text \"Edited\""
+        "MATCH=text \"Edited\" was there for 3 frames only, right after the typing. What stands inside if [(]....changed[)]${set_a_bool}")
+    cli_test(once_checkbox 1 ${hints} "ARGS=--\;once" "DO=click checkbox \"News\"\; expect text \"Changed\""
+        "MATCH=right after the click. What stands inside if [(]bare_checkbox[(]...[)][)]${set_a_bool}")
+    # It was never there, or left for another reason.
+    cli_test(once_not_never 1 ${hints} "ARGS=--\;once" "DO=${delete}\; expect text \"never\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(once_not_an_older_click 1 ${hints} "ARGS=--\;once" "DO=${delete}\; click button \"Leave\"\; ${sure}" "MATCH=no element matches" "${no_hint}")
+    cli_test(once_not_for_a_state 1 ${hints} "ARGS=--\;once" "DO=${delete}\; expect button \"Delete\" selected" "MATCH=it isn't selected" "${no_hint}")
+    cli_test(once_not_what_was_there 1 ${hints} "ARGS=--\;once" "DO=click button \"Leave\"\; expect text \"Until then\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(once_not_a_toast 1 ${hints} "ARGS=--\;once" "DO=click button \"Toast\"\; wait 3\; expect text \"Copied\"" "MATCH=no element matches" "NOT_MATCH=was there")
+    cli_test(once_not_while_held 1 ${hints} "ARGS=--\;once" "DO=click button \"Hold\"\; expect text \"Held\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(once_not_while_a_key_is_held 1 ${hints} "ARGS=--\;once" "DO=key f6\; expect text \"Scores\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(once_not_a_tip 1 ${hints} "ARGS=--\;once" "DO=click button \"Hold\"\; hover text \"Waiting\"\; expect text \"A tip\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(once_not_what_typing_took_away 1 ${hints} "ARGS=--\;once" "DO=type \"ab\" in edit \"Word\"\; expect text \"Ant\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(once_not_a_step 1 ${hints} "ARGS=--\;once" "DO=click button \"Load\"\; expect text \"Loading\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(once_gone 0 ${hints} "ARGS=--\;once" "DO=${delete}\; ${sure} gone\; ${sure} absent" MATCH=passed "${no_hint}")
+
+    # The window is too small for what is in it. 24 + 60 + 16 + 40 + 16 + 40 + 16 + 20 + 24 = 256
+    set(convert "click button \"Convert\"")
+    set(needs "outside the window, and nothing scrolls to it.*\n  hint     the window is 300 x 150 and this needs at least")
+    set(give "give the column around it .scroll = BARE_SCROLL_Y\n")
+    cli_test(small 1 ${hints} "ARGS=--\;small-grow" "DO=${convert}"
+        "MATCH=${needs} 256 of height: make the window larger in bare_window[(]300, 256, ...[)], or ${give}" "${one_hint}")
+    cli_test(small_fixed 0 ${hints} "ARGS=--size\;300x256\;--\;small-grow" "DO=${convert}\; expect text \"Result\"" MATCH=passed)
+    cli_test(small_expect 1 ${hints} "ARGS=--\;small-grow" "DO=expect text \"Result\"" "MATCH=hint     the window is 300 x 150 and this needs at least 256 of height")
+    cli_test(small_without_a_height 1 ${hints} "ARGS=--\;small-fit" "DO=${convert}"
+        "MATCH=${needs} 256 of height: [^\n]*, or give the column around it .height = BARE_GROW, .scroll = BARE_SCROLL_Y\n")
+    # 24 + 270 + 16 + 90 + 24
+    cli_test(small_wide 1 ${hints} "ARGS=--\;small-wide" "DO=${convert}"
+        "MATCH=${needs} 424 of width: make the window larger in bare_window[(]424, 150, ...[)], or give the row around it .scroll = BARE_SCROLL_X\n")
+    cli_test(small_by_the_script 1 ${hints} "ARGS=--\;small-grow" "DO=resize 300x140\; ${convert}"
+        "MATCH=hint     the window is 300 x 140 and this needs at least 256 of height: ${give}")
+    cli_test(small_by_an_option 1 ${hints} "ARGS=--size\;300x140\;--\;small-grow" "DO=${convert}" "MATCH=256 of height: ${give}")
+    cli_test(small_for_any_screen 1 ${hints} "ARGS=--\;small-huge" "DO=${convert}" "MATCH=at least 3196 of height: ${give}")
+    cli_test(small_scrolls 0 ${hints} "ARGS=--\;small-scroll" "DO=${convert}" MATCH=passed "${no_hint}")
+    foreach(how clip drawer)
+        cli_test(small_not_${how} 1 ${hints} "ARGS=--\;small-${how}" "DO=${convert}" "MATCH=nothing scrolls to it" "${no_hint}")
+    endforeach()
+    foreach(how window-high percent)   # it grows with the window
+        cli_test(small_not_${how} 1 ${hints} "ARGS=--\;small-${how}" "DO=${convert}" "MATCH=nothing scrolls to it" "NOT_MATCH=make the window")
+    endforeach()
+    cli_test(small_not_in_view 1 ${hints} "ARGS=--\;small-grow" "DO=expect edit \"Celsius\" value \"1\"" "MATCH=found    edit \"Celsius\"" "${no_hint}")
+    cli_test(small_not_for_gone 1 ${hints} "ARGS=--\;small-grow" "DO=expect button \"Convert\" gone" "MATCH=it is still there" "${no_hint}")
+
     # A check that passes for a frame which only the test drew.
     set(start "click button \"Start\"")
     set(up "expect text \"Time is up\"")

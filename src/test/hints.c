@@ -1,5 +1,6 @@
 #include "hints.h"
 #include "aim.h"
+#include "flash.h"
 #include "run.h"
 #include "read.h"
 #include "sight.h"
@@ -18,6 +19,7 @@ static struct {
     bool  swallowed, submits;      /* submits: it was Enter in a one-line field of the app's */
     bool  field;                   /* a field took it, so it had the focus to type with */
     const char *number;            /* bare__hints_number */
+    bool  resized;                 /* the script gave the window another size */
     char  word[24];                /* the key, as the script says it */
     char  who[BARE_SHOWN + 160];   /* what took it */
 } h;
@@ -29,6 +31,7 @@ void bare__hints_begin(const BareCommand *c) {
         k != BARE_CMD_WINDOW)
         h.swallowed = false, h.key = 0;
     h.number = NULL;
+    h.resized = h.resized || k == BARE_CMD_RESIZE;
 }
 
 void bare__hints_passed(const BareCommand *c) {
@@ -109,6 +112,11 @@ static const char *key_name(int key) {
     }
 }
 
+/* It points at an element that should be there. What should be gone and isn't has a size that is beside the point. */
+static bool wants(const BareCommand *c) {
+    return c->has_target && !(c->kind == BARE_CMD_EXPECT && (c->want == BARE_WANT_GONE || c->want == BARE_WANT_ABSENT));
+}
+
 /* The line about element id of window, if it got no room. false: it has room, or is gone. */
 static bool tell_cramped(void *window, BareId id) {
     if (!bare__aim_open(window)) return false;
@@ -125,12 +133,44 @@ static bool tell_cramped(void *window, BareId id) {
     return false;
 }
 
+#define TALL 1000   /* a window has to fit on the screen of a laptop */
+#define WIDE 1800
+
+/* The window has no room for what the command points at. */
+static bool tell_outgrown(const BareCommand *c) {
+    void *window = bare__aim_window();
+    bool looks = c->kind == BARE_CMD_EXPECT;
+    if (!wants(c) || !window || (looks && c->want == BARE_WANT_COUNT)) return false;
+    BareContext *ctx = bare__window_ctx(window);
+    const BareTarget *targets[2] = { &c->target, c->kind == BARE_CMD_DRAG_TO ? &c->to : NULL };
+    BareSeenList l = bare__inspect(ctx, false);
+    /* The size is the one that the app gave, and it can give another. */
+    bool given = window == bare__window_main() && !h.resized && !bare__headless_asked()->width && bare__window_zoom(window) == 1;
+    for (int k = 0; k < 2 && targets[k]; k++) {
+        int i, width, height;
+        char scroll[128], size[48], enlarge[128] = "";
+        if (bare__pick(ctx, &l, targets[k], looks, &i, 1) != 1 || (!looks && l.at[i].disabled)) continue;
+        const char *why = bare__unseen(ctx, &l, i, true);
+        bool hidden = why && (!strncmp(why, "out of sight", 12) || (looks && !strncmp(why, "only ", 5)));
+        if (!hidden || !bare__outgrown(ctx, &l, i, &width, &height, scroll, sizeof scroll)) continue;
+        if (given && width && width <= WIDE && height <= TALL)
+            snprintf(enlarge, sizeof enlarge, "make the window larger in bare_window(%d, %d, ...)", width, height);
+        if (!enlarge[0] && !scroll[0]) continue;
+        bool wide = width > (int)ctx->width, tall = height > (int)ctx->height;
+        if (wide && tall) snprintf(size, sizeof size, "at least %d x %d", width, height);
+        else if (wide || tall) snprintf(size, sizeof size, "at least %d of %s", wide ? width : height, wide ? "width" : "height");
+        else snprintf(size, sizeof size, "more");
+        bare__test_line("  hint     the window is %.0f x %.0f and this needs %s: %s%s%s", (double)ctx->width, (double)ctx->height, size, enlarge,
+                        enlarge[0] && scroll[0] ? ", or " : "", scroll);
+        return true;
+    }
+    return false;
+}
+
 /* The elements that the failing command itself points at. */
 static bool tell_target(const BareCommand *c) {
     void *window = bare__aim_window();
-    /* What should be gone and isn't has a size that is beside the point. */
-    bool gone = c->kind == BARE_CMD_EXPECT && (c->want == BARE_WANT_GONE || c->want == BARE_WANT_ABSENT);
-    if (gone || !c->has_target || !window || !bare__aim_open(window)) return false;
+    if (!wants(c) || !window || !bare__aim_open(window)) return false;
     BareSeenList l = bare__inspect(bare__window_ctx(window), false);
     int at[4], n = bare__find(&l, &c->target, at, 4);
     BareId ids[4];
@@ -140,6 +180,10 @@ static bool tell_target(const BareCommand *c) {
 }
 
 void bare__hints_tell(const BareCommand *c) {
+    const char *flash = wants(c) ? bare__flash_hint(&c->target) : NULL;
+    if (!flash && c->kind == BARE_CMD_DRAG_TO) flash = bare__flash_hint(&c->to);
+    if (flash) { bare__test_line("  hint     %s", flash); return; }
+    if (tell_outgrown(c)) return;
     bool told = tell_target(c);
     for (int i = 0; !told && i < h.count && i < USED; i++) told = tell_cramped(h.used[i].window, h.used[i].id);
     bool key = h.swallowed && (c->kind == BARE_CMD_EXPECT || c->kind == BARE_CMD_EXPECT_EXIT);
