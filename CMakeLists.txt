@@ -139,6 +139,7 @@ if(BARE_BACKEND STREQUAL "SDL3")
             GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
             GIT_TAG release-3.4.20
             GIT_SHALLOW TRUE
+            PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch_sdl3.cmake
             EXCLUDE_FROM_ALL)
         FetchContent_MakeAvailable(SDL3)
         set(BARE_SDL3_TARGET SDL3::SDL3-static)

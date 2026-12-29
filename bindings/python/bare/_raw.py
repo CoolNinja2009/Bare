@@ -1372,6 +1372,7 @@ FUNCTIONS = {
     "bare_window_close": (None, ()),
     "bare_window_cpu": (None, (c_bool,)),
     "bare_window_cpu_on": (c_bool, ()),
+    "bare_window_low_power": (None, (c_bool,)),
     "bare_window_guard_close": (None, (c_bool,)),
     "bare_window_close_asked": (c_bool, ()),
     "bare_window_frames": (c_bool, (BareFrameFn, c_void_p,)),

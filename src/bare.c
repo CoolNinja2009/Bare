@@ -26,13 +26,16 @@ BareRenderer bare__diligent_renderer(void);   /* bare_rt: Diligent's Vulkan, wit
 static BareRenderer pick_renderer(void) { return bare__diligent_renderer(); }   /* window_make refuses BARE_TEST */
 static void bare__renderer_cpu(bool on) { (void)on; }
 static bool bare__renderer_cpu_wanted(void) { return false; }
+static void bare__renderer_low_power(bool on) { (void)on; }
 #else
 BareRenderer bare__sdl3gpu_renderer(void);
 static BareRenderer pick_renderer(void) { return bare__headless() ? bare__headless_renderer() : bare__sdl3gpu_renderer(); }
 void bare__sdl3gpu_cpu(bool on);
 bool bare__sdl3gpu_cpu_wanted(void);
+void bare__sdl3gpu_low_power(bool on);
 #define bare__renderer_cpu bare__sdl3gpu_cpu
 #define bare__renderer_cpu_wanted bare__sdl3gpu_cpu_wanted
+#define bare__renderer_low_power bare__sdl3gpu_low_power
 #endif
 
 /* BARE_TEST: the app runs with nothing on the desktop (src/backend/headless/). */
@@ -645,6 +648,7 @@ void bare_window_cpu(bool on) {
     if (app.open) app.platform.wake(NULL);
 }
 bool bare_window_cpu_on(void) { return bare__renderer_cpu_wanted(); }
+void bare_window_low_power(bool on) { bare__renderer_low_power(on); }
 void bare_window_guard_close(bool on) {
     if (!cur()->id) return;
     cur()->close_guard = on;
