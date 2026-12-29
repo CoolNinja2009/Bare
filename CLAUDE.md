@@ -180,12 +180,15 @@ then update `bench/README.md` and the **Optimizations** list below. Keep `docs/G
 
 ## Current status
 
-**2026-12-28: the guide for agents (branch `agent-guide`, ROADMAP).** One page teaches a model to write a Bare app; eight topic pages in
+**2026-12-30: the guide for agents (branch `agent-guide`, ROADMAP).** One page teaches a model to write a Bare app; eight topic pages in
 `docs/agents/`, `starter/` to copy. `ctest -R guide` builds and tests every program on them, so run it after changing a page (a change to a
-page alone doesn't start CI). New beside the old API: `bare_fmt`, `bare_every`, `int` sliders, `.label` on any box, `bare_add_app()`. `bare test`
-hints at causes that Bare knows (`src/test/hints.c`). Weak models copy the programs and skip the text: change the programs first. Measured
-(`tests/models/apps.py`, TESTING.md): `qwen3:14b` 5 of 6 open apps, but only 1 of 6 held-back ones (aim 4; 0 with only the README);
-`llama3.2:3b` 0. Whoever changes the guide doesn't read `tests/models/held_back.py`. Limits: not run on Apple silicon or Ubuntu.
+page alone doesn't start CI). New beside the old API: `bare_fmt`, `bare_every`, `int` sliders, `.label` on any box, `bare_add_app()`. `bare cc`
+(`tools/bare/cc.c`) runs the compiler and explains its errors, with the names that exist; `bare test` hints at causes that Bare knows
+(`src/test/hints.c`): one hint per failure, and only when it is surely right. Weak models copy the programs and skip the text: change the
+programs first. Measured (`tests/models/apps.py`, TESTING.md), held-back apps of 6: `gemma4:12b` 5.3 (the sweet spot), `gpt-oss:20b` 5.0,
+`gemma4:e4b` and `qwen3:14b` 3.0 (aim 4), `llama3.2:3b` 0; with only the README 0 to 0.3. Whoever changes the guide
+doesn't read `tests/models/held_back.py`. All tests pass on Windows (GCC 923, MSVC 903), Arch (Clang) and macOS 26 (Intel, 8 GPU tests skipped). Limits: not run on Apple silicon or Ubuntu; an app that
+reads Enter in two ways can get a wrong hint about it.
 
 **2026-12-28 (later): one hidden desktop for all `bare test` runs (branch `one-test-desktop`, Windows).** Each run made its own, and Windows'
 compositor (`dwm.exe`) works for every new one. Measured from a fresh sign-in at 10 runs a second, in % of a core while a window moves: 15

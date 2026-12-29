@@ -321,7 +321,7 @@ though its users never wait for the GPU.
 On Windows a `waitfor.exe` can stay for up to 5 minutes after a run. It keeps the hidden desktop for the next one, and can be ended at any time.
 
 Every test passes on Windows 11 (GCC, MSVC), Arch Linux (GCC, clang) and macOS 26 on an Intel processor, where those of `--gpu` are
-skipped (2026-12-28). Not run yet on Apple silicon, on a Mac's or a Linux computer's own graphics card, or on Ubuntu.
+skipped (2026-12-29). Not run yet on Apple silicon, on a Mac's or a Linux computer's own graphics card, or on Ubuntu.
 
 ## How weak models do with it
 
@@ -350,20 +350,40 @@ Six tasks on one small app say little about others. Read what a weak model write
 writes a whole app from a description. It has three tries: after each it gets what the compiler or `bare test` printed. An app counts if
 it passes a script that the model never sees. To compare, the same with only [README.md](../README.md).
 
-One run of each, 2026-12-28, temperature 0. Solved after 1, 2 and 3 tries, of 6:
+Measured 2026-12-29 and 30: the average of three runs at temperature 0.4, solved within three tries, of 6 (in brackets: at the first try).
+Context 20,480 tokens, thinking off where a model allows it, on an RTX 5070 with 12 GB. The time is for one app with all its tries and builds.
 
-| | Held-back apps, guide | Held-back apps, README | Open apps, guide | Open apps, README |
-|---|---|---|---|---|
-| `qwen3:14b` | 0, 1, 1 | 0, 0, 0 | 3, 5, 5 | 0, 0, 0 |
-| `llama3.2:3b` | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 |
+| Model | Size | On the GPU | Tokens a second | Time | Held-back apps | Used apps | Open apps | Held-back, README only |
+|---|---|---|---|---|---|---|---|---|
+| `gemma4:12b` | 8.0 GB | 100 % | 172 | 9 s | **5.3** (2.7) | 5.0 (2.3) | 5.3 (5.3) | 0.0 (0.0) |
+| `gpt-oss:20b` | 13 GB | 70 % | 69 | 19 s | **5.0** (3.3) | 5.0 (3.3) | 6.0 (3.7) | 0.3 (0.0) |
+| `gemma4:e4b` | 6.6 GB | 100 % | 262 | 12 s | **3.0** (2.7) | 2.7 (1.7) | 3.7 (3.7) | 0.0 (0.0) |
+| `qwen3:14b` | 9.3 GB | 80 % | 14 | 75 s | **3.0** (2.7) | 2.7 (0.7) | 4.0 (2.7) | 0.0 (0.0) |
+| `ministral-3:8b` | 6.0 GB | 100 % | 86 | 18 s | **2.3** (1.0) | 3.3 (0.7) | 4.3 (3.0) | |
+| `qwen2.5-coder:14b` | 9.0 GB | 78 % | 12 | 75 s | **1.7** (0.7) | 3.3 (1.7) | 5.0 (3.0) | |
+| `qwen2.5-coder:7b` | 4.7 GB | 100 % | 109 | 18 s | **1.0** (0.3) | 1.3 (0.3) | 3.3 (2.3) | |
+| `qwen3.5:9b` | 6.6 GB | 100 % | 97 | 26 s | **0.7** (0.0) | 1.3 (0.0) | 3.0 (1.0) | |
+| `qwen3.5:4b` | 3.3 GB | 100 % | 146 | 19 s | **0.7** (0.0) | 0.7 (0.0) | 3.0 (1.3) | |
+| `deepseek-coder-v2:16b` | 8.9 GB | 67 % | 53 | 30 s | **0.0** (0.0) | 0.7 (0.7) | 2.3 (1.3) | |
+| `llama3.2:3b` | 2.0 GB | 100 % | 153 | 21 s | **0.0** (0.0) | 0.0 (0.0) | 0.0 (0.0) | |
 
-- **The held-back apps are the result; the aim was 4 of 6.** They ran once, when the guide was finished. The guide and the messages
-  of `bare test` were repaired with the open apps, so those numbers flatter it. The held-back ones are also somewhat harder.
-- Who wrote the guide hadn't seen the held-back apps. Who repaired it knew what some of them are about, but not their texts and scripts. A clock is
-  in the guide, and one of them is close to it.
-- With the guide, `qwen3:14b` failed by its own logic in three of the five, and by names that don't exist in two, though the guide has the right ones.
-  Most needed one to three small repairs. It often sent the same program again.
-- `llama3.2:3b` hardly ever writes a program that compiles, with either page.
-- `llama3.2:3b` read the guide of the run before the last. After it only two messages and a flag for Clang changed.
+**Which cheap model to use:**
 
-Stronger models weren't measured.
+- **`gemma4:12b` is the sweet spot.** It solves the most held-back apps, takes the least time for one, and fits on a graphics card with 12 GB.
+- `gpt-oss:20b` is as good, as far as three runs can tell, and takes twice as long on this card, where a third of it doesn't fit.
+- `gemma4:e4b` is for smaller cards. It solves half. When its first program fails, more tries seldom help.
+- The others aren't worth it. Size says little: `qwen3:14b` and `qwen2.5-coder:14b` are bigger than `gemma4:12b`, slower and worse.
+- Give a model a second try with what `bare test` printed: for most it brings the most. The third brings little.
+
+How to read the table:
+
+- **The held-back apps are the result; the aim was 4 of 6.** `gemma4:12b` and `gpt-oss:20b` reach it. `qwen3:14b`, with which the guide was
+  first tried, doesn't. Nobody who repaired the guide or the messages had seen these apps. They were repaired with the open and the used
+  ones, so those numbers flatter them.
+- With only the README these models solve next to nothing: the guide makes the difference. The other seven weren't tried without it this time.
+- Three runs of six apps are few: the runs of one model differ by up to three apps. A difference of one between two models means nothing.
+- The used apps were the held-back ones of 2026-12-28. The new ones check more, so numbers of that day can't be compared.
+- A program can be right and still fail, when it does what was asked in a way that the script doesn't expect.
+- The apps were built with GCC and Ninja, with the hints of `bare cc`. Afterwards some hints and one line of the guide were corrected.
+
+Hosted models weren't measured.

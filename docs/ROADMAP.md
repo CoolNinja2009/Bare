@@ -256,9 +256,10 @@ Bare app; eight topics and more programs are in `docs/agents/`. Every program on
 - [x] `bare_add_app()` in CMake: strict about certain mistakes. `starter/` also builds the tool `bare` beside the app.
 - [x] `bare test` says why: a control with no room, a key that a field took, an app that sleeps, numbers that don't change.
 - [x] All tests on Windows (GCC, MSVC), Linux (Clang) and macOS 26 (Intel).
-- [ ] The aim for weak models was 4 of 6 held-back apps. `qwen3:14b` solves 1 (0 with only the README), and 5 of the 6 open ones (TESTING.md).
-- [ ] Messages that list the valid names when one doesn't exist, and new held-back apps to measure with.
-- [ ] Stronger models; Apple silicon.
+- [x] Messages that say what was meant: `bare cc` explains the compiler's errors and lists the names that exist, `bare test` hints at more causes.
+- [x] The aim for weak models, 4 of 6 held-back apps: `gemma4:12b` solves 5.3 and `gpt-oss:20b` 5.0 (new held-back apps, three runs; TESTING.md).
+- [ ] The same for `qwen3:14b`, which solves 3.0.
+- [ ] Hosted models; Apple silicon.
 
 **Tests:** `guide_*` (`tests/guide.cmake`), `app_*`, `starter`, `test_handy.c`. `tests/models/apps.py` measures models (by hand, needs Ollama).
 
