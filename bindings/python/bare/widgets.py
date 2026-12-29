@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import byref
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, overload
 
 from . import _raw
 from ._call import callback, check, check_thread, color, options, site, utf8
@@ -13,38 +13,81 @@ from .doc import Doc, byte_col, char_col, decode
 if TYPE_CHECKING:
     from typing_extensions import Unpack
 
-    from ._options import BoxOptions, EditorOptions, InputOptions
+    from ._options import BoxOptions, BoxRest, EditorOptions, InputOptions
 
 __all__ = ["button", "checkbox", "slider", "list_item", "input", "editor", "editor_open", "editor_focused", "edit", "edit_select",
            "edit_bind", "focus", "focused"]
 
 
-def button(label: str, **o: Unpack[BoxOptions]) -> State:
-    """if bare.button("Save").clicked: ..."""
+# label= is the option of all elements: the name for tests and screen readers. Without a text before it, it is the text.
+_missing = object()
+
+
+def _text(call, text, o) -> bytes:
+    if text is _missing:
+        if "label" not in o:
+            raise TypeError(f"{call}() needs its text first: bare.{call}(\"Save\", ...)")
+        text = o.pop("label")
+    return utf8(text)
+
+
+def _value(call, name, value):
+    if value is _missing:
+        raise TypeError(f"{call}() needs {name}= or a second argument")
+    return value
+
+
+@overload
+def button(text: str, /, **o: Unpack[BoxOptions]) -> State: ...
+@overload
+def button(*, label: str, **o: Unpack[BoxRest]) -> State: ...
+def button(text=_missing, /, **o):
+    """if bare.button("Save").clicked: ...
+
+    label= is its name when the text doesn't say it: bare.button("x", label="Close")"""
     file, line = site(1)
-    return lib.bare_button_(utf8(label), byref(options(_raw.BareBox, o)), file, line)
+    text = _text("button", text, o)
+    return lib.bare_button_(text, byref(options(_raw.BareBox, o)), file, line)
 
 
-def checkbox(label: str, value: bool, **o: Unpack[BoxOptions]) -> bool:
+@overload
+def checkbox(text: str, /, value: bool, **o: Unpack[BoxOptions]) -> bool: ...
+@overload
+def checkbox(*, label: str, value: bool, **o: Unpack[BoxRest]) -> bool: ...
+def checkbox(text=_missing, /, value=_missing, **o):
     """wrap = bare.checkbox("Wrap lines", wrap)"""
     file, line = site(1)
-    v = ctypes.c_bool(value)
-    lib.bare_checkbox_(utf8(label), byref(v), byref(options(_raw.BareBox, o)), file, line)
+    text = _text("checkbox", text, o)
+    v = ctypes.c_bool(_value("checkbox", "value", value))
+    lib.bare_checkbox_(text, byref(v), byref(options(_raw.BareBox, o)), file, line)
     return v.value
 
 
-def slider(value: float, lo: float, hi: float, **o: Unpack[BoxOptions]) -> float:
-    """volume = bare.slider(volume, 0, 100, width=240)"""
+@overload
+def slider(value: int, lo: float, hi: float, *, whole: Literal[True], **o: Unpack[BoxOptions]) -> int: ...
+@overload
+def slider(value: float, lo: float, hi: float, *, whole: bool = False, **o: Unpack[BoxOptions]) -> float: ...
+def slider(value, lo, hi, *, whole=False, **o):
+    """volume = bare.slider(volume, 0, 100, label="Volume")
+
+    whole=True: `value` is an int, and it moves in whole numbers. The type of `value` alone doesn't say so: a slider from 0 to 1 may
+    well start at 0."""
     file, line = site(1)
-    v = ctypes.c_float(value)
-    moved = lib.bare_slider_(byref(v), lo, hi, byref(options(_raw.BareBox, o)), file, line)
+    v = ctypes.c_int(value) if whole else ctypes.c_float(value)
+    call = lib.bare_slider_int_ if whole else lib.bare_slider_
+    moved = call(byref(v), lo, hi, byref(options(_raw.BareBox, o)), file, line)
     return v.value if moved else value       # C's float has fewer digits: 0.1 would come back as 0.10000000149
 
 
-def list_item(label: str, selected: bool, **o: Unpack[BoxOptions]) -> State:
+@overload
+def list_item(text: str, /, selected: bool, **o: Unpack[BoxOptions]) -> State: ...
+@overload
+def list_item(*, label: str, selected: bool, **o: Unpack[BoxRest]) -> State: ...
+def list_item(text=_missing, /, selected=_missing, **o):
     """if bare.list_item(name, i == picked, id=bare.id("item", i)).clicked: picked = i"""
     file, line = site(1)
-    return lib.bare_list_item_(utf8(label), selected, byref(options(_raw.BareBox, o)), file, line)
+    text = _text("list_item", text, o)
+    return lib.bare_list_item_(text, _value("list_item", "selected", selected), byref(options(_raw.BareBox, o)), file, line)
 
 
 class InputState(State):

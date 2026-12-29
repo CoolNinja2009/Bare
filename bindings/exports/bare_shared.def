@@ -53,10 +53,12 @@ EXPORTS
     bare_editor_
     bare_editor_focused
     bare_editor_open
+    bare_every_
     bare_file_chosen
     bare_file_dialog
     bare_file_dropped
     bare_files_over
+    bare_fmt
     bare_focus
     bare_focused
     bare_font_add_face
@@ -113,6 +115,7 @@ EXPORTS
     bare_shader
     bare_shader_free
     bare_slider_
+    bare_slider_int_
     bare_sound
     bare_sound_free
     bare_sound_length

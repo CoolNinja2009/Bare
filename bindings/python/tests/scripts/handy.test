@@ -1,0 +1,22 @@
+wait 2.1
+expect text "seconds 2, halves 4"
+expect text "row 0: 2"
+expect text "row 1: 1"
+click checkbox "Pause the second row"
+wait 4
+expect text "row 1: 1"
+expect text "row 0: 6"
+click button "Close"
+click button "Back"
+expect text "closed 1, back 1"
+expect group "Logo"
+expect group "Pane"
+expect group "Surface"
+expect list-item "The file a.txt"
+click slider "Count"
+expect text "count 5, share 0.00"
+key right
+expect slider "Count" value "6"
+expect text "count 6, share 0.00"
+click slider "Share"
+expect text "count 6, share 0.50"

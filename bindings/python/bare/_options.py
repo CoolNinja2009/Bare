@@ -285,7 +285,7 @@ class DenoiseOptions(TypedDict, total=False):
     jitter: Any
 
 
-class BoxOptions(TypedDict, total=False):
+class BoxRest(TypedDict, total=False):
     id: int
     style: _raw.BareBox
     width: float
@@ -332,6 +332,10 @@ class BoxOptions(TypedDict, total=False):
     animate: Union[_raw.BareAnim, Mapping[str, Any], Sequence[float]]
     animate_layout: Union[_raw.BareAnim, Mapping[str, Any], Sequence[float]]
     a11y: Union[_raw.BareA11y, Mapping[str, Any], Sequence[float]]
+
+
+class BoxOptions(BoxRest, total=False):
+    label: str
 
 
 class TextStyleOptions(TypedDict, total=False):

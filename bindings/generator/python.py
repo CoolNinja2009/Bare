@@ -132,7 +132,7 @@ def options(model):
 
 
 # Fields that the layer takes as arguments of their own: a checker wants them out of the keywords.
-APART = {"BareWindowOptions": ("width", "height", "title"), "BareTexture": ("width", "height", "rgba8")}
+APART = {"BareWindowOptions": ("width", "height", "title"), "BareTexture": ("width", "height", "rgba8"), "BareBox": ("label",)}
 
 # Where the layer takes more than C does.
 WIDER = {("BareEditor", "finder"): "Any", ("BareEditor", "marks"): "Sequence[Any]"}

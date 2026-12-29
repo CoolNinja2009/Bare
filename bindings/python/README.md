@@ -39,9 +39,12 @@ options as keywords: `bare_box(.width = BARE_GROW)` is `bare.box(width=bare.GROW
 | `BARE_ZERO` | `bare.ZERO`. As in C, a plain `0` is the default, which isn't always nothing; `None` is the same as leaving the option out |
 | `bare_checkbox("Wrap", &wrap)` | `wrap = bare.checkbox("Wrap", wrap)` |
 | `bare_slider(&v, 0, 100)` | `v = bare.slider(v, 0, 100)` |
+| `int n; bare_slider(&n, 0, 10)` | `n = bare.slider(n, 0, 10, whole=True)`. Without `whole` it gives a `float`, also when `n` was an `int` |
+| `bare_button("x", .label = "Close")` | `bare.button("x", label="Close")`. All elements but text take `label=` |
+| `if (bare_every(1)) n++;` | `if bare.every(1): n += 1` |
 | `bare_input(buf, sizeof buf)` | `s = bare.input(text)`; `text = s.text`. `limit=` is in bytes of UTF-8 and is 4096 unless you say more |
-| `.a11y.label = "Volume"` | `a11y={"label": "Volume"}` or `a11y=bare.A11y(label="Volume")` |
-| `bare_textf("%d", n)` | `bare.text(f"{n}")` |
+| `.a11y.role = BARE_ROLE_TAB` | `a11y={"role": bare.ROLE_TAB}` or `a11y=bare.A11y(role=bare.ROLE_TAB)` |
+| `bare_textf("%d", n)`, `bare_fmt("%d", n)` | an f-string: `bare.text(f"{n}")` |
 | `BareDoc *` | `bare.Doc("text")`, `bare.Doc.load(path)`, `.text`, `.insert()`, `.undo()`, ... |
 | `bare_image_load`, `bare_sound_load`, `bare_video_load` | `bare.Image.load`, `bare.Sound.load`, `bare.Video(path)`. Freed with `.close()` or with the object: keep it while you show it |
 | `0` for a file that can't be read | an exception: `OSError`, or `ValueError` when it isn't a picture, font or sound |
@@ -66,7 +69,7 @@ Give it the same function in each frame, not a new `lambda`. An exception in it 
 threads. They run while `bare.frame()` waits.
 
 **Not wrapped:** shaders, canvases, passes, compute, buffers, ray tracing scenes and the denoiser. Call C for them: `bare.lib.bare_canvas_`,
-with the structs of `bare.raw`.
+with the structs of `bare.raw`. `bare_fmt` and `bare_textf` have no Python call either: f-strings do that.
 
 ## Test an app without a window
 
