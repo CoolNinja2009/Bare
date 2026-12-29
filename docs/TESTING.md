@@ -130,11 +130,12 @@ does, so `bare_key_pressed` said false. For Enter in a one-line field use its `.
 `hint     text "Are you sure?" was there for one frame only, right after the click`: `.clicked`, `.submitted`, `.changed` and
 `bare_key_pressed` are true in one frame, so what stands inside their `if` is drawn once. Set a bool there, `asking = true;`, and draw the
 question under `if (asking)`. The bool is declared before the loop: in the loop it starts over in every frame, which looks the same.
+The hint stays away when it isn't sure: if the app itself went on to something else after that frame, or if more than 1,024 elements have a name.
 
 `hint     the window is 300 x 150 and this needs at least 216 of height`: a click or a check is for something past the lower or right
 edge. Make the window larger. The number is the least that everything there now has room in, so what is shown later needs more. If that would
-be more than 1600 x 900, or the script or `--size` gave the window its size, the hint is to let the outermost box scroll:
-`.scroll = BARE_SCROLL_Y`. It needs a `.height` for that, as `.height = BARE_GROW`.
+be more than 1600 x 900, or the script or `--size` gave the window its size, the hint is to let a box around it scroll:
+`.scroll = BARE_SCROLL_Y`. It needs a `.height` for that, as `.height = BARE_GROW`. In nested boxes only the one that the hint names helps.
 
 `hint     only the numbers differ`: a wrong sum looks like this, and so does a clock that stands still. Look at how the number is
 worked out first. If time should change it, call `bare_every(1)` in each frame.

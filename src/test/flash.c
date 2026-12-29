@@ -12,12 +12,11 @@ typedef struct Flash {
     const BareTarget *target;
     const BareCommand *after;   /* the command that acted */
     void    *window;
-    BareRect rect;
     int      frames;            /* it was there in so many, each with an event */
     bool     live, gone;        /* in the last frame; no longer, in one without an event */
 } Flash;
 
-typedef struct Names { uint32_t at[NAMES]; int count; } Names;   /* the texts of a frame, but for their digits */
+typedef struct Names { struct { uint32_t text, words; } at[NAMES]; int count; } Names;   /* of a frame; words: without the digits */
 
 static struct {
     Flash at[WATCHED];
@@ -45,25 +44,29 @@ static bool wants_it(const BareCommand *c) {
                                                              (c->want == BARE_WANT_COUNT && c->x == 0)));
 }
 
-static uint32_t name_of(const BareSeen *s) {   /* 0: it has none */
+static uint32_t name_of(const BareSeen *s, bool digits) {   /* 0: it has none */
     if (!s->name || !s->name[0]) return 0;
     uint32_t h = 2166136261u ^ (uint32_t)s->role;
-    for (const char *c = s->name; *c; c++) if (*c < '0' || *c > '9') h = (h ^ (unsigned char)*c) * 16777619u;
+    for (const char *c = s->name; *c; c++) if (digits || *c < '0' || *c > '9') h = (h ^ (unsigned char)*c) * 16777619u;
     return h ? h : 1;
 }
 
 static void keep_names(Names *n, const BareSeenList *l) {
     n->count = 0;
     for (int i = 0; i < l->count && n->count <= NAMES; i++) {
-        uint32_t name = name_of(&l->at[i]);
-        if (name && n->count < NAMES) n->at[n->count] = name;
-        n->count += name != 0;
+        uint32_t text = name_of(&l->at[i], true);
+        if (text && n->count < NAMES) n->at[n->count].text = text, n->at[n->count].words = name_of(&l->at[i], false);
+        n->count += text != 0;
     }
 }
 
-static bool has(const Names *n, uint32_t name) {
-    if (n->count > NAMES) return false;
-    for (int i = 0; i < n->count; i++) if (n->at[i] == name) return true;
+static bool has_text(const Names *n, uint32_t text) {
+    for (int i = 0; i < n->count; i++) if (n->at[i].text == text) return true;
+    return false;
+}
+
+static bool has_words(const Names *n, uint32_t words) {
+    for (int i = 0; i < n->count; i++) if (n->at[i].words == words) return true;
     return false;
 }
 
@@ -96,13 +99,15 @@ void bare__flash_begin(const BareScript *s, const BareCommand *c) {
     }
 }
 
-static bool overlap(BareRect a, BareRect b) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h; }
-
-/* Something new is where it was: a step of the app's own, as from "Loading" to "Loaded", and not the picture from before the click. */
-static bool took_its_place(const Flash *w, const BareSeenList *l) {
-    for (int i = 0; i < l->count; i++) {
-        uint32_t name = name_of(&l->at[i]);
-        if (name && overlap(l->at[i].rect, w->rect) && !has(&f.before, name) && !has(&f.during, name)) return true;
+/* The app itself went on in the frame without an event: to something new, as from "Saving" to "Saved", or back, as from "Computer's turn" to
+ * "Your turn". What is drawn once by mistake leaves the rest as it is. A number may be one frame late, so its digits don't make a text new. */
+static bool went_on(const BareSeenList *l) {
+    static Names now;
+    keep_names(&now, l);
+    if (now.count > NAMES || f.before.count > NAMES || f.during.count > NAMES) return true;
+    for (int i = 0; i < now.count; i++) {
+        if (!has_words(&f.before, now.at[i].words) && !has_words(&f.during, now.at[i].words)) return true;
+        if (has_text(&f.before, now.at[i].text) && !has_text(&f.during, now.at[i].text)) return true;
     }
     return false;
 }
@@ -121,9 +126,9 @@ void bare__flash_look(void) {
         int at;
         bool there = bare__find(&l, w->target, &at, 1) && is_there(ctx, &l.at[at]), other;
         if (there) other = !f.input;   /* it stays without an event */
-        else other = w->live && (!quiet || took_its_place(w, &l));
+        else other = w->live && (!quiet || went_on(&l));
         if (other) { *w = f.at[--f.count]; i--; continue; }
-        if (there) w->rect = l.at[at].rect, w->frames++, live = true;
+        if (there) w->frames++, live = true;
         w->gone = !there && (w->gone || w->live);
         w->live = there;
     }
@@ -135,7 +140,7 @@ void bare__flash_drew(bool input, bool release) { f.input = input, f.release = r
 static const char *asked_with(const BareCommand *c) {
     switch (c->kind) {
     case BARE_CMD_KEY:   return "if (bare_key_pressed(...)) or if (....submitted)";
-    case BARE_CMD_TYPE:  return "if (....changed)";
+    case BARE_CMD_TYPE:  return strpbrk(c->text, "\n\r") ? "if (....changed) or if (....submitted)" : "if (....changed)";
     case BARE_CMD_RIGHT: return "if (....right_clicked)";
     default:             return c->target.role == BARE_ROLE_CHECKBOX ? "if (bare_checkbox(...))" : "if (....clicked)";
     }
@@ -158,7 +163,7 @@ const char *bare__flash_hint(const BareTarget *t) {
     else n += snprintf(line + n, sizeof line - (size_t)n, " was there for %d frames only", w->frames);
     const char *word = w->after->source;
     int len = w->after->kind == BARE_CMD_TYPE ? 6 : (int)strcspn(word, " \t");
-    snprintf(line + n, sizeof line - (size_t)n, ", right after the %.*s. What stands inside %s is drawn once: set a bool there, declared before the "
+    snprintf(line + n, sizeof line - (size_t)n, ", right after the %.*s. If it stands inside %s, it is drawn once: set a bool there, declared before the "
              "loop, and draw it under if (the bool)", len, w->after->kind == BARE_CMD_TYPE ? "typing" : word, asked_with(w->after));
     return line;
 }

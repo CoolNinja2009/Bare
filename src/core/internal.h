@@ -596,7 +596,7 @@ struct BareContext {
     int           watch_key;
     uint8_t       watch;
     bool          app_waits;         /* bare_wake_in or bare_every asked for a frame, for `bare test`, which sets it back */
-    bool          saw_key_down;      /* bare_key_down said true for a key that isn't a modifier; for `bare test`, which sets it back */
+    bool          saw_key_down;      /* bare_key_down said true; for `bare test`, which sets it back */
     uint8_t       focus_how;         /* 1 = mouse, 2 = keyboard (Tab), 3 = bare_focus */
     bool          focus_declared;    /* the focused element was declared this frame */
     BareKeyEv    *in;      int in_count, in_cap;       /* the keyboard queue */

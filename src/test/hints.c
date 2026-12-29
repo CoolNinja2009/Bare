@@ -149,7 +149,7 @@ static bool tell_outgrown(const BareCommand *c) {
     bool given = window == bare__window_main() && !h.resized && !bare__headless_asked()->width && bare__window_zoom(window) == 1;
     for (int k = 0; k < 2 && targets[k]; k++) {
         int i, width, height;
-        char scroll[128], size[48], enlarge[128] = "";
+        char scroll[256], size[48], enlarge[128] = "";
         if (bare__pick(ctx, &l, targets[k], looks, &i, 1) != 1 || (!looks && l.at[i].disabled)) continue;
         const char *why = bare__unseen(ctx, &l, i, true);
         bool hidden = why && (!strncmp(why, "out of sight", 12) || (looks && !strncmp(why, "only ", 5)));

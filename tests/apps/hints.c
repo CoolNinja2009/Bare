@@ -166,9 +166,79 @@ static void once(void) {
     bare_text(kept ? "Yes was clicked" : "Waiting", .size = 14);
 }
 
+/* What the app itself takes back in its next frame: nothing here is drawn once by mistake. */
+static void steps(void) {
+    static bool computer, saving, saved, second, other;
+    static char item[32];
+    if (computer) computer = false;
+    if (bare_button("Move").clicked) computer = true;
+    bare_text(computer ? "Computer's turn" : "Your turn", .size = 14);
+    if (second) second = false;
+    if (bare_button("Pass").clicked) second = true;
+    bare_text(second ? "Player 2" : "Player 1", .size = 14);
+    if (other) other = false;
+    if (bare_button("Swap").clicked) other = true;
+    bare_text(other ? "b" : "a", .size = 14);
+    if (saving) saving = false, saved = true;
+    if (bare_button("Save").clicked) saving = true;
+    if (saving) bare_text("Saving...", .size = 14);
+    bare_box(.width = 10, .height = 100);
+    if (saved) bare_text("All saved", .size = 14);
+    if (bare_key_down(BARE_KEY_SHIFT)) bare_text("Shift is held", .size = 14);
+    if (bare_input(item, sizeof item, .label = "Item", .width = 200).submitted) bare_text("Added", .size = 14);
+}
+
+/* Boxes in boxes. `scroll`: with the .scroll that the hint asks for. false: it is none of these. */
+static bool small_nested(const char *how, bool scroll) {
+    BareScroll y = scroll ? BARE_SCROLL_Y : BARE_SCROLL_NONE, x = scroll ? BARE_SCROLL_X : BARE_SCROLL_NONE;
+    if (!strncmp(how, "pages", 5)) {   /* a sidebar and a page */
+        bare_row(.width = BARE_GROW, .height = strcmp(how, "pages-fit") ? BARE_GROW : 0) {
+            bare_column(.width = 100, .height = BARE_GROW) { bare_text("Notes", .size = 14); }
+            bare_column(.width = BARE_GROW, .height = BARE_GROW, .gap = 10, .scroll = y) {
+                bare_box(.width = 60, .height = 200);
+                (void)bare_button("Convert", .height = 40);
+            }
+        }
+    } else if (!strncmp(how, "toolbar", 7)) {
+        bare_column(.width = BARE_GROW, .height = BARE_GROW) {
+            bare_row(.width = BARE_GROW, .gap = 10, .scroll = x) {
+                for (int i = 0; i < 3; i++) (void)bare_button(bare_fmt("Tool %d", i), .width = 90);
+                (void)bare_button("Convert", .width = 90);
+            }
+            bare_text("Page", .size = 14);
+        }
+    } else if (!strncmp(how, "group", 5)) {   /* the inner column is as large as its content */
+        bare_column(.width = BARE_GROW, .height = BARE_GROW, .scroll = y) {
+            bare_column(.gap = 10) {
+                bare_box(.width = 60, .height = 200);
+                (void)bare_button("Convert", .height = 40);
+            }
+        }
+    } else if (!strcmp(how, "low")) {   /* its content sticks out of the inner column, below the box that comes next */
+        bare_column(.width = BARE_GROW, .height = BARE_GROW) {
+            bare_column(.height = 60) {
+                bare_box(.width = 60, .height = 200);
+                (void)bare_button("Convert", .height = 40);
+            }
+            bare_box(.width = 60, .height = 300);
+        }
+    } else if (!strcmp(how, "middle")) {   /* the upper part of a centred child can't be scrolled to */
+        bare_row(.width = BARE_GROW, .height = BARE_GROW, .align = BARE_CENTER) {
+            bare_column() {
+                bare_box(.width = 60, .height = 160);
+                (void)bare_button("Convert", .height = 40);
+                bare_box(.width = 60, .height = 500);
+            }
+        }
+    } else return false;
+    return true;
+}
+
 /* A window that is too small for what is in it. */
 static void small(const char *how) {
     static char text[32];
+    size_t n = strlen(how);
+    if (small_nested(how, n > 7 && !strcmp(how + n - 7, "-scroll"))) return;
     float grow = strcmp(how, "fit") ? BARE_GROW : 0;
     if (!strcmp(how, "wide")) {
         bare_row(.width = BARE_GROW, .height = BARE_GROW, .padding = 24, .gap = 16) {
@@ -211,6 +281,7 @@ int main(int argc, char **argv) {
             }
             else if (!strcmp(how, "timer") || !strcmp(how, "ticking")) timer(how[1] == 'i' && how[2] == 'c');
             else if (!strcmp(how, "once")) once();
+            else if (!strcmp(how, "steps")) steps();
             else if (!strcmp(how, "editor")) editor();
             else if (!strncmp(how, "quiz-", 5)) quiz(how + 5);
             else if (!strncmp(how, "alarm-", 6)) alarm_clock(how + 6);

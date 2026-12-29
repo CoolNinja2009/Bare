@@ -416,8 +416,8 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     # What is drawn only in the frame of a click or a key.
     set(delete "click button \"Delete\"")
     set(sure "expect text \"Are you sure?\"")
-    set(set_a_bool " is drawn once: set a bool there, declared before the loop, and draw it under if [(]the bool[)]\n")
-    set(clicked "What stands inside if [(]....clicked[)]${set_a_bool}")
+    set(set_a_bool ", it is drawn once: set a bool there, declared before the loop, and draw it under if [(]the bool[)]\n")
+    set(clicked "If it stands inside if [(]....clicked[)]${set_a_bool}")
     set(one_hint "NOT_MATCH=  hint     .*  hint     ")
     cli_test(once_click 1 ${hints} "ARGS=--\;once" "DO=${sure} absent\; ${delete}\; ${sure}"
         "MATCH=no element matches.*\n  hint     text \"Are you sure[?]\" was there for one frame only, right after the click. ${clicked}" "${one_hint}")
@@ -427,12 +427,14 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     cli_test(once_after_wait 1 ${hints} "ARGS=--\;once" "DO=${delete}\; wait 1\; ${sure}" "MATCH=was there for one frame only" "${one_hint}")
     cli_test(once_double_click 1 ${hints} "ARGS=--\;once" "DO=double-${delete}\; ${sure}" "MATCH=was there for 2 frames only, right after the double-click. ${clicked}")
     cli_test(once_submitted 1 ${hints} "ARGS=--\;once" "DO=click edit \"Name\"\; key enter\; expect text \"Sent\""
-        "MATCH=text \"Sent\" was there for one frame only, right after the key. What stands inside if [(]bare_key_pressed[(]...[)][)] or if [(]....submitted[)]${set_a_bool}")
+        "MATCH=text \"Sent\" was there for one frame only, right after the key. If it stands inside if [(]bare_key_pressed[(]...[)][)] or if [(]....submitted[)]${set_a_bool}")
     cli_test(once_key 1 ${hints} "ARGS=--\;once" "DO=key f5\; expect text \"Refreshed\"" "MATCH=text \"Refreshed\" was there for one frame only, right after the key")
     cli_test(once_changed 1 ${hints} "ARGS=--\;once" "DO=type \"abc\" in edit \"Word\"\; expect text \"Edited\""
-        "MATCH=text \"Edited\" was there for 3 frames only, right after the typing. What stands inside if [(]....changed[)]${set_a_bool}")
+        "MATCH=text \"Edited\" was there for 3 frames only, right after the typing. If it stands inside if [(]....changed[)]${set_a_bool}")
+    cli_test(once_typed_enter 1 ${hints} "ARGS=--\;steps" "DO=type \"milk\\n\" in edit \"Item\"\; expect text \"Added\""
+        "MATCH=text \"Added\" was there for one frame only, right after the typing. If it stands inside if [(]....changed[)] or if [(]....submitted[)]${set_a_bool}")
     cli_test(once_checkbox 1 ${hints} "ARGS=--\;once" "DO=click checkbox \"News\"\; expect text \"Changed\""
-        "MATCH=right after the click. What stands inside if [(]bare_checkbox[(]...[)][)]${set_a_bool}")
+        "MATCH=right after the click. If it stands inside if [(]bare_checkbox[(]...[)][)]${set_a_bool}")
     # It was never there, or left for another reason.
     cli_test(once_not_never 1 ${hints} "ARGS=--\;once" "DO=${delete}\; expect text \"never\"" "MATCH=no element matches" "${no_hint}")
     cli_test(once_not_an_older_click 1 ${hints} "ARGS=--\;once" "DO=${delete}\; click button \"Leave\"\; ${sure}" "MATCH=no element matches" "${no_hint}")
@@ -444,6 +446,14 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     cli_test(once_not_a_tip 1 ${hints} "ARGS=--\;once" "DO=click button \"Hold\"\; hover text \"Waiting\"\; expect text \"A tip\"" "MATCH=no element matches" "${no_hint}")
     cli_test(once_not_what_typing_took_away 1 ${hints} "ARGS=--\;once" "DO=type \"ab\" in edit \"Word\"\; expect text \"Ant\"" "MATCH=no element matches" "${no_hint}")
     cli_test(once_not_a_step 1 ${hints} "ARGS=--\;once" "DO=click button \"Load\"\; expect text \"Loading\"" "MATCH=no element matches" "${no_hint}")
+    foreach(step "turn|Move|Computer's turn" "player|Pass|Player 2" "swap|Swap|b" "saving|Save|Saving...")
+        string(REPLACE "|" ";" step "${step}")
+        list(GET step 0 name)
+        list(GET step 1 button)
+        list(GET step 2 text)
+        cli_test(once_not_${name} 1 ${hints} "ARGS=--\;steps" "DO=click button \"${button}\"\; expect text \"${text}\"" "MATCH=no element matches" "NOT_MATCH=was there for")
+    endforeach()
+    cli_test(once_not_while_shift_is_held 1 ${hints} "ARGS=--\;steps" "DO=key shift+a\; expect text \"Shift is held\"" "MATCH=no element matches" "${no_hint}")
     cli_test(once_gone 0 ${hints} "ARGS=--\;once" "DO=${delete}\; ${sure} gone\; ${sure} absent" MATCH=passed "${no_hint}")
 
     # The window is too small for what is in it. 24 + 60 + 16 + 40 + 16 + 40 + 16 + 20 + 24 = 256
@@ -474,6 +484,25 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     foreach(how window-high percent)   # it grows with the window
         cli_test(small_not_${how} 1 ${hints} "ARGS=--\;small-${how}" "DO=${convert}" "MATCH=nothing scrolls to it" "NOT_MATCH=make the window")
     endforeach()
+    # Boxes in boxes: what the hint says is done in the test after it.
+    cli_test(small_pages 1 ${hints} "ARGS=--\;small-pages" "DO=${convert}" "MATCH=${needs} 250 of height: make the window larger in bare_window[(]300, 250, ...[)]\n")
+    cli_test(small_pages_larger 0 ${hints} "ARGS=--size\;300x250\;--\;small-pages" "DO=${convert}" MATCH=passed)
+    cli_test(small_pages_by_the_script 1 ${hints} "ARGS=--\;small-pages" "DO=resize 300x140\; ${convert}" "MATCH=250 of height: ${give}")
+    cli_test(small_pages_scroll 0 ${hints} "ARGS=--\;small-pages-scroll" "DO=resize 300x140\; ${convert}" MATCH=passed)
+    cli_test(small_toolbar 1 ${hints} "ARGS=--\;small-toolbar" "DO=${convert}" "MATCH=${needs} 390 of width: make the window larger in bare_window[(]390, 150, ...[)]\n")
+    cli_test(small_toolbar_larger 0 ${hints} "ARGS=--size\;390x150\;--\;small-toolbar" "DO=${convert}" MATCH=passed)
+    cli_test(small_toolbar_by_an_option 1 ${hints} "ARGS=--size\;300x150\;--\;small-toolbar" "DO=${convert}"
+        "MATCH=390 of width: give the row around it .scroll = BARE_SCROLL_X\n")
+    cli_test(small_toolbar_scroll 0 ${hints} "ARGS=--size\;300x150\;--\;small-toolbar-scroll" "DO=${convert}" MATCH=passed)
+    # Of two columns around it the hint says which.
+    cli_test(small_group 1 ${hints} "ARGS=--size\;300x150\;--\;small-group" "DO=${convert}"
+        "MATCH=250 of height: give the column around it [(]hints.c:[0-9]+[)] .scroll = BARE_SCROLL_Y\n")
+    cli_test(small_group_scroll 0 ${hints} "ARGS=--size\;300x150\;--\;small-group-scroll" "DO=${convert}" MATCH=passed)
+    cli_test(small_by_the_script_scroll 0 ${hints} "ARGS=--\;small-scroll" "DO=resize 300x140\; ${convert}" MATCH=passed)
+    foreach(how low middle pages-fit)
+        cli_test(small_not_${how} 1 ${hints} "ARGS=--size\;300x150\;--\;small-${how}" "DO=${convert}" "MATCH=nothing scrolls to it" "${no_hint}")
+    endforeach()
+    cli_test(small_not_low_larger 1 ${hints} "ARGS=--\;small-low" "DO=${convert}" "MATCH=nothing scrolls to it" "${no_hint}")
     cli_test(small_not_in_view 1 ${hints} "ARGS=--\;small-grow" "DO=expect edit \"Celsius\" value \"1\"" "MATCH=found    edit \"Celsius\"" "${no_hint}")
     cli_test(small_not_for_gone 1 ${hints} "ARGS=--\;small-grow" "DO=expect button \"Convert\" gone" "MATCH=it is still there" "${no_hint}")
 

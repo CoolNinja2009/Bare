@@ -210,21 +210,31 @@ bool bare__cramped(const BareContext *ctx, const BareSeenList *l, int i, bool ma
 
 static float side(const BareBox *b, int a) { return a ? b->height : b->width; }
 
-/* What the layout can't do without along an axis: the root's own .minc is the size of the window. */
-static float least_room(const BareContext *ctx, int a) {
-    const BareElem *root = &ctx->elems[0];
-    bool along = root->box.dir == (a ? BARE_COLUMN : BARE_ROW);
-    float room = along && root->child_count > 1 ? root->box.gap * (float)(root->child_count - 1) : 0;
-    for (int c = root->first_child; c >= 0; c = ctx->elems[c].next_sibling) {
+static float pads(const BareElem *e, int a) { return a ? e->box.pad.top + e->box.pad.bottom : e->box.pad.left + e->box.pad.right; }
+static bool fits(float side) { return side == 0 && !signbit(side); }   /* -0 is BARE_ZERO */
+static bool along(const BareElem *e, int a) { return e->box.dir == (a ? BARE_COLUMN : BARE_ROW); }
+
+/* What the content of a box can't do without along an axis. The box's own .minc is less if it has a size of its own, and the root's is the
+ * size of the window. */
+static float least_room(const BareContext *ctx, int i, int a) {
+    const BareElem *e = &ctx->elems[i];
+    bool sum = along(e, a);
+    float room = sum && e->child_count > 1 ? e->box.gap * (float)(e->child_count - 1) : 0;
+    if (sum && e->virt) room += e->lead + e->tail;
+    for (int c = e->first_child; c >= 0; c = ctx->elems[c].next_sibling) {
         float least = ctx->elems[c].minc[a];
-        room = along ? room + least : BARE__MAX(room, least);
+        room = sum ? room + least : BARE__MAX(room, least);
     }
-    return room + (a ? root->box.pad.top + root->box.pad.bottom : root->box.pad.left + root->box.pad.right);
+    return room + pads(e, a);
 }
 
+/* Its content sticks out of it, however much room there is around it. */
+static bool too_small(const BareContext *ctx, int i, int a) { return least_room(ctx, i, a) > ctx->elems[i].minc[a] + 0.5f; }
+
 /* A larger window would have room for it: nothing in the layout grows along with the window by more than its content asks for. */
-static bool window_would_do(const BareContext *ctx, int a, float window, float end) {
-    if (least_room(ctx, a) + 0.5f < end) return false;   /* something is larger than its content, as with BARE_PERCENT */
+static bool window_would_do(const BareContext *ctx, int target, int a, float window, float end) {
+    if (least_room(ctx, 0, a) + 0.5f < end) return false;   /* something is larger than its content, as with BARE_PERCENT */
+    for (int p = ctx->elems[target].parent; p > 0; p = ctx->elems[p].parent) if (too_small(ctx, p, a)) return false;
     for (int i = 1; i < ctx->elem_count; i++) {
         const BareElem *e = &ctx->elems[i];
         float s = side(&e->box, a);
@@ -234,43 +244,114 @@ static bool window_would_do(const BareContext *ctx, int a, float window, float e
     return true;
 }
 
+/* The box that surely shows the target after a .scroll along an axis, 0: none does. outer: the outermost one around it, with the window for
+ * itself. A child that fills its parent across is never larger than the parent, so there is nothing to scroll in the parent: then it is
+ * the child that has to. */
+static int box_to_scroll(const BareContext *ctx, int target, int outer, int a, float window) {
+    const BareElem *el = ctx->elems;
+    int path[BARE__MAX_DEPTH + 1], n = 0, at;   /* from the target out */
+    for (int p = target; p > 0; p = el[p].parent) {
+        if (n > BARE__MAX_DEPTH) return 0;
+        path[n++] = p;
+    }
+    for (int i = 1; i < ctx->elem_count; i++) if (side(&el[i].box, a) <= -2) return 0;   /* a percentage: of what, changes with the .scroll */
+    float own = side(&el[outer].box, a), view = window - pads(&el[0], a) - pads(&el[outer], a);
+    if (!fits(own) && own != BARE_GROW) return 0;
+    for (at = n - 1; at > 0; at--) {
+        const BareElem *e = &el[path[at]], *child = &el[path[at - 1]];
+        float s = side(&child->box, a);
+        if (along(e, a) || (s != BARE_GROW && !(fits(s) && e->box.align == BARE_STRETCH))) break;
+        view -= pads(child, a);
+    }
+    if (at <= 0) return 0;
+    int box = path[at];
+    const BareElem *b = &el[box];
+    if (box != outer && own != BARE_GROW) return 0;   /* as large as what else is in it */
+    /* The start of a child in the middle or at the end is before that of the box, where no scrolling gets to. */
+    if (!along(b, a) && b->box.align != BARE_START && b->box.align != BARE_STRETCH && b->box.align != 0) return 0;
+    for (int k = 1; k < at; k++) if (too_small(ctx, path[k], a)) return 0;
+    if (view < (a ? el[target].rect.h : el[target].rect.w)) return 0;
+
+    /* With it the boxes around it have to fit into the window. */
+    float least = 0;
+    for (int k = at; k < n; k++) {
+        const BareElem *e = &el[path[k]];
+        if (k > at && along(&el[0], a))   /* across the root the outermost box has the window's size anyway */
+            for (int c = e->first_child; c >= 0; c = el[c].next_sibling) if (c != path[k - 1]) least = BARE__MAX(least, el[c].minc[a]);
+        least = BARE__MAX(least + pads(e, a), a ? e->box.min_height : e->box.min_width);
+    }
+    return least <= window - pads(&el[0], a) + 0.5f ? box : 0;
+}
+
+static float room_in(const BareElem *e, int a) { return (a ? e->rect.h : e->rect.w) - pads(e, a); }
+
+/* A box that scrolls can be squeezed on both axes. True: it keeps its size on this one, as its content isn't what held it there, or as
+ * there is room for all. */
+static bool keeps_size(const BareContext *ctx, int i, int a) {
+    const BareElem *e = &ctx->elems[i], *parent = &ctx->elems[e->parent];
+    float s = side(&e->box, a), size = a ? e->rect.h : e->rect.w;
+    if (!fits(s) && s != BARE_GROW) return true;
+    if (!along(parent, a)) return s == BARE_GROW || size <= room_in(parent, a) + 0.5f;
+    if (s == BARE_GROW) return size > e->minc[a] + 0.5f;
+    float all = parent->child_count > 1 ? parent->box.gap * (float)(parent->child_count - 1) : 0;
+    for (int c = parent->first_child; c >= 0; c = ctx->elems[c].next_sibling) {
+        const BareElem *k = &ctx->elems[c];
+        float now = a ? k->rect.h : k->rect.w;
+        if (fits(side(&k->box, a)) && now < k->fit[a] - 0.5f) return false;
+        all += now;
+    }
+    return all <= room_in(parent, a) + 0.5f;
+}
+
 bool bare__outgrown(const BareContext *ctx, const BareSeenList *l, int i, int *w, int *h, char *scroll, size_t size) {
-    const BareElem *root = &ctx->elems[0];
     const float window[2] = { ctx->width, ctx->height };
     BareRect r = l->at[i].rect;
     const float end[2] = { r.x + r.w, r.y + r.h };
     bool past[2] = { end[0] > window[0] + 0.5f, end[1] > window[1] + 0.5f };
-    int outer = l->at[i].hit, needs[2];
+    int target = l->at[i].hit, outer = target, needs[2];
     scroll[0] = 0;
     *w = *h = 0;
-    if (!past[0] && !past[1]) return false;
+    if ((!past[0] && !past[1]) || r.x < -0.5f || r.y < -0.5f) return false;   /* before the window's start neither way out gets to it */
     /* Cut off by a box around it, or put there on purpose. */
     for (int p = outer; p > 0; p = ctx->elems[p].parent) {
         const BareBox *b = &ctx->elems[p].box;
-        if (b->position == BARE_ABSOLUTE || b->offset.x || b->offset.y || (p != l->at[i].hit && (b->clip || b->scroll))) return false;
+        if (b->position == BARE_ABSOLUTE || b->offset.x || b->offset.y || b->scale != 1 || (p != target && (b->clip || b->scroll))) return false;
         outer = p;
     }
     bool would = true;
     for (int a = 0; a < 2; a++) {
-        if (past[a]) would = would && window_would_do(ctx, a, window[a], end[a]);
-        needs[a] = (int)ceilf(past[a] ? least_room(ctx, a) - 0.01f : window[a]);
+        if (past[a]) would = would && window_would_do(ctx, target, a, window[a], end[a]);
+        needs[a] = (int)ceilf(past[a] ? least_room(ctx, 0, a) - 0.01f : window[a]);
     }
     if (would) *w = needs[0], *h = needs[1];
 
-    /* The outermost box, if it has the window for itself and isn't larger than it by a size of its own. */
-    const BareElem *e = &ctx->elems[outer];
-    bool helps = outer != l->at[i].hit && root->child_count == 1;
-    char grow[64] = "";
+    int box = -1;
+    char grow[64] = "", where[128] = "";
     for (int a = 0; a < 2; a++) {
         if (!past[a]) continue;
-        float s = side(&e->box, a);
-        helps = helps && (s == 0 || s == BARE_GROW);
-        if (s == 0) snprintf(grow + strlen(grow), sizeof grow - strlen(grow), "%s = BARE_GROW, ", a ? ".height" : ".width");
+        int one = outer != target && ctx->elems[0].child_count == 1 ? box_to_scroll(ctx, target, outer, a, window[a]) : 0;
+        box = box < 0 || box == one ? one : 0;
+        if (side(&ctx->elems[outer].box, a) == 0) snprintf(grow + strlen(grow), sizeof grow - strlen(grow), "%s = BARE_GROW, ", a ? ".height" : ".width");
     }
-    if (helps)
-        snprintf(scroll, size, "give the %s around it %s.scroll = BARE_SCROLL_%s", e->box.dir == BARE_ROW ? "row" : e->box.dir == BARE_COLUMN ? "column" : "box",
-                 grow, past[0] && past[1] ? "BOTH" : past[0] ? "X" : "Y");
-    return would || helps;
+    for (int a = 0; a < 2 && box > 0; a++) {   /* a .scroll clips on both axes */
+        if (past[a]) continue;
+        BareRect b = ctx->elems[box].rect;
+        float from = a ? b.y : b.x, to = from + (a ? b.h : b.w);
+        bool in = (a ? r.y : r.x) > from - 0.5f && end[a] < to + 0.5f;
+        for (int p = box; p > 0 && in; p = ctx->elems[p].parent) in = keeps_size(ctx, p, a);
+        if (!in) box = 0;
+    }
+    if (box > 0) {
+        const BareElem *e = &ctx->elems[box];
+        if (ctx->elems[target].parent != box && e->file) {   /* there are more boxes around it */
+            const char *file = e->file;
+            for (const char *c = file; *c; c++) if (*c == '/' || *c == '\\') file = c + 1;
+            snprintf(where, sizeof where, " (%.100s:%d)", file, e->line);
+        }
+        snprintf(scroll, size, "give the %s around it%s %s.scroll = BARE_SCROLL_%s", e->box.dir == BARE_ROW ? "row" : e->box.dir == BARE_COLUMN ? "column" : "box",
+                 where, grow, past[0] && past[1] ? "BOTH" : past[0] ? "X" : "Y");
+    }
+    return would || box > 0;
 }
 
 void bare__tree_line(const BareContext *ctx, const BareSeenList *l, int i, bool all, char *out, size_t size) {
