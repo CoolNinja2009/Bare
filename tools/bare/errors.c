@@ -133,6 +133,7 @@ static bool read_place(const char *line, const char *end, BareError *e) {
     if (!n || p <= line) return false;
     e->file = bare_piece(line, p);
     e->line = (int)number[n - 1];
+    e->column = n > 1 ? (int)number[0] : 0;
     return true;
 }
 
@@ -150,7 +151,7 @@ static void leave_header(const char *after, const char *header, BareError *e) {
         if (in_line(line, stop, ": error: ")) return;
         BareError at;
         if (!note || !read_place(line, note, &at) || !strcmp(bare_file_name(at.file), bare_file_name(header))) continue;
-        e->file = at.file, e->line = at.line;
+        e->file = at.file, e->line = at.line, e->column = at.column;
         return;
     }
 }

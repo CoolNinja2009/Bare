@@ -142,18 +142,68 @@ const char *bare_source_put(const BareSource *s, const char **member, const char
     return before_dot(s, member, true, value, line);
 }
 
-const char *bare_source_number(const BareSource *s, const char *call, int line) {
-    const char *at = in_line(s, call, line), *open = at ? skip(at + strlen(call)) : NULL;
-    if (!open || *open != '(') return NULL;
-    const char *name = skip(open + 1), *end = name;
-    while (bare_is_word(*end)) end++;
-    if (end == name || isdigit((unsigned char)*name) || *skip(end) != ',') return NULL;
-    name = bare_piece(name, end);
-    for (const char *p = s->text; (p = bare_find_word(p, name)) != NULL; p += strlen(name)) {
-        const char *last = before(s, p), *type = last ? name_until(s, last + 1) : NULL;
-        if ((last && *last == '*') || *skip(p + strlen(name)) == '[' || (type && last + 1 - type == 4 && !strncmp(type, "char", 4))) return NULL;
+static bool is_one_of(const char *word, size_t n, const char *words) {
+    for (const char *p = words; *p; p += strcspn(p, " "), p += *p == ' ') if (strcspn(p, " ") == n && !strncmp(p, word, n)) return true;
+    return false;
+}
+
+static const char no_types[] = "return else do case goto sizeof define typedef";
+
+/* The type in front of a name in its declaration, and NULL if it isn't one: in BareColor a, *b; too. */
+static const char *type_before(const BareSource *s, const char *name, int *stars) {
+    const char *last = before(s, name), *word, *end;
+    for (*stars = 0; last && *last == '*'; last = before(s, last)) ++*stars;
+    if (last && *last == ',') {   /* the first word of the statement is the type */
+        int depth = 0;
+        const char *p = last;
+        for (; p > s->text; p--) {
+            if (strchr(")]}", *p)) depth++;
+            else if (strchr("([{", *p) && depth-- == 0) break;
+            else if (*p == ';' && !depth) break;
+        }
+        if (p > s->text) p++;
+        do {
+            for (word = p = skip(p); bare_is_word(*p); p++) {}
+        } while (p > word && is_one_of(word, (size_t)(p - word), "const static struct"));
+        end = p, p = skip(p);
+        if (*p != '*' && !bare_is_word(*p)) return NULL;
+    } else {
+        while (last && (word = name_until(s, last + 1)) != NULL && is_one_of(word, (size_t)(last + 1 - word), "const")) last = before(s, word);
+        for (; last && *last == '*'; last = before(s, last)) ++*stars;
+        word = last ? name_until(s, last + 1) : NULL, end = last ? last + 1 : NULL;
     }
-    return name;
+    if (!word || end == word || isdigit((unsigned char)*word) || is_one_of(word, (size_t)(end - word), no_types)) return NULL;
+    return bare_piece(word, end);
+}
+
+const char *bare_source_declared(const BareSource *s, const char *name, int *stars) {
+    const char *type = NULL;
+    for (const char *p = s->text; (p = bare_find_word(p, name)) != NULL; p += strlen(name)) {
+        const char *last = before(s, p), *after = skip(p + strlen(name));
+        int n;
+        if (!last || *last == '.' || (*last == '>' && last > s->text && last[-1] == '-') || !*after || !strchr("=;,)[:", *after)) continue;
+        const char *found = type_before(s, p, &n);
+        if (!found) continue;
+        n += *after == '[';
+        if (type && (strcmp(type, found) || n != *stars)) return NULL;
+        type = found, *stars = n;
+    }
+    return type;
+}
+
+const char *bare_source_number(const BareSource *s, const char *call, int line) {
+    static const char numbers[] = "int float double long short unsigned signed size_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t";
+    const char *from = line_at(s, line), *stop = from ? from + strcspn(from, "\n") : NULL;
+    for (const char *at = from; at && (at = bare_find_word(at, call)) != NULL && at < stop; at++) {
+        const char *open = skip(at + strlen(call)), *name = *open == '(' ? skip(open + 1) : open, *end = name;
+        while (bare_is_word(*end)) end++;
+        if (*open != '(' || end == name || *skip(end) != ',') continue;
+        name = bare_piece(name, end);
+        int stars;
+        const char *type = bare_source_declared(s, name, &stars);
+        if (type && !stars && is_one_of(type, strlen(type), numbers)) return name;
+    }
+    return NULL;
 }
 
 const char *bare_source_field(const BareSource *s, int line, int *at, const char **field, int *index, const char **outer) {
@@ -213,40 +263,108 @@ const char *bare_source_whole(const BareSource *s, int line, bool assigned, int 
     return NULL;
 }
 
-bool bare_source_value(const BareSource *s, int line, int *at, BareValue *v) {
-    const char *from = line_at(s, line), *stop = from ? from + strcspn(from, "\n") : NULL;
-    for (const char *p = from ? from + *at : NULL; p && p < stop; p++) {
-        const char *field = *p == '.' ? skip(p + 1) : NULL, *end = field;
-        if (!field || (p > s->text && (bare_is_word(p[-1]) || strchr(")]", p[-1])))) continue;   /* t.style = is no field of a call */
+/* `open` is the { of (BareBox){ ... }: where its type is. NULL: it is another {. */
+static const char *cast_before(const BareSource *s, const char *open) {
+    const char *close = before(s, open), *start = close && *close == ')' ? opening(s, close) : NULL, *type = start ? skip(start + 1) : NULL, *end = type;
+    while (end && bare_is_word(*end)) end++;
+    return end > type && skip(end) == close ? type : NULL;
+}
+
+/* Fills root and nest: what the brackets around p are. */
+static void find_root(const BareSource *s, const char *p, BareValue *v) {
+    v->root = NULL, v->depth = 0;
+    for (;;) {
+        int depth = 0;
+        for (;; p--) {
+            if (p == s->text) return;
+            char c = p[-1];
+            if (strchr(")]}", c)) depth++;
+            else if (strchr("([{", c) && depth-- == 0) break;
+        }
+        const char *open = p - 1, *last = before(s, open), *name = last ? name_until(s, last + 1) : NULL;
+        if (*open == '(') {
+            if (name) v->root = bare_piece(name, last + 1);
+            return;
+        }
+        if (*open != '{' || !last) return;
+        const char *type = cast_before(s, open), *end = type;
+        if (type) {
+            while (bare_is_word(*end)) end++;
+            v->root = bare_piece(type, end);
+            return;
+        }
+        last = *last == '=' ? before(s, last) : NULL, name = last ? name_until(s, last + 1) : NULL;
+        const char *dot = name ? before(s, name) : NULL;
+        if (!dot) return;
+        if (*dot != '.') {
+            int stars;
+            const char *declared = type_before(s, name, &stars);
+            if (declared && !stars) v->root = declared;
+            return;
+        }
+        if (v->depth == 3) return;
+        v->nest[v->depth++] = bare_piece(name, last + 1);
+        p = dot;
+    }
+}
+
+bool bare_source_region(const BareSource *s, int line, const char **from, const char **to) {
+    const char *start = line_at(s, line), *stop = start ? start + strcspn(start, "\n") : NULL;
+    if (!start) return false;
+    int depth = 0;
+    *from = start;
+    for (const char *p = start; p > s->text; p--) {   /* a call that began further up */
+        char c = p[-1];
+        if (strchr(")]}", c)) depth++;
+        else if (c == ';' && !depth) break;
+        else if (strchr("([{", c) && depth-- == 0) {
+            depth = 0;
+            const char *last = before(s, p - 1);
+            if (c == '{' && !(last && *last == '=') && !cast_before(s, p - 1)) break;
+            if (c == '(') *from = p - 1;
+        }
+    }
+    *to = stop;
+    for (const char *p = *from; p < stop; p++) {
+        const char *close = *p == '(' ? closing(p) : NULL;
+        if (close && close > *to) *to = close;
+    }
+    return true;
+}
+
+bool bare_source_value(const BareSource *s, const char **at, const char *to, BareValue *v) {
+    for (const char *p = *at; p < to; p++) {
+        const char *field = *p == '.' ? skip(p + 1) : NULL, *end = field, *last = field ? before(s, p) : NULL;
+        if (!last || !strchr("({,", *last)) continue;   /* t.style = is no field of a call */
         while (bare_is_word(*end)) end++;
-        const char *value = skip(end), *last;
+        const char *value = skip(end);
         if (end == field || *value != '=' || value[1] == '=') continue;
         value = skip(value + 1);
         v->address = *value == '&';
-        if (v->address) value = skip(value + 1);
-        /* card, t->card, bare_theme()->card, styles[i]; not make_style(), which has no address, and not a ? b : c */
-        for (last = value; bare_is_word(*last) || *last == '.' || *last == '[' || *last == ']' || !strncmp(last, "->", 2) || !strncmp(last, "()", 2);)
+        const char *name = v->address ? skip(value + 1) : value;
+        for (last = name; bare_is_word(*last) || *last == '.' || *last == '[' || *last == ']' || !strncmp(last, "->", 2) || !strncmp(last, "()", 2);)
             last += *last == '-' || *last == '(' ? 2 : 1;
-        if (last == value || last[-1] == ')' || !strchr(",)}", *skip(last))) continue;
-        v->field = bare_piece(field, end), v->value = bare_piece(value, last), v->call = call_around(s, p);
-        *at = (int)(end - from);
+        /* make_style() has no address, and in a ? b : c anything can be meant */
+        bool plain = last > name && last[-1] != ')' && *skip(last) && strchr(",)}", *skip(last));
+        v->value = plain ? bare_piece(name, last) : NULL;
+        int depth = 0;
+        for (last = value; *last && (depth || !strchr(",)}", *last)); last++) depth += strchr("({[", *last) ? 1 : strchr(")}]", *last) ? -1 : 0;
+        v->field = bare_piece(field, end), v->from = p, v->to = last;
+        find_root(s, p, v);
+        *at = end;
         return true;
     }
     return false;
 }
 
-const char *bare_source_style(const BareSource *s, int *line) {
-    static const int order[] = { 0, 1, -1, 2, -2, 3, -3 };
-    for (int i = 0; i < 7; i++) {
-        BareValue v;
-        for (int at = 0; bare_source_value(s, *line + order[i], &at, &v);) {
-            if (v.address || strcmp(v.field, "style")) continue;
-            *line += order[i];
-            return v.value;
-        }
-    }
-    return NULL;
+const char *bare_source_point(const BareSource *s, int line, int column) {
+    const char *from = line_at(s, line);
+    if (!from || column < 1 || (size_t)column > strcspn(from, "\n")) return NULL;
+    for (int i = 0; i < column; i++) if (from[i] == '\t' || (unsigned char)from[i] > 127) return NULL;
+    return from + column - 1;
 }
+
+int bare_source_line(const BareSource *s, const char *at) { return line_of(s, at); }
 
 const char *bare_source_after_colons(const BareSource *s, const char *word, int line) {
     const char *at = in_line(s, word, line);

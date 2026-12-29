@@ -16,7 +16,7 @@ typedef enum BareErrorKind {
 typedef struct BareError {
     BareErrorKind kind;
     const char *file;
-    int line;
+    int line, column;      /* column 0: the compiler gives none */
     const char *a, *b;
 } BareError;
 

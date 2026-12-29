@@ -19,25 +19,34 @@ const char *bare_source_around(const BareSource *s, const char *member, const ch
 const char *bare_source_before_dot(const BareSource *s, const char **member, bool assigned, int *line);
 /* The same on this very line, with what is put there in *value: "clicked" and "on_start;..." for bare_button("Start").clicked = on_start; */
 const char *bare_source_put(const BareSource *s, const char **member, const char **value, int line);
-/* The number that is the first argument of this call on the line: "celsius" for bare_input(celsius, 20). NULL too for a name that is declared
- * with char, * or [ ] somewhere, and for all that isn't just a name. */
+/* The number that is the first argument of this call on the line: "celsius" for bare_input(celsius, 20) with float celsius.
+ * NULL too when no declaration says that it is a number. */
 const char *bare_source_number(const BareSource *s, const char *call, int line);
 /* The next bare_ call on this line with nothing behind its ), and its result is a condition or meets ! && || ?, or, with assigned, is
  * put into a variable. *at: 0 at first. */
 const char *bare_source_whole(const BareSource *s, int line, bool assigned, int *at);
-/* .field = value or .field = &value in a call. */
-typedef struct BareValue {
-    const char *field, *value;   /* the value without its & */
-    const char *call;            /* what it stands in, NULL: no bare_ call */
-    bool address;                /* it has an & */
-} BareValue;
 /* A .field = right in the brackets of a bare_ call, the next one on this line. *index: how many arguments are before it. *outer: the call around
  * that call, NULL: none. *at: 0 at first. */
 const char *bare_source_field(const BareSource *s, int line, int *at, const char **field, int *index, const char **outer);
-/* The next one on this line whose value is a plain name: card, t->card, bare_theme()->card. *at: 0 at first. */
-bool bare_source_value(const BareSource *s, int line, int *at, BareValue *v);
-/* What a .style is set to without an & before it, if it can have one: "card" or "bare_theme()->card". */
-const char *bare_source_style(const BareSource *s, int *line);
+/* .field = value or .field = &value in the brackets of a call or a struct. */
+typedef struct BareValue {
+    const char *field, *value;   /* the value without its &, if it is a plain name: card, t->card, bare_theme()->card. NULL: anything else */
+    bool address;                /* it has an & */
+    const char *root;            /* the call or the struct's type that it is in: "bare_row", "BareBox". NULL: unknown */
+    const char *nest[3];         /* .hover = { .color = ... }: "hover", the innermost first */
+    int depth;                   /* how many of nest */
+    const char *from, *to;       /* its place in the text */
+} BareValue;
+/* The line, and with it the whole of a call that goes on over several lines: a compiler can name another line of it than the one that is wrong. */
+bool bare_source_region(const BareSource *s, int line, const char **from, const char **to);
+/* The next one between *at, which moves on, and `to`. */
+bool bare_source_value(const BareSource *s, const char **at, const char *to, BareValue *v);
+/* Where the compiler points. NULL: it gives no column, or the line has tabs or é, which each compiler counts in its own way. */
+const char *bare_source_point(const BareSource *s, int line, int column);
+int bare_source_line(const BareSource *s, const char *at);
+/* The type that a variable is declared with, without const: "BareTheme". *stars: 1 for a pointer or an array. NULL: there is no declaration,
+ * or two that differ. */
+const char *bare_source_declared(const BareSource *s, const char *name, int *stars);
 /* What follows a word and "::", as Button in ImGui::Button. */
 const char *bare_source_after_colons(const BareSource *s, const char *word, int line);
 bool bare_source_makes(const BareSource *s, const char *name);   /* it has a function of this name */

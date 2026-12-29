@@ -142,7 +142,7 @@ static bool advise_member(Advice *a, const BareError *e, Hint *h, int *line) {
     int count = 0;
     char group[600];
     add(h, "%s has no \"%s\"", s->name, e->a);
-    if (!strcmp(s->name, "BareTheme") && a->has_source && bare_mixup_group(&a->names, &a->source, e->a, line, group, sizeof group)) {
+    if (!strcmp(s->name, "BareTheme") && a->has_source && bare_mixup_group(&a->names, &a->source, e, group, sizeof group)) {
         add(h, ": %s", group);
         return true;
     }
@@ -150,7 +150,10 @@ static bool advise_member(Advice *a, const BareError *e, Hint *h, int *line) {
         add(h, ": use .%s", meant);
         first[count++] = meant;
     } else if (note) {
-        add(h, ": %s", note);
+        const char *rgb = a->has_source && !strcmp(s->name, "BareTheme") ? strstr(note, "Write BARE_RGB(") : NULL;
+        const char *write = rgb ? bare_mixup_missing(&a->names, &a->source, e, rgb + 6) : NULL;
+        if (write) add(h, ": %.*s%s", (int)(rgb - note), note, write);
+        else add(h, ": %s", note);
     } else if (options && bare_alike_argument(e->a)) {   /* no likeness here: .text isn't .text_color */
         if (form && !is_block(a, call) && strncmp(form->form + strlen(call), "(...", 4))
             add(h, ": what comes first in the call has no name: %s", form->form);
@@ -174,15 +177,10 @@ static bool advise_condition(Advice *a, bool assigned, Hint *h, int *line);
 static bool advise_convert(Advice *a, const BareError *e, Hint *h, int *line) {
     const char *from = base(e->a), *to = base(e->b);
     if (!strcmp(from, "BareState")) return (!strcmp(to, "bool") || !strcmp(to, "_Bool") || !strcmp(to, "int")) && advise_condition(a, true, h, line);
-    if (a->has_source && bare_mixup(&a->names, &a->source, e->a, e->b, line, h->text, sizeof h->text)) return true;
+    if (a->has_source && bare_mixup(&a->names, &a->source, e, line, h->text, sizeof h->text)) return true;
     bool box = !strcmp(to, "BareBox"), text = !strcmp(to, "BareTextStyle"), pointer = strchr(e->a, '*') != NULL;
     if ((!box && !text) || !strchr(e->b, '*')) return false;
-    if (!strcmp(from, to) && !pointer) {
-        const char *style = a->has_source ? bare_source_style(&a->source, line) : NULL;   /* the app's own may be called card too */
-        if (!style) return false;
-        add(h, "a style needs an & before it: .style = &%s", style);
-        return true;
-    } else if (!strcmp(from, box ? "BareTextStyle" : "BareBox")) {
+    if (pointer && !strcmp(from, box ? "BareTextStyle" : "BareBox")) {
         add(h, box ? "this is a style for bare_text, and a box or a button can't have it. For those: "
                    : "this is a style for a box or a button, and bare_text can't have it. For a text: ");
     } else {
@@ -249,18 +247,26 @@ static bool advise_syntax(Advice *a, const BareError *e, Hint *h) {
     for (int at = 0, index; (call = bare_source_field(&a->source, e->line, &at, &field, &index, &outer)) != NULL;) {
         const BareName *form = bare_names_find(&a->names, call);
         if (form && !strcmp(call, "bare_textf")) {
-            add(h, "bare_textf(...) takes no fields. Write bare_text(bare_fmt(...), .%s = ...)", field);
+            add(h, "bare_textf(...) takes no fields");
+            if (bare_names_field(bare_names_struct(&a->names, "BareTextStyle"), field)) add(h, ". Write bare_text(bare_fmt(...), .%s = ...)", field);
             return true;
         }
-        if (form && !strcmp(call, "bare_fmt") && outer && strcmp(outer, "bare_fmt") && strcmp(outer, "bare_textf")) {
-            add(h, ".%s is for %s(...): it goes behind the ) of bare_fmt(...)", field, outer);
+        if (form && !strcmp(call, "bare_fmt")) {
+            const char *fields = bare_call_fields(outer);
+            if (fields && bare_names_field(bare_names_struct(&a->names, fields), field)) add(h, ".%s is for %s(...): it goes behind the ) of bare_fmt(...)", field, outer);
+            else add(h, "bare_fmt(...) takes no fields");
             return true;
         }
         /* bare_list_item(label, bool selected, ...): .id = can't be the second */
         const char *p = form ? strchr(form->form, '(') : NULL, *fields = p ? strstr(p, ", ...") : NULL, *first = NULL;
         for (int i = 0; fields && p < fields; i++, p += strcspn(p, ",")) if (++p, i == index) first = p;
         if (!first) continue;
-        const char *missing = bare_piece(first, fields);
+        const char *missing = bare_piece(first, fields), *its = bare_piece(first, first + strcspn(first, ",")), *name = its + strlen(its);
+        while (name > its && bare_is_word(name[-1])) name--;
+        if (!strcmp(name, field)) {   /* bare_button(.label = "Save") */
+            add(h, "write the value itself in its place, without .%s =: %s", field, form->form);
+            return true;
+        }
         add(h, "\"%s\" is missing before .%s: %s", missing, field, form->form);
         return true;
     }

@@ -174,13 +174,33 @@ TEST(guesses) {
     CHECK(!wrong);
 }
 
-/* The theme's colours, box styles and text styles in each other's place. A line: what stands where (T, B: a .style of a text, of a box; C: a colour;
- * then what was given, and & if a pointer; G: t->text_style.muted, a group that the theme hasn't) | the app's line | what is said about it, "-": nothing. */
+/* What the app has beside the theme: a struct with the theme's names for other things. */
+static const char app_code[] = "#include \"bare.h\"\ntypedef struct App { BareColor title; BareTextStyle muted; BareBox accent; } App; static App my; static const BareTheme *t; "
+                               "static const BareTextStyle *look; static BareColor warm;\n";
+
+/* The messages of GCC, Clang and Visual Studio's compiler (compiler 0-2) for a `given` where a `wanted` must stand: T: a text's .style, B: a box's,
+ * C: a colour. at: the column, 0: none. "": it is only a warning there. */
+static void say_mixed(char *output, size_t size, int compiler, const char *path, int line, int at, char wanted, char given, bool pointer) {
+    const char *star = pointer ? " *" : "", *from = given == 'C' ? "const BareColor" : given == 'B' ? "const BareBox" : "const BareTextStyle";
+    const char *to = wanted == 'T' ? "const struct BareTextStyle *" : wanted == 'B' ? "const struct BareBox *" : compiler ? "uint8_t" : "unsigned char";
+    bool number = pointer && wanted == 'C';
+    *output = 0;
+    if (compiler == 2 && number) return;
+    if (compiler == 2) snprintf(output, size, "%s(%d): error C2440: 'initializing': %s '%s%s' to '%s'\n", path, line,
+                                pointer ? "incompatible types - from" : "cannot convert from", from, star, to);
+    else if (compiler) snprintf(output, size, "%s:%d:%d: error: %s '%s' (aka 'x') with an expression of %stype '%s%s' (aka 'const struct x')\n", path, line, at,
+                                number ? "incompatible pointer to integer conversion initializing" : pointer ? "incompatible pointer types initializing" : "initializing",
+                                to, pointer ? "" : "incompatible ", from, star);
+    else if (number) snprintf(output, size, "%s:%d:%d: error: initialization of '%s' from '%s%s' makes integer from pointer without a cast [-Wint-conversion]\n",
+                              path, line, at, to, from, star);
+    else snprintf(output, size, "%s:%d:%d: error: %s '%s' %s '%s%s' [-Wx]\n", path, line, at,
+                  pointer ? "initialization of" : "incompatible types when initializing type", to, pointer ? "from incompatible pointer type" : "using type", from, star);
+}
+
+/* The theme's colours, box styles and text styles in each other's place. A line: what is wanted and what was given, as in say_mixed, & for a pointer,
+ * ? if only a compiler that says the column can tell; G: t->text_style.muted, a group that the theme hasn't | the app's line, ^ before what is
+ * wrong | what is said about it, "-": nothing. */
 TEST(mixed_up) {
-    static const char *const forms[] = {   /* as GCC, Clang and Visual Studio say it: place, wanted type, given type */
-        "%s:3:9: error: %s '%s' %s '%s%s' [-Wx]\n",
-        "%s:3:9: error: %s '%s' (aka 'x') %s '%s%s' (aka 'const struct x')\n",
-        "%s(3): error C2440: 'initializing': %s '%s%s' to '%s'\n" };
     char *all = read_file("mixed_table", "txt"), path[600];
     snprintf(path, sizeof path, "%s.c", scratch);
     int count = 0, wrong = 0;
@@ -188,34 +208,77 @@ TEST(mixed_up) {
     for (char *line = all ? strtok(all, "\n") : NULL; line; line = strtok(NULL, "\n"), count++) {
         char *code = strstr(line, " | "), *want = code ? strstr(code + 3, " | ") : NULL;
         if (!want) { wrong++; continue; }
-        *want = 0, want += 3, code += 3;
+        *want = 0, want += 3, *code = 0, code += 3;
+        char *mark = strchr(code, '^');
+        if (mark) memmove(mark, mark + 1, strlen(mark));
         FILE *f = bare_open(path, "wb");
         if (!f) { wrong++; break; }
-        fprintf(f, "#include \"bare.h\"\n\n    %s\n", code);
+        fprintf(f, "%s    %s\n", app_code, code);
         fclose(f);
-        bool pointer = line[2] == '&';
-        const char *star = pointer ? " *" : "", *given = line[1] == 'C' ? "const BareColor" : line[1] == 'B' ? "const BareBox" : "const BareTextStyle";
         for (int k = 0; k < (*line == 'G' ? 1 : 3); k++) {
-            if (k == 2 && pointer && *line == 'C') continue;   /* there it is only a warning */
-            const char *to = *line == 'T' ? "const struct BareTextStyle *" : *line == 'B' ? "const struct BareBox *" : k ? "uint8_t" : "unsigned char";
             char output[1200];
-            if (*line == 'G') snprintf(output, sizeof output, "%s:3:9: error: 'BareTheme' has no member named 'text_style'\n", path);
-            else if (k == 2) snprintf(output, sizeof output, forms[2], path, pointer && *line != 'C' ? "incompatible types - from" : "cannot convert from", given, star, to);
-            else if (pointer && *line == 'C') snprintf(output, sizeof output, k ? "%s:3:9: error: incompatible pointer to integer conversion initializing '%s' (aka 'x') with an "
-                                                       "expression of type '%s%s' (aka 'const struct x')\n" : "%s:3:9: error: initialization of '%s' from '%s%s' makes integer from "
-                                                       "pointer without a cast [-Wint-conversion]\n", path, to, given, star);
-            else if (pointer) snprintf(output, sizeof output, forms[k], path, k ? "incompatible pointer types initializing" : "initialization of", to,
-                                       k ? "with an expression of type" : "from incompatible pointer type", given, star);
-            else snprintf(output, sizeof output, forms[k], path, k ? "initializing" : "incompatible types when initializing type", to,
-                          k ? "with an expression of incompatible type" : "using type", given, star);
+            if (*line == 'G') snprintf(output, sizeof output, "%s:3:5: error: 'BareTheme' has no member named 'text_style'\n", path);
+            else say_mixed(output, sizeof output, k, path, 3, mark ? (int)(mark - code) + 5 : 5, line[0], line[1], strchr(line, '&') != NULL);
+            if (!*output) continue;
+            const char *need = k == 2 && strchr(line, '?') ? "-" : want;
             char *got = hints(output, HEADER), *is = strstr(got, ":3: ");
             got[strcspn(got, "\n")] = 0;
             is = !*got ? "-" : is ? is + 4 : got;
-            if (strcmp(is, want)) wrong++, printf("    %s\n%s      %s\n      and not: %s\n", code, output, is, want);
+            if (strcmp(is, need)) wrong++, printf("    %s\n%s      %s\n      and not: %s\n", code, output, is, need);
         }
     }
-    CHECK(count > 20);
+    CHECK(count > 40);
     CHECK(!wrong);
+}
+
+/* A wrong statement beside a right one, on its line or the next: whatever the compiler says about the first, no hint may name the second. */
+TEST(right_beside_wrong) {
+    static const struct { const char *kind, *code, *value; bool sure; } bad[] = {   /* sure: the source alone tells that it is wrong */
+        { "TC&", "bare_text(\"a\", .style = &%s);", "t->muted", true },    { "TC", "bare_text(\"a\", .style = %s);", "bare_theme()->accent", true },
+        { "TC&", "bare_text(\"a\", .style = &%s);", "warm", true },        { "TC&", "bare_text(\"a\", .style = &%s);", "my.title", false },
+        { "TT", "bare_text(\"a\", .style = %s);", "t->body", true },       { "TT", "bare_text(\"a\", .style = %s);", "my.muted", false },
+        { "BC&", "bare_row(.style = &%s) {}", "t->surface", true },        { "BC", "bare_row(.style = %s) {}", "my.title", false },
+        { "BB", "bare_row(.style = %s) {}", "t->panel", true },            { "BB", "bare_row(.style = %s) {}", "my.accent", false },
+        { "BC&", "BareBox q = { .style = &%s };", "t->border", true },     { "CT", "bare_text(\"a\", .color = %s);", "t->heading", true },
+        { "CT", "bare_text(\"a\", .color = %s);", "my.muted", false },     { "CT&", "bare_text(\"a\", .color = &%s);", "t->heading", true },
+        { "CB", "bare_row(.border_color = %s) {}", "t->panel", true },     { "CB", "bare_row(.color = %s) {}", "my.accent", false },
+        { "CB", "bare_row(.hover = { .color = %s }) {}", "t->row", true }, { "CC&", "bare_row(.hover = { .color = &%s }) {}", "t->border", true },
+        { "CC&", "bare_text(\"a\", .color = &%s);", "my.title", false },   { "CT", "bare_text(\"a\", .color = %s);", "pick()", false },
+        { "TC&", "bare_text(\"a\", .style = %s);", "hue(1)", false },      { "TC&", "const BareTextStyle *p = &%s;", "t->muted", false } };
+    static const struct { const char *code, *value; } good[] = {
+        { "bare_text(\"b\", .style = &my.muted);", "my.muted" }, { "bare_text(\"b\", .color = my.title);", "my.title" }, { "bare_text(\"b\", .style = &t->title);", "t->title" },
+        { "bare_text(\"b\", .style = look);", "look" },          { "bare_text(\"b\", .color = t->text);", "t->text" },   { "bare_text(\"b\", .color = warm);", "warm" },
+        { "bare_row(.style = &my.accent) {}", "my.accent" },     { "bare_row(.color = my.title) {}", "my.title" },       { "bare_row(.style = &t->card) {}", "t->card" },
+        { "bare_row(.hover = { .color = my.title }) {}", "my.title" }, { "BareTextStyle z = { .style = &my.muted };", "my.muted" },
+        { "BareBox z = { .style = &my.accent };", "my.accent" }, { "bare_input(name, 20, .style = &my.accent, .color = my.title);", "my." } };
+    char path[600], code[300], output[1200];
+    int wrong = 0, silent = 0;
+    snprintf(path, sizeof path, "%s.c", scratch);
+    for (int i = 0; i < (int)(sizeof bad / sizeof bad[0]); i++)
+        for (int g = 0; g < (int)(sizeof good / sizeof good[0]); g++)
+            for (int place = 0; place < 4; place++) {   /* before or behind it, on the line or a line of its own */
+                if (strstr(bad[i].value, good[g].value)) continue;
+                bool first = place & 1, apart = place & 2;
+                snprintf(code, sizeof code, bad[i].code, bad[i].value);
+                FILE *f = bare_open(path, "wb");
+                CHECK(f);
+                if (!f) return;
+                fprintf(f, "%s    %s%s%s\n", app_code, first ? code : good[g].code, apart ? "\n    " : " ", first ? good[g].code : code);
+                fclose(f);
+                int line = apart && !first ? 4 : 3, start = first || apart ? 5 : 6 + (int)strlen(good[g].code);
+                int value = start + (int)(strstr(code, bad[i].value) - code) - (strchr(bad[i].kind, '&') && !strchr(bad[i].value, '('));
+                for (int k = 0; k < 3; k++) {   /* Clang at the start of the call: what a macro does to its column */
+                    say_mixed(output, sizeof output, k, path, line, k ? start : value, bad[i].kind[0], bad[i].kind[1], bad[i].kind[2] == '&');
+                    if (!*output) continue;
+                    const char *got = hints(output, HEADER);
+                    char at[20];
+                    snprintf(at, sizeof at, ".c:%d: ", line);
+                    if (!*got && bad[i].sure) silent++, printf("    nothing about %s   beside   %s\n", code, good[g].code);
+                    if (*got && (strstr(got, good[g].value) || !strstr(got, at))) wrong++, printf("    %s   beside   %s\n%s", code, good[g].code, got);
+                }
+            }
+    CHECK(!wrong);
+    CHECK(!silent);
 }
 
 /* A message that says little: what the line shows decides. */
@@ -237,8 +300,22 @@ TEST(syntax) {
         { "bare_checkbox(\"a\", &on, .width = );", "expected expression", NULL },
         { "bare_row(.width = 40, .pad = { .left = }) {", "expected expression", NULL },
         { "print(\"a\", .width = 40);", "expected expression", NULL },
-        { "const char *a = bare_fmt(\"a\", .width = 40);", "expected expression", NULL },
-        { "bare_input(n, sizeof n);", "passing argument 1 of 'bare_input_' makes pointer from integer without a cast", "and \"n\" is none" },
+        { "const char *a = bare_fmt(\"a\", .width = 40);", "expected expression", ": bare_fmt(...) takes no fields\n" },
+        { "bare_button(bare_fmt(\"Add %d\", n, .size = 18));", "expected expression", ": bare_fmt(...) takes no fields\n" },
+        { "bare_slider(&n, 0, 1, .label = bare_fmt(\"a\", .size = 18));", "expected expression", ": bare_fmt(...) takes no fields\n" },
+        { "bare_text(bare_fmt(\"a\", .size = 18));", "expected expression", ": .size is for bare_text(...): it goes behind the ) of bare_fmt(...)\n" },
+        { "bare_textf(\"%d\", n, .width = 90);", "expected expression", ": bare_textf(...) takes no fields\n" },
+        { "bare_textf(\"%d\", n, .size = 90);", "expected expression", ": bare_textf(...) takes no fields. Write bare_text(bare_fmt(...), .size = ...)\n" },
+        { "bare_list_item(\"a\", .selected = true);", "expected expression", ": write the value itself in its place, without .selected =: bare_list_item(label, bool selected, ...)\n" },
+        { "bare_button(.label = \"x\");", "expected expression", ": write the value itself in its place, without .label =: bare_button(label, ...)\n" },
+        { "bare_input(celsius, 20);", "passing argument 1 of 'bare_input_' makes pointer from integer without a cast", NULL },
+        { "static Note draft; bare_input(draft, sizeof draft);", "incompatible type for argument 1 of 'bare_input_'", NULL },
+        { "bool done; bare_input(done, sizeof done);", "passing argument 1 of 'bare_input_' makes pointer from integer without a cast", NULL },
+        { "STR(name); set_name(5); bare_input(name, sizeof name);", "incompatible integer to pointer conversion passing 'int' to parameter of type 'char *'", NULL },
+        { "int a = f(b, c), *d, total; bare_input(total, 20);", "passing 'int' to parameter of incompatible type 'char *'", "and \"total\" is none" },
+        { "int a = 1, *total; bare_input(total, 20);", "passing 'int *' to parameter of incompatible type 'char *'", NULL },
+        { "float x; } void g(char *x) { bare_input(x, 20);", "passing 'float' to parameter of incompatible type 'char *'", NULL },
+        { "int n = 0; bare_input(n, sizeof n);", "passing argument 1 of 'bare_input_' makes pointer from integer without a cast", "and \"n\" is none" },
         { "bare_input(&n, sizeof n);", "passing argument 1 of 'bare_input_' makes pointer from integer without a cast", NULL },
         { "bare_input(list[n], 20);", "passing argument 1 of 'bare_input_' makes pointer from integer without a cast", NULL },
         { "char name[20]; bare_input(name, 20); strcpy(n, name);", "incompatible integer to pointer conversion passing 'int' to parameter of type 'char *'", NULL },
@@ -261,13 +338,40 @@ TEST(syntax) {
     CHECK(!wrong);
 }
 
+/* t->danger: with the field that it was for, and without one if that isn't clear. */
+TEST(missing_colours) {
+    static const char *const lines[][2] = {
+        { "bare_row(.border_color = t->danger) {}", "Write .border_color = BARE_RGB(220, 60, 60). It" },
+        { "bare_button(\"a\", .text_color = bare_theme()->danger);", "Write .text_color = BARE_RGB(220, 60, 60). It" },
+        { "bare_row(.hover = { .color = t->danger }) {}", "Write .color = BARE_RGB(220, 60, 60). It" },
+        { "bare_text(\"a\", .style = &t->danger);", "Write .color = BARE_RGB(220, 60, 60). It" },
+        { "bare_button(\"a\", .style = &t->danger);", "Write .color = BARE_RGB(220, 60, 60) for the background, or .text_color = BARE_RGB(220, 60, 60) for what is in it. It" },
+        { "BareColor c = t->danger;", "no such colour. Write BARE_RGB(220, 60, 60). It" },
+        { "bare_text(\"a\", .color = bad ? t->danger : t->text);", "no such colour. Write BARE_RGB(220, 60, 60). It" },
+        { "bare_row(.color = t->danger, .border_color = t->danger) {}", "no such colour. Write BARE_RGB(220, 60, 60). It" },
+        { "bare_row(.color = my.danger, .border_color = t->danger) {}", "Write .border_color = BARE_RGB(220, 60, 60). It" } };
+    char path[600], output[900];
+    snprintf(path, sizeof path, "%s.c", scratch);
+    for (int i = 0; i < (int)(sizeof lines / sizeof lines[0]); i++) {
+        FILE *f = bare_open(path, "wb");
+        CHECK(f);
+        if (!f) return;
+        fprintf(f, "%s    %s\n", app_code, lines[i][0]);
+        fclose(f);
+        snprintf(output, sizeof output, "%s:3:9: error: 'BareTheme' has no member named 'danger'\n", path);
+        const char *got = hints(output, HEADER);
+        CHECK(strstr(got, lines[i][1]));
+        if (!strstr(got, lines[i][1])) printf("    %s\n      %s\n", lines[i][0], got);
+    }
+}
+
 /* `card` may be the app's own style, whatever the theme has. */
 TEST(own_style) {
-    const char *output = "own_style.c:%d:9: error: incompatible types when initializing type 'const struct BareBox *' using type 'BareBox'\n";
+    const char *output = "own_style.c:%d:%d: error: incompatible types when initializing type 'const struct BareBox *' using type 'BareBox'\n";
     char line[300];
     static const char *const want[] = { ".style = &card\n", ".style = &app.card\n", ".style = &bare_theme()->card\n", "", "" };
     for (int i = 0; i < 5; i++) {
-        snprintf(line, sizeof line, output, 10 + i * 10);
+        snprintf(line, sizeof line, output, 10 + i * 10, i == 1 ? 36 : 23);   /* the column of what is behind .style = */
         const char *got = hints(line, HEADER);
         CHECK(*want[i] ? strstr(got, want[i]) != NULL : !*got);
     }
@@ -326,6 +430,8 @@ int main(int argc, char **argv) {
     RUN(other_names_for_a_call);
     RUN(guesses);
     RUN(mixed_up);
+    RUN(right_beside_wrong);
+    RUN(missing_colours);
     RUN(syntax);
     RUN(own_style);
     RUN(which_call);
