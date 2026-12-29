@@ -132,8 +132,9 @@ does, so `bare_key_pressed` said false. For Enter in a one-line field use its `.
 question under `if (asking)`. The bool is declared before the loop: in the loop it starts over in every frame, which looks the same.
 
 `hint     the window is 300 x 150 and this needs at least 216 of height`: a click or a check is for something past the lower or right
-edge. Make the window larger, or let the outermost box scroll: it needs a `.height` for that, as `.height = BARE_GROW`. The number is the least
-that everything there now has room in, so what is shown later needs more.
+edge. Make the window larger. The number is the least that everything there now has room in, so what is shown later needs more. If that would
+be more than 1600 x 900, or the script or `--size` gave the window its size, the hint is to let the outermost box scroll:
+`.scroll = BARE_SCROLL_Y`. It needs a `.height` for that, as `.height = BARE_GROW`.
 
 `hint     only the numbers differ`: a wrong sum looks like this, and so does a clock that stands still. Look at how the number is
 worked out first. If time should change it, call `bare_every(1)` in each frame.

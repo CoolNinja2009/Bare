@@ -451,14 +451,18 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     set(needs "outside the window, and nothing scrolls to it.*\n  hint     the window is 300 x 150 and this needs at least")
     set(give "give the column around it .scroll = BARE_SCROLL_Y\n")
     cli_test(small 1 ${hints} "ARGS=--\;small-grow" "DO=${convert}"
-        "MATCH=${needs} 256 of height: make the window larger in bare_window[(]300, 256, ...[)], or ${give}" "${one_hint}")
+        "MATCH=${needs} 256 of height: make the window larger in bare_window[(]300, 256, ...[)]\n" "${one_hint}")
     cli_test(small_fixed 0 ${hints} "ARGS=--size\;300x256\;--\;small-grow" "DO=${convert}\; expect text \"Result\"" MATCH=passed)
     cli_test(small_expect 1 ${hints} "ARGS=--\;small-grow" "DO=expect text \"Result\"" "MATCH=hint     the window is 300 x 150 and this needs at least 256 of height")
-    cli_test(small_without_a_height 1 ${hints} "ARGS=--\;small-fit" "DO=${convert}"
-        "MATCH=${needs} 256 of height: [^\n]*, or give the column around it .height = BARE_GROW, .scroll = BARE_SCROLL_Y\n")
+    cli_test(small_without_a_height 1 ${hints} "ARGS=--size\;300x150\;--\;small-fit" "DO=${convert}"
+        "MATCH=${needs} 256 of height: give the column around it .height = BARE_GROW, .scroll = BARE_SCROLL_Y\n")
     # 24 + 270 + 16 + 90 + 24
     cli_test(small_wide 1 ${hints} "ARGS=--\;small-wide" "DO=${convert}"
-        "MATCH=${needs} 424 of width: make the window larger in bare_window[(]424, 150, ...[)], or give the row around it .scroll = BARE_SCROLL_X\n")
+        "MATCH=${needs} 424 of width: make the window larger in bare_window[(]424, 150, ...[)]\n")
+    cli_test(small_wide_by_an_option 1 ${hints} "ARGS=--size\;300x150\;--\;small-wide" "DO=${convert}"
+        "MATCH=${needs} 424 of width: give the row around it .scroll = BARE_SCROLL_X\n")
+    # 960 is less than the screen of the test, and more than an ordinary one shows
+    cli_test(small_for_an_ordinary_screen 1 ${hints} "ARGS=--\;small-tall" "DO=${convert}" "MATCH=${needs} 960 of height: ${give}")
     cli_test(small_by_the_script 1 ${hints} "ARGS=--\;small-grow" "DO=resize 300x140\; ${convert}"
         "MATCH=hint     the window is 300 x 140 and this needs at least 256 of height: ${give}")
     cli_test(small_by_an_option 1 ${hints} "ARGS=--size\;300x140\;--\;small-grow" "DO=${convert}" "MATCH=256 of height: ${give}")

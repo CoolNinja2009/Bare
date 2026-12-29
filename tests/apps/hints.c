@@ -186,7 +186,7 @@ static void small(const char *how) {
     bool clip = !strcmp(how, "clip");
     bare_column(.width = BARE_GROW, .height = grow, .padding = 24, .gap = 16, .clip = clip,
                 .scroll = !strcmp(how, "scroll") ? BARE_SCROLL_Y : BARE_SCROLL_NONE) {
-        bare_box(.width = 100, .height = !strcmp(how, "huge") ? 3000.0f : 60.0f, .color = BARE_RGB(60, 60, 60));
+        bare_box(.width = 100, .height = !strcmp(how, "huge") ? 3000.0f : !strcmp(how, "tall") ? 764.0f : 60.0f, .color = BARE_RGB(60, 60, 60));
         bare_input(text, sizeof text, .label = "Celsius", .width = 200, .height = 40);
         (void)bare_button("Convert", .height = 40);
         bare_text("Result", .size = 20, .line_height = 1);

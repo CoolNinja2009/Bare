@@ -133,10 +133,11 @@ static bool tell_cramped(void *window, BareId id) {
     return false;
 }
 
-#define TALL 1000   /* a window has to fit on the screen of a laptop */
-#define WIDE 1800
+#define WIDE 1600   /* a larger window doesn't fit on an ordinary screen */
+#define TALL 900
 
-/* The window has no room for what the command points at. */
+/* The window has no room for what the command points at. One way out is said: a larger window shows everything at once, so .scroll is only
+ * for when that can't be. */
 static bool tell_outgrown(const BareCommand *c) {
     void *window = bare__aim_window();
     bool looks = c->kind == BARE_CMD_EXPECT;
@@ -160,8 +161,8 @@ static bool tell_outgrown(const BareCommand *c) {
         if (wide && tall) snprintf(size, sizeof size, "at least %d x %d", width, height);
         else if (wide || tall) snprintf(size, sizeof size, "at least %d of %s", wide ? width : height, wide ? "width" : "height");
         else snprintf(size, sizeof size, "more");
-        bare__test_line("  hint     the window is %.0f x %.0f and this needs %s: %s%s%s", (double)ctx->width, (double)ctx->height, size, enlarge,
-                        enlarge[0] && scroll[0] ? ", or " : "", scroll);
+        bare__test_line("  hint     the window is %.0f x %.0f and this needs %s: %s", (double)ctx->width, (double)ctx->height, size,
+                        enlarge[0] ? enlarge : scroll);
         return true;
     }
     return false;
