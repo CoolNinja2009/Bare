@@ -98,7 +98,7 @@ expect text "Count: 0"
 - Without input the app sleeps, and the loop stands still.
 
 ## 4. The rules
-1. **State is declared before the loop.** A variable declared in the loop is new in each frame. What you can compute, such as a total, isn't state: compute it in the loop, in each frame. What is true for one frame only, such as a click, is declared in the loop too: `enter` and `click` in `todo.c`.
+1. **State is declared before the loop.** A variable declared in the loop is new in each frame. What you can compute, such as a total, isn't state: compute it in the loop, in each frame. **A click is true for one frame only, so what you draw inside `if (bare_button("Delete").clicked) { }` is gone at once.** Set a `bool` there, and draw under `if (open)`, as `dialog.c` does.
 2. **Use only calls and fields that are on this page or in [include/bare.h](include/bare.h).** Nothing from raylib, Dear ImGui, SDL or React exists here. A row or column ends with its `}`: there is no call to end it. There is no `;` between `bare_row(...)` and its `{`.
 3. **Never leave the `{ }` of a row, column or stack with `return`, `break`, `continue` or `goto`.** Set a variable, and use it after the `}`.
 4. **A text with a number in it is `bare_text(bare_fmt("Total: %d", n), .size = 20)`.** Without `bare_fmt` the window shows the characters `%d`. It works for labels too. Its text is gone in the next frame: what you want to keep, `snprintf` into a `char` array declared before the loop.
@@ -586,10 +586,9 @@ Read the first message and the `hint` lines at the end, repair it, and build aga
 - **Text fields** have undo, copy, paste, selection and all the usual keys already.
 
 ## 10. More pages
-Read one of these when your app needs it:
 - [programs.md](docs/agents/programs.md): data from a thread, opening and saving a file, dragging to sort, a dashboard.
 - [glass.md](docs/agents/glass.md), [animation.md](docs/agents/animation.md), [shaders.md](docs/agents/shaders.md), [ray-tracing.md](docs/agents/ray-tracing.md)
 - [windows.md](docs/agents/windows.md): more windows, your own title bar. [media.md](docs/agents/media.md): sound, video, dropped files.
 - [editor.md](docs/agents/editor.md): long text and code. [accessibility.md](docs/agents/accessibility.md): screen readers, keys.
-- [docs/TESTING.md](docs/TESTING.md): every command of a test, and `bare time`: how fast the app starts. [docs/GUIDE.md](docs/GUIDE.md): everything in more detail.
+- [docs/TESTING.md](docs/TESTING.md): all commands of a test, and `bare time`. [docs/GUIDE.md](docs/GUIDE.md): more detail.
 - [include/bare.h](include/bare.h): every call and field. Search it for a name before you use one that isn't on this page.
