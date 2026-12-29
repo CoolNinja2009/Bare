@@ -358,11 +358,11 @@ BareSpawnResult bare_spawn(const BareSpawn *s) {
         DWORD code = 0;
         bool gone = WaitForSingleObject(p.hProcess, 5000) == WAIT_OBJECT_0;
         double held = bare__clock() - killed_at;
-        if (r.timed_out && held > HELD_S && !*r.note)
-            snprintf(r.note, sizeof r.note, "the app took %.1f s to go after it was killed, so Windows was holding it (a disk that didn't answer?), and it "
-                     "may not be the app's fault. Run it again", held);
         GetExitCodeProcess(p.hProcess, &code);
         if (gone && code != KILLED) r.timed_out = false;   /* it ended by itself just before */
+        if (r.timed_out && held > HELD_S && !*r.note)
+            snprintf(r.note, sizeof r.note, "the app took %.1f s to go after it was killed, so Windows was holding it (a disk or a driver that didn't answer?), and it "
+                     "may not be the app's fault. Run it again", held);
         r.perhaps_abort = !r.timed_out && !r.interrupted && code == 3;
         r.crashed = !r.timed_out && !r.interrupted && is_crash(code, r.why, sizeof r.why) && code != 3;
         r.exit_code = (int)code;
