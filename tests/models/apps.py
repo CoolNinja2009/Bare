@@ -37,6 +37,7 @@ SAID = 2500          # characters of an error that a model gets to read
 WARNED = 1000        # of them for the warnings of a program that built
 LONGEST = 1800       # seconds for one answer
 WARMTH = 0.4         # the temperature when there are several runs, so that they differ; one run is at 0
+FREED = 10           # seconds for Windows to let go of the last program
 BUILD, RUN = 180, 90 # seconds for one main.c and for one script; `bare test` stops the app itself after 30
 
 SYSTEM = """You write small desktop apps in C11 with the UI framework Bare. This is what you have to read about it:
@@ -272,6 +273,10 @@ def lock(out):
     return file
 
 
+class Stuck(Exception):
+    """This computer's fault and not the model's, so the run can't count."""
+
+
 class App:
     """The one build folder, made from starter/. A try only replaces its main.c."""
     def __init__(self, out, deps, cmake):
@@ -300,24 +305,29 @@ class App:
     def tools(self):
         """What builds the programs, for whoever compares two runs: a line for the start of each."""
         cache = dict(re.findall(r"^(\w+):\w+=(.*)$", (self.build / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace"), re.M))
-        compiler = cache.get("CMAKE_C_COMPILER")
-        for file in [] if compiler else self.build.glob("CMakeFiles/*/CMakeCCompiler.cmake"):   # Visual Studio's generator finds its own
-            if m := re.search(r'set\(CMAKE_C_COMPILER "(.+)"\)', file.read_text(encoding="utf-8", errors="replace")):
-                compiler = m[1]
+        # what CMake found: the cache can have a name without its folder, or none. There is one file for each version of CMake
+        found = sorted(self.build.glob("CMakeFiles/*/CMakeCCompiler.cmake"), key=lambda f: f.stat().st_mtime)
+        about = dict(re.findall(r'^set\((CMAKE_C_COMPILER\w*) "(.*)"\)', found[-1].read_text(encoding="utf-8", errors="replace"), re.M)) if found else {}
+        compiler = " ".join(about.get("CMAKE_C_COMPILER" + part) or "?" for part in ("", "_ID", "_VERSION"))
         # as it is in the build, since BARE_HINTS alone doesn't decide
         rules = [self.build / "build.ninja", *self.build.glob("CMakeFiles/myapp.dir/build.make")]
         hints = any(" cc --header " in f.read_text(encoding="utf-8", errors="replace") for f in rules if f.exists())
-        return f"built with {cache.get('CMAKE_GENERATOR', '?')}, {compiler or '?'}; bare cc is {'on' if hints else 'off'}"
+        return f"built with {cache.get('CMAKE_GENERATOR', '?')}, {compiler}; bare cc is {'on' if hints else 'off'}"
 
     def program(self, name):
         return self.build / "bin" / (name + (".exe" if os.name == "nt" else ""))
 
     def compile(self, source):
         (self.folder / "main.c").write_text(source, encoding="utf-8", newline="\n")
-        try:
-            self.program("myapp").unlink(missing_ok=True)       # so that no older program can be tested in its place
-        except PermissionError as e:        # Windows: it still runs, or a virus scanner has it
-            return False, f"error: the last myapp can't be deleted, so this one wasn't built ({e.strerror})\n"
+        end = time.monotonic() + FREED
+        while True:
+            try:
+                self.program("myapp").unlink(missing_ok=True)       # so that no older program can be tested in its place
+                break
+            except OSError as e:        # Windows: it still runs, or a virus scanner has it
+                if time.monotonic() > end:
+                    raise Stuck(f"the last myapp can't be deleted: {e.strerror}") from e
+            time.sleep(0.2)
         code, said = run(["cmake", "--build", self.build, "--target", "myapp"], self.folder, BUILD)
         return code == 0 and self.program("myapp").exists(), self.short(said)
 
@@ -391,7 +401,8 @@ def judge(app, source, script, folder):
 
 
 def try_model(model, app, page, tasks, folder, seed=1, warmth=0):
-    """All tasks with one model: how many it solved within 1, 2 and 3 tries. None: Ollama stopped answering, and what is printed counts until then."""
+    """All tasks with one model: how many it solved within 1, 2 and 3 tries. None: Ollama stopped answering, or
+    this computer couldn't go on, and what is printed counts until then."""
     thinks = "thinking" in ask("/api/show", {"model": model}).get("capabilities", [])
     def chat(messages, answer=ANSWER):
         body = {"model": model, "messages": messages, "stream": False, "keep_alive": "5m",
@@ -419,7 +430,12 @@ def try_model(model, app, page, tasks, folder, seed=1, warmth=0):
             most = max(most, answer.get("prompt_eval_count", 0) + answer.get("eval_count", 0))     # Ollama leaves out a count of 0
             wrote, spent = wrote + answer.get("eval_count", 0), spent + answer.get("eval_duration", 0) / 1e9
             source = program_of(answer["message"]["content"])
-            how, intro, said = judge(app, source, script, folder / f"{name}-{n + 1}")
+            try:
+                how, intro, said = judge(app, source, script, folder / f"{name}-{n + 1}")
+            except Stuck as e:
+                print(f"  {name:<9} try {n + 1}  not built: run broken off, which isn't the model's fault ({e})")
+                broken_off = f", broken off in {name}"
+                break
             if answer.get("done_reason") == "length":
                 intro = f"The answer was cut off after {ANSWER} tokens. " + intro
                 how += ", cut off"

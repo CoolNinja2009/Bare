@@ -10,7 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* `gcc -x c -`: the source comes from stdin, and the first run has read it. A second one would build an empty file, and leave what comes of it. */
+/* `gcc -x c -`: the source comes from stdin, and the first run has read it. A second one would build an empty file, and leave what comes of it.
+ * Not recognised: a - inside a response file (@args), and /dev/stdin as the name of a file. */
 static bool from_stdin(int compiler, char **argv) {
     for (int i = compiler + 1; argv[i]; i++) if (!strcmp(argv[i], "-")) return true;
     return false;

@@ -12,6 +12,7 @@
 #define HINTS 3
 #define HEADERS 8   /* as many as alike.c knows */
 #define ERRORS 200   /* what is behind more is not looked at: each can cost a search of the whole source */
+#define READ 5000    /* with those that only repeat what has its hint, which cost nothing */
 #define MOST 25      /* names in a list that isn't the whole struct */
 #define WHOLE 30     /* a struct with no more than this is said whole */
 
@@ -342,6 +343,11 @@ static bool note_header(Advice *a, const BareError *e) {
     return true;
 }
 
+static bool has_header(const Advice *a, const BareError *e) {
+    for (int i = 0; i < a->header_count; i++) if (!strcmp(a->header_users[i], e->a) && !strcmp(a->header_file, e->file)) return true;
+    return false;
+}
+
 static void say_headers(const Advice *a, FILE *out) {
     int n = a->header_count;
     if (!n) return;
@@ -404,12 +410,14 @@ void bare_advise(FILE *out, const char *output, const char *header, char *const 
     if (!a || !text || !bare_names_load(&a->names, header)) return;
     const char *at = text, *file = "";
     BareError e;
-    for (int n = 0; n < ERRORS && (a->count < HINTS || a->header_count < HEADERS) && bare_next_error(&at, header, &e); n++) {
+    for (int n = 0, read = 0; n < ERRORS && read < READ && (a->count < HINTS || a->header_count < HEADERS) && bare_next_error(&at, header, &e); read++) {
         Hint h = { "" };
         bool again = false;
         for (int i = 0; i < a->count; i++)
             again = again || (*e.a && e.kind == a->about[i].kind && !strcmp(e.a, a->about[i].a) && !strcmp(e.b, a->about[i].b));
         if (again && e.kind != BARE_ERR_NOT_STRUCT && e.kind != BARE_ERR_CONVERT && e.kind != BARE_ERR_TEXT) continue;   /* behind two calls */
+        if ((e.kind == BARE_ERR_CALL || e.kind == BARE_ERR_UNKNOWN) && has_header(a, &e)) continue;
+        n++;
         int line = e.line;
         a->place = NULL;
         if (strcmp(file, e.file)) a->has_source = bare_source_open(&a->source, file = e.file, args);

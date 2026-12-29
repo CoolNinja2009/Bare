@@ -590,6 +590,23 @@ TEST(many_errors) {
     free(all);
 }
 
+/* One mistake in a loop's worth of lines: what has its hint already costs nothing, so it takes no place of another's. Up to a limit. */
+TEST(many_repeats) {
+    static const struct { const char *what; int times; bool found; } rows[] = {
+        { "'bare_label' undeclared", 300, true }, { "implicit declaration of function 'printf'", 300, true },
+        { "'bare_label' undeclared", 4990, true }, { "'bare_label' undeclared", 5000, false } };
+    char *all = malloc(5001 * 100);
+    if (!all) return;
+    for (int r = 0; r < 4; r++) {
+        size_t n = 0;
+        for (int i = 0; i < rows[r].times; i++)
+            n += (size_t)sprintf(all + n, "gone.c:%d:9: error: %s (first use in this function)\n", i + 1, rows[r].what);
+        strcpy(all + n, "gone.c:9000:9: error: 'bare_buton' undeclared (first use in this function)\n");
+        CHECK((strstr(hints(all, HEADER), "Bare has no \"bare_buton\"") != NULL) == rows[r].found);
+    }
+    free(all);
+}
+
 /* Whatever a compiler prints: it may be cut anywhere, and be about a line that isn't there. */
 TEST(broken_output) {
     char *all = read_file("style", "gcc.txt");
@@ -631,6 +648,7 @@ int main(int argc, char **argv) {
     RUN(names_of_windows);
     RUN(long_output);
     RUN(many_errors);
+    RUN(many_repeats);
     RUN(broken_output);
     return test_report();
 }
