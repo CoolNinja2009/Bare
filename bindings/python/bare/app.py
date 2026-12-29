@@ -23,7 +23,7 @@ __all__ = ["window", "window_early", "window_start", "prepare", "frame", "run", 
            "window_free", "window_open", "window_show", "window_shown", "window_focus", "window_focused", "window_resize",
            "window_anchor", "window_place", "window_rect", "window_click_through", "window_native", "window_minimize",
            "window_maximize", "window_maximized", "window_set_size", "window_close", "window_cpu", "window_cpu_on",
-           "window_guard_close", "window_close_asked", "window_frames", "window_backdrop", "window_backdrop_mode",
+           "window_low_power", "window_guard_close", "window_close_asked", "window_frames", "window_backdrop", "window_backdrop_mode",
            "window_blur", "window_size", "background", "title", "pixel_scale", "continuous", "wake", "wake_in", "every", "time", "dt",
            "monitors", "monitors_changed", "theme", "set_theme", "theme_dark", "theme_light", "mouse", "wheel", "mouse_back",
            "mouse_forward", "key_down", "key_pressed", "clipboard", "set_clipboard", "file_dialog", "file_chosen",
@@ -309,6 +309,12 @@ def window_cpu(on: bool) -> None:
 @_window_thread
 def window_cpu_on() -> bool:
     return lib.bare_window_cpu_on()
+
+
+@_window_thread
+def window_low_power(on: bool) -> None:
+    """With two GPUs, draw on the one that saves power. Before prepare() and the first window."""
+    lib.bare_window_low_power(on)
 
 
 @_window_thread
