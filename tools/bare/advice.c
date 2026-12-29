@@ -11,6 +11,7 @@
 
 #define HINTS 3
 #define HEADERS 8   /* as many as alike.c knows */
+#define ERRORS 200   /* what is behind more is not looked at: each can cost a search of the whole source */
 #define MOST 25      /* names in a list that isn't the whole struct */
 #define WHOLE 30     /* a struct with no more than this is said whole */
 
@@ -25,7 +26,7 @@ typedef struct Advice {
     int count;
     const char *listed[HINTS];   /* the structs whose names stand in an earlier hint */
     int listed_count;
-    const char *places[HINTS + 1];   /* the calls that a hint of a row around a text was about */
+    const char *places[HINTS], *place;   /* the calls that a hint of a row around a text was about, and that of the hint in the making */
     const char *noted;           /* the last answer about a name: once is enough for all of BARE_EVENT_... */
     const char *headers[HEADERS], *header_users[HEADERS], *header_file;   /* the headers of C that are missing, and a name out of each */
     int header_count, header_line;
@@ -182,7 +183,7 @@ static bool advise_member(Advice *a, const BareError *e, Hint *h, int *line) {
         if (around.place && a->places[i] == around.place) return false;
         if (a->has_source && bare_around_inside(&a->source, e, a->places[i])) return false;
     }
-    a->places[a->count] = around.place;
+    a->place = around.place;
     add(h, "%s has no \"%s\"", s->name, e->a);
     if (!strcmp(s->name, "BareTheme") && a->has_source && bare_mixup_group(&a->names, &a->source, e, group, sizeof group)) {
         add(h, ": %s", group);
@@ -381,7 +382,7 @@ static bool advise_unknown(Advice *a, const BareError *e, Hint *h) {
         add(h, ": %s", a->noted = note);
         return true;
     }
-    const char *value = strstr(name, "_value"), *owner = value && !value[6] ? bare_piece(name, value) : NULL;   /* bare_slider_value */
+    const char *value = strstr(name, "_value"), *owner = value > name + 5 && !value[6] ? bare_piece(name, value) : NULL;   /* bare_slider_value */
     const BareName *holds = owner ? bare_names_find(&a->names, owner) : NULL;
     if (!holds && owner && (note = bare_alike_name(&a->names, owner)) != NULL && !strncmp(note, "use bare_input(", 15))
         holds = bare_names_find(&a->names, "bare_input");
@@ -392,8 +393,7 @@ static bool advise_unknown(Advice *a, const BareError *e, Hint *h) {
     const BareName *close[12];
     int count = bare_alike_names(&a->names, name, close, strncmp(name, "BARE_", 5) ? 5 : 12);
     for (int i = 0; i < count; i++) add(h, "%s%s", i ? "; " : ". The closest: ", close[i]->form);
-    if (!count) add(h, ", and nothing close to it");
-    return true;
+    return count > 0;   /* the compiler may know one: GCC says "did you mean 'bare_text'?" for bare_tex */
 }
 
 /* ---- all of them ------------------------------------------------------------- */
@@ -403,13 +403,15 @@ void bare_advise(FILE *out, const char *output, const char *header, char *const 
     char *text = bare_plain_output(output);
     if (!a || !text || !bare_names_load(&a->names, header)) return;
     const char *at = text, *file = "";
-    for (BareError e; bare_next_error(&at, header, &e);) {
+    BareError e;
+    for (int n = 0; n < ERRORS && (a->count < HINTS || a->header_count < HEADERS) && bare_next_error(&at, header, &e); n++) {
         Hint h = { "" };
         bool again = false;
         for (int i = 0; i < a->count; i++)
             again = again || (*e.a && e.kind == a->about[i].kind && !strcmp(e.a, a->about[i].a) && !strcmp(e.b, a->about[i].b));
         if (again && e.kind != BARE_ERR_NOT_STRUCT && e.kind != BARE_ERR_CONVERT && e.kind != BARE_ERR_TEXT) continue;   /* behind two calls */
         int line = e.line;
+        a->place = NULL;
         if (strcmp(file, e.file)) a->has_source = bare_source_open(&a->source, file = e.file, args);
         if (((e.kind == BARE_ERR_CALL || e.kind == BARE_ERR_UNKNOWN) && note_header(a, &e)) || a->count == HINTS) continue;
         bool sure = e.kind == BARE_ERR_MEMBER ? advise_member(a, &e, &h, &line) : e.kind == BARE_ERR_CONVERT ? advise_convert(a, &e, &h, &line) :
@@ -420,6 +422,7 @@ void bare_advise(FILE *out, const char *output, const char *header, char *const 
         for (int i = 0; i < a->count; i++) sure = sure && strcmp(a->said[i].text, h.text);
         if (!sure) continue;
         a->about[a->count] = e;
+        a->places[a->count] = a->place;
         a->said[a->count++] = h;
         fprintf(out, "hint     %s:%d: %s\n", bare_file_name(e.file), line, h.text);
     }

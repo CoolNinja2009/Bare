@@ -28,6 +28,7 @@ int main(void) {
         snprintf(row, sizeof row, "%s", name);   /* cut at 15 letters */
         bare_text(row);
         bare_text(first);
+        bare_text(bare_fmt(""));   /* a place that is empty for now */
         bare_textf(row);   /* works until there is a % in it */
         bare_text(bare_fmt("%zu letters", strlen(name)));
         bare_textf("%lld %zu", big, sizeof big);

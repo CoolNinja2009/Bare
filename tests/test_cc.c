@@ -139,7 +139,9 @@ TEST(other_names_for_a_call) {
     CHECK(calls("bare_panel", "use bare_column(...) { }"));
     CHECK(calls("bare_end", "leave it out"));
     CHECK(calls("bare_slider_value", "the value is in your own variable"));
-    CHECK(calls("bare_xylophone", "and nothing close to it"));
+    CHECK(calls("bare_xylophone", ""));   /* the compiler may know a better one: GCC says bare_text for bare_tex */
+    CHECK(calls("BARE_XYLOPHONE", ""));
+    CHECK(calls("bare_value", ". The closest: "));   /* no call's value: nothing stands before it */
     CHECK(calls("BARE_FONT_BOLD", "use BARE_BOLD"));
     CHECK(calls("BARE_KEY_ESC", "use BARE_KEY_ESCAPE"));
     CHECK(calls("BARE_COLOR_RED", "use BARE_HEX(rgb)"));
@@ -166,7 +168,7 @@ TEST(guesses) {
         end = is + strlen(is);
         while (end > is && strchr(" \n.", end[-1])) *--end = 0;
         if (!*got) is = "silent";
-        else if (!*is || !strcmp(is, ", and nothing close to it")) is = "-";
+        else if (!*is) is = "-";
         if (*is == ':' || *is == '.') is += 2;
         if (strcmp(is, want)) wrong++, printf("    %s | %s\n      and not: %s\n", line, is, want);
     }
@@ -574,6 +576,20 @@ TEST(long_output) {
     free(all);
 }
 
+/* Thousands of errors, as one missing brace makes them. Each would be looked up in the whole source, so only the first 200 count. */
+TEST(many_errors) {
+    char *all = malloc(202 * 100);
+    if (!all) return;
+    for (int own = 199; own < 201; own++) {
+        size_t n = 0;
+        for (int i = 0; i < own; i++) n += (size_t)sprintf(all + n, "gone.c:%d:9: error: 'mine_%d' undeclared (first use in this function)\n", i + 1, i);
+        strcpy(all + n, "gone.c:300:9: error: 'bare_label' undeclared (first use in this function)\n");
+        const char *got = hints(all, HEADER);
+        CHECK(own < 200 ? strstr(got, "use bare_text(str, ...)") != NULL : !*got);
+    }
+    free(all);
+}
+
 /* Whatever a compiler prints: it may be cut anywhere, and be about a line that isn't there. */
 TEST(broken_output) {
     char *all = read_file("style", "gcc.txt");
@@ -614,6 +630,7 @@ int main(int argc, char **argv) {
     RUN(which_call);
     RUN(names_of_windows);
     RUN(long_output);
+    RUN(many_errors);
     RUN(broken_output);
     return test_report();
 }

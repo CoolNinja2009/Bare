@@ -33,6 +33,10 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
     if(BARE_KNOWS_format_security)
         list(APPEND BARE_APP_ERRORS -Wno-error=format-security)
     endif()
+    check_c_compiler_flag(-Wformat-zero-length BARE_KNOWS_format_zero_length)   # another: bare_fmt(""), which is right
+    if(BARE_KNOWS_format_zero_length)
+        list(APPEND BARE_APP_ERRORS -Wno-error=format-zero-length)
+    endif()
     # A part of incompatible-pointer-types: char *s = names[i] with const names, which is no bug for certain.
     check_c_compiler_flag(-Wincompatible-pointer-types-discards-qualifiers BARE_KNOWS_discards_qualifiers)
     if(BARE_KNOWS_discards_qualifiers)
@@ -66,11 +70,11 @@ function(bare_app_options out)
         endif()
     else()
         # GCC's warning about {8, 16} has no name, so it can't be picked out: all that are on without -Wall count. The exceptions:
-        # Linux has unused-result for fgets, system and others in a Release build, snprintf that cuts a long text off is no bug, and
-        # Ubuntu turns format-security on, for bare_textf(name)
+        # Linux has unused-result for fgets, system and others in a Release build, snprintf that cuts a long text off is no bug,
+        # Ubuntu turns format-security on, for bare_textf(name), and bare_fmt("") is an empty text
         set(options -Werror -Wformat -Wreturn-type -Wno-error=deprecated-declarations -Wno-error=unused-result
                     -Wno-error=format-truncation -Wno-error=format-security
-                    -Wno-error=discarded-qualifiers)
+                    -Wno-error=format-zero-length -Wno-error=discarded-qualifiers)
     endif()
     set(${out} "${options}" PARENT_SCOPE)
 endfunction()

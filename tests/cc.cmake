@@ -97,6 +97,11 @@ elseif(WHAT STREQUAL "exit_codes")
         expect("the output of a failure" "${said}" "[${n}]\n${own}${hint}")
         expect("how often a failure runs" "${runs}" 2)
     endforeach()
+    # The source comes from stdin, which the first run has read: a second one would build an empty file, and could even work.
+    cc("${FAKE}" -x c -c - -o in.o 1)
+    expect("the exit code" "${code}" 1)
+    expect("the output" "${said}" "[-x]\n[c]\n[-c]\n[-]\n[-o]\n[in.o]\n[1]\n${own}")
+    expect("how often it runs" "${runs}" 1)
 elseif(WHAT STREQUAL "arguments")
     string(REPEAT "long " 4000 long)   # 20,000 bytes. Windows takes 32,767 in all
     # As code and not as a list: a list loses an empty argument and a \ at the end of one.

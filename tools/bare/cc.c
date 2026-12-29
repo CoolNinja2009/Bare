@@ -10,10 +10,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* `gcc -x c -`: the source comes from stdin, and the first run has read it. A second one would build an empty file, and leave what comes of it. */
+static bool from_stdin(int compiler, char **argv) {
+    for (int i = compiler + 1; argv[i]; i++) if (!strcmp(argv[i], "-")) return true;
+    return false;
+}
+
 static void tell(int compiler, char **argv, const char *header) {
     char folder[4096], file[4200];
     bool stopped = false;
-    if (!header || !bare_is_file(header) || !bare_make_folder(folder, sizeof folder)) return;
+    if (!header || from_stdin(compiler, argv) || !bare_is_file(header) || !bare_make_folder(folder, sizeof folder)) return;
     snprintf(file, sizeof file, "%s/output.txt", folder);
     char *output = bare_run_rest(compiler, argv, file, &stopped) && !stopped ? bare_read_text(file) : NULL;
     bare_delete_folder(folder);

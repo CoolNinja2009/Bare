@@ -17,6 +17,10 @@ It is no sandbox for a program that is made to break out, and nothing limits how
 
 It needs Python 3.10. It uses the compiler that CMake finds, as starter/ does. For another: CC, CMAKE_GENERATOR and PATH, or --cmake=-GNinja."""
 import argparse, os, re, shutil, signal, subprocess, sys, time
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -251,6 +255,23 @@ def sources_here():
     return [(n, folder) for n, folder in found if folder.is_dir()]
 
 
+def lock(out):
+    """Keeps other runs away from out/app: they would test each other's programs. The system lets go of it when this process ends, however
+    that is, so nothing stale is left. The file it returns has to stay open."""
+    out.mkdir(parents=True, exist_ok=True)
+    file = open(out / "app.lock", "a")
+    try:
+        if os.name == "nt":
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        file.close()
+        sys.exit(f"{out / 'app'} is in use by another run of apps.py. Wait for it, or give this one a folder of its own with --out")
+    return file
+
+
 class App:
     """The one build folder, made from starter/. A try only replaces its main.c."""
     def __init__(self, out, deps, cmake):
@@ -276,12 +297,27 @@ class App:
         if code != 0:
             sys.exit(f"The app of starter/ can't be built:\n{said[-6000:]}")
 
+    def tools(self):
+        """What builds the programs, for whoever compares two runs: a line for the start of each."""
+        cache = dict(re.findall(r"^(\w+):\w+=(.*)$", (self.build / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace"), re.M))
+        compiler = cache.get("CMAKE_C_COMPILER")
+        for file in [] if compiler else self.build.glob("CMakeFiles/*/CMakeCCompiler.cmake"):   # Visual Studio's generator finds its own
+            if m := re.search(r'set\(CMAKE_C_COMPILER "(.+)"\)', file.read_text(encoding="utf-8", errors="replace")):
+                compiler = m[1]
+        # as it is in the build, since BARE_HINTS alone doesn't decide
+        rules = [self.build / "build.ninja", *self.build.glob("CMakeFiles/myapp.dir/build.make")]
+        hints = any(" cc --header " in f.read_text(encoding="utf-8", errors="replace") for f in rules if f.exists())
+        return f"built with {cache.get('CMAKE_GENERATOR', '?')}, {compiler or '?'}; bare cc is {'on' if hints else 'off'}"
+
     def program(self, name):
         return self.build / "bin" / (name + (".exe" if os.name == "nt" else ""))
 
     def compile(self, source):
         (self.folder / "main.c").write_text(source, encoding="utf-8", newline="\n")
-        self.program("myapp").unlink(missing_ok=True)       # so that no older program can be tested in its place
+        try:
+            self.program("myapp").unlink(missing_ok=True)       # so that no older program can be tested in its place
+        except PermissionError as e:        # Windows: it still runs, or a virus scanner has it
+            return False, f"error: the last myapp can't be deleted, so this one wasn't built ({e.strerror})\n"
         code, said = run(["cmake", "--build", self.build, "--target", "myapp"], self.folder, BUILD)
         return code == 0 and self.program("myapp").exists(), self.short(said)
 
@@ -362,12 +398,16 @@ def try_model(model, app, page, tasks, folder, seed=1, warmth=0):
                 "options": {"temperature": warmth, "seed": seed, "num_ctx": CONTEXT, "num_predict": answer}}
         return ask("/api/chat", {**body, "think": False} if thinks else body, LONGEST)
     system = {"role": "system", "content": SYSTEM.format(page=page)}
-    size = chat([system], 1)["prompt_eval_count"]       # loads it, before the clock starts
+    size = chat([system], 1).get("prompt_eval_count", 0)       # loads it, before the clock starts
     there = next((m for m in ask("/api/ps")["models"] if m["name"].startswith(model)), {"size": 0, "size_vram": 0})
     print(f"\n{model}: the page is {size} tokens, {100 * there['size_vram'] // max(there['size'], 1)} % of the model is on the GPU")
     folder.mkdir(parents=True, exist_ok=True)
     began, solved, most, wrote, spent, broken_off = time.time(), [0] * TRIES, 0, 0, 0, ""
     for name, text, script, _, _ in tasks:
+        for n in range(TRIES):      # an earlier run may have needed more tries
+            for end in ("c", "txt"):
+                (folder / f"{name}-{n + 1}.{end}").unlink(missing_ok=True)
+            shutil.rmtree(folder / f"{name}-{n + 1}", ignore_errors=True)
         messages = [system, {"role": "user", "content": TASK.format(text=text)}]
         for n in range(TRIES):
             try:
@@ -376,8 +416,8 @@ def try_model(model, app, page, tasks, folder, seed=1, warmth=0):
                 print(f"  {name:<9} try {n + 1}  no answer: run broken off ({e})")
                 broken_off = f", broken off in {name}"
                 break
-            most = max(most, answer["prompt_eval_count"] + answer["eval_count"])
-            wrote, spent = wrote + answer["eval_count"], spent + answer["eval_duration"] / 1e9
+            most = max(most, answer.get("prompt_eval_count", 0) + answer.get("eval_count", 0))     # Ollama leaves out a count of 0
+            wrote, spent = wrote + answer.get("eval_count", 0), spent + answer.get("eval_duration", 0) / 1e9
             source = program_of(answer["message"]["content"])
             how, intro, said = judge(app, source, script, folder / f"{name}-{n + 1}")
             if answer.get("done_reason") == "length":
@@ -541,6 +581,7 @@ def check(app, folder, open_names):
             bad += [f"{title}: {what}: refused\n{said}" for what, source, _ in cases if (said := refused(source))]
     if not bad:
         app.make(programs)
+        print(app.tools(), flush=True)
         with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
             jobs = {key: pool.submit(app.test, script, key, folder / key) for _, cases in rows for key, _, _, script in cases}
         for title, cases in rows:
@@ -581,11 +622,13 @@ def main():
     deps = [(name, a.deps.resolve() / f"{name.lower()}-src") for name in ("SDL3", "STB")] if a.deps else sources_here()
     out = a.out.resolve()
     app = App(out, deps, a.cmake)
+    taken = lock(out)       # until this process ends
     if a.check:
         return check(app, out / "check", a.held_back)
     tasks, what = (HELD_BACK, "-held-back") if a.held_back else (USED, "-used") if a.used else (OPEN, "")
     page = (ROOT / PAGES[a.page]).read_text(encoding="utf-8")
     app.make()
+    print(app.tools(), flush=True)
     left_out = 0
     for model in a.model or MODELS:
         need = needs(model)

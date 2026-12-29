@@ -33,8 +33,8 @@ static BareId make_id(BareContext *ctx, int index, uint64_t parent_id) {
         int node = first->node;
         if (node >= 0 && !ctx->store.nodes[node].dup_warned) {
             ctx->store.nodes[node].dup_warned = true;
-            bare__mistake(ctx, "duplicate element id at %s:%d (first used at %s:%d); give list items BARE_IDI(name, i), and call one "
-                               "element only once in a frame: keep what it returns in a variable",
+            bare__mistake(ctx, "duplicate element id at %s:%d (first used at %s:%d); give list items an id of their own, BARE_IDI(name, item.id), "
+                               "and call one element only once in a frame: keep what it returns in a variable",
                           e->file, e->line, first->file, first->line);
         }
         /* Keep going with a derived, unique id so state doesn't get shared. */

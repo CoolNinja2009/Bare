@@ -5,7 +5,7 @@ Bare is a C11 library for desktop apps on Windows, Linux and macOS. An app is on
 ## 1. What to do
 1. Copy the folder `starter/` of Bare to a new folder outside of Bare. That copy is your app. [Build it](#2-build-and-test) once, unchanged.
 2. Write `main.c`: put the [program](#5-eight-programs-to-copy) that is most like your app in place of what is there, then change it.
-3. Build again. Repair every error and every warning, the first one first.
+3. Build again. Repair every error and every warning in `main.c`, the first one first.
 4. Run `bare tree`. It prints the names of everything in the window.
 5. Write `app.test` with those names, and run `bare test`. Test each thing that the app can do, with clicks and typing. For the names of what appears after a click, put the line `tree` after that click.
 6. If it prints `FAIL`, repair `main.c` or the test, build, and run it again, until it prints `passed`.
