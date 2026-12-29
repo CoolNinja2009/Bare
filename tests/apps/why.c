@@ -93,6 +93,9 @@ static void undone(void) {
 static void enter(void) {
     static char celsius[32], silent[32], lines[64], shown[32];
     static bool quiet;
+    static int frame;
+    if (++frame == 1) bare_text("Old", .size = 14);
+    bare_text("Ready.", .size = 14);
     BareState in = bare_input(celsius, sizeof celsius, .label = "Celsius", .width = 200);
     if (bare_button("Convert").clicked || (is("enter-right") && in.submitted)) strcpy(shown, bare_fmt("%.1f F", atof(celsius) * 9 / 5 + 32));
     bare_text(shown, .size = 14);

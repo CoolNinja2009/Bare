@@ -508,6 +508,7 @@ if(TARGET bare_cli AND BARE_TESTABLE)
 
     # Facts about the failure that the test saw (src/test/why.c). *-right is the same app, repaired as the hint says.
     set(why APP=$<TARGET_FILE:app_why>)
+    set(one_hint "NOT_MATCH=  hint  .*  hint  ")
     # What the test saw happen: a thing that was there and left.
     cli_test(why_left_by_a_click 1 ${why} "ARGS=--\;left" "DO=expect text \"Report.txt\"\; click button \"Delete\"\; expect text \"Are you sure?\"\; expect text \"Report.txt\" count 1" "MATCH=\n  hint     it was there until click button \"Delete\"\n" "${one_hint}")
     cli_test(why_left_unasked_before 1 ${why} "ARGS=--\;left" "DO=click button \"Delete\"\; click button \"Copy\"\; expect text \"Report.txt\"" "MATCH=\n  hint     it was there until click button \"Delete\"\n" "${one_hint}")
@@ -574,6 +575,11 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     cli_test(why_label_right 0 ${why} "ARGS=--\;label-right" "DO=type \"1\" in edit \"Celsius\"" "MATCH=passed")
     cli_test(why_label_not_without_a_text 1 ${why} "ARGS=--\;label" "DO=type \"1\" in edit \"Town\"" "MATCH=no element matches" "${no_hint}")
     cli_test(why_label_not_a_named_field 1 ${why} "ARGS=--\;label-right" "DO=type \"1\" in edit \"Settings\"" "MATCH=no element matches" "${no_hint}")
+
+    # Two of them fit, and the surer one is said. (Counted up before left: why_counts_up, which stood there in the first frame.)
+    cli_test(why_order_undone_before_left 1 ${why} "ARGS=--\;undone" "DO=click button \"Mute\"\; drag slider \"Volume\" by -18 0\; expect text \"Volume: 40\"" "MATCH=\n  hint     slider \"Volume\" was moved to 40, and then" "${one_hint}")
+    cli_test(why_order_almost_before_enter 1 ${why} "ARGS=--\;enter" "DO=type \"1\\n\" in edit \"Celsius\"\; expect text \"Ready\"" "MATCH=\n  hint     the only difference" "${one_hint}")
+    cli_test(why_order_left_before_enter 1 ${why} "ARGS=--\;enter" "DO=type \"1\\n\" in edit \"Celsius\"\; expect text \"Old\"" "MATCH=\n  hint     it was there in the first frame" "${one_hint}")
 
     # A check that passes for a frame which only the test drew.
     set(start "click button \"Start\"")
