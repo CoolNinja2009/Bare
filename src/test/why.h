@@ -16,4 +16,5 @@ const char *bare__why_ran_away(const BareCommand *c);       /* the number in it 
 const char *bare__why_almost(const BareCommand *c);         /* it stands in several texts, or only a sign is different */
 const char *bare__why_left(const BareCommand *c);           /* it was there, until when */
 const char *bare__why_enter(const BareCommand *c);          /* a field took Enter, and that changed nothing */
+bool        bare__why_enter_unseen(void);                 /* a one-line field got the last Enter, and the screen is the same since */
 const char *bare__why_label(const BareCommand *c);          /* a text beside a field, and the field without a name */

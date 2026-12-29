@@ -531,6 +531,8 @@ const char *bare__why_left(const BareCommand *c) {
     return line;
 }
 
+bool bare__why_enter_unseen(void) { return y.entered; }
+
 const char *bare__why_enter(const BareCommand *c) {
     BareSeenList l;
     void *window;

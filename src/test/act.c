@@ -368,7 +368,7 @@ static BareActResult type(void) {
 }
 
 static BareActResult press_key(void) {
-    if (a.step == UP) return BARE_ACT_DONE;
+    if (a.step == UP) { bare__hints_key_shown(); return BARE_ACT_DONE; }
     if (a.step == DOWN) {
         bare__hints_key_ran();
         keys_up();

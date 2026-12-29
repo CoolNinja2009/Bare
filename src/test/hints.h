@@ -8,6 +8,7 @@ void bare__hints_begin(const BareCommand *c);              /* a command starts *
 void bare__hints_used(void *window, BareId id);            /* it clicks, drags or types into this one */
 void bare__hints_key_sends(void *window, const BareCommand *c, int mods);   /* before the events of a `key` command */
 void bare__hints_key_ran(void);                            /* after their frame */
+void bare__hints_key_shown(void);                          /* and after the next one, which shows what the app did */
 void bare__hints_passed(const BareCommand *c);             /* c has done its part: a check that passed ends the doubt about a key */
 void bare__hints_number(const char *line);                 /* what the failing check found out about a number (numbers.h), NULL: nothing */
 void bare__hints_slept(void);                              /* the failing check came right after a wait in which the app slept */

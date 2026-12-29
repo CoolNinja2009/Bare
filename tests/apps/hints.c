@@ -43,6 +43,21 @@ static void plants(bool right) {
     if ((bare_button("Add").clicked || enter) && plant[0]) count++, plant[0] = 0;
     bare_input(other, sizeof other, .label = "Other", .width = 200);
     bare_text(bare_fmt("%d plants", count), .size = 14);
+    static bool rare, help;
+    bare_checkbox("Rare", &rare);
+    if (bare_button("Help").clicked) help = !help;
+    if (help) bare_text("Manual", .size = 14);
+}
+
+/* Enter works here, though the key is asked for as well, and the text stays in the field. The answer is above it, so it comes a frame later. */
+static void finds(bool quiet) {
+    static char what[64];
+    static int length;
+    bare_text(bare_fmt("length %d", quiet ? 0 : length), .size = 14);
+    bool enter = bare_input(what, sizeof what, .label = "Find", .width = 200).submitted;
+    if (quiet) enter = enter || bare_key_pressed(BARE_KEY_ENTER);
+    else if (bare_key_pressed(BARE_KEY_ENTER)) enter = true;
+    if (enter || bare_button("Search").clicked) length = (int)strlen(what);
 }
 
 /* A name that has to be cut, right behind a quote. */
@@ -310,6 +325,7 @@ int main(int argc, char **argv) {
             else if (!strcmp(how, "roomy")) roomy();
             else if (!strcmp(how, "cramped-key")) cramped_and_key();
             else if (!strncmp(how, "plants", 6)) plants(!strcmp(how, "plants-right"));
+            else if (!strncmp(how, "finds", 5)) finds(!strcmp(how, "finds-quietly"));
             else if (!strcmp(how, "long-name")) long_name();
             else if (!strcmp(how, "broken")) {   /* Bare complains after Mute */
                 static bool muted;
