@@ -5,6 +5,7 @@
 #define _POSIX_C_SOURCE 200809L   /* clock_gettime */
 #endif
 #include "check.h"
+#include "alone.h"
 #include "hints.h"
 #include "aim.h"
 #include "clock.h"
@@ -21,7 +22,6 @@
 #define FRAME_S (1.0 / 60)
 #define FAST_S  5.0     /* virtual */
 #define REAL_S  5.0
-#define GRACE_S 0.05    /* real */
 #define SHOWN   5       /* elements in a list of a failure */
 #define IN_WINDOW 8     /* and of a window that should be gone */
 
@@ -53,7 +53,6 @@ static struct {
     double  end, last;      /* of the real one */
     /* What a user would never see: a frame came though nothing in the app asked for one. */
     bool    unasked;        /* in the running expect */
-    int     wakes;          /* bare__headless_wakes, just before that frame */
     int     checks;         /* the first check after a wait that ended with such a frame */
     uint64_t untrue;        /* from there on, a bit each: it wasn't true before that frame */
 } k;
@@ -443,8 +442,8 @@ void bare__check_begin(const BareCommand *c) {
 void bare__check_unasked(const BareCommand *wait) {
     const BareCommand *running = k.c, *at = k.script->at;
     k.checks = (int)(wait - at) + 1;
-    k.wakes = bare__headless_wakes();
     k.untrue = 0;
+    if (!bare__alone_from()) return;
     bare__aim_ahead();
     for (int i = 0; i < 64 && k.checks + i < k.script->count && only_looks(&at[k.checks + i]); i++) {
         k.c = &at[k.checks + i];
@@ -461,12 +460,11 @@ void bare__check_unasked(const BareCommand *wait) {
     k.c = running;
 }
 
-/* It came true in a frame that only the test drew. A thread of the app's may have done its part and be about to wake it. */
+/* It came true in a frame that only the test drew. */
 static bool only_here(void) {
     int i = (int)(k.c - k.script->at) - k.checks;
     bool waited = k.phase == START && i >= 0 && i < 64 && (k.untrue >> i & 1);
-    if (!waited && !k.unasked) return false;
-    return bare__headless_wakes() == k.wakes && !bare__headless_rest(GRACE_S);
+    return (waited || k.unasked) && bare__alone_was();
 }
 
 /* What a passed check doesn't prove. */
@@ -525,7 +523,7 @@ BareActResult bare__check(double wait, BareActEvents *e) {
     if (k.phase == START) k.until = now + FAST_S, k.phase = FAST;
     if (k.phase == FAST) {
         double left = k.until - now, step = wait < 0 ? left : wait > 0 ? wait : FRAME_S;
-        if (wait < 0 && !k.unasked) k.unasked = true, k.wakes = bare__headless_wakes();
+        if (wait < 0 && !k.unasked) k.unasked = bare__alone_from();
         if (left > 1e-6) {
             bare__headless_advance(step < left ? step : left);
             return BARE_ACT_FRAME;

@@ -1294,8 +1294,13 @@ bool bare_window_frames(BareFrameFn fn, void *user) {
     app.renderer.read_frames(cur()->target, fn, user);
     return true;
 }
-double bare_time(void) { return app.time; }
+bool bare__time_asked;
+double bare_time(void) {
+    bare__time_asked = true;
+    return app.time;
+}
 float bare_dt(void) {
+    bare__time_asked = true;
     const Win *w = cur();
     if (!w->id) return (float)(app.time - app.prev_time);
     float dt = (float)(w->time - w->prev_time);

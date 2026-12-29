@@ -6,6 +6,7 @@
 #include "bare_test.h"
 #include "bare.h"
 #include "backend/headless/headless.h"
+#include "test/alone.h"
 #include "thread.h"
 #include <SDL3/SDL.h>
 #include <stdlib.h>
@@ -264,6 +265,53 @@ TEST(a_driver_frame_takes_time) {
     by = 0;
     CHECK(bare_frame());
     CHECK_NEAR(bare_dt(), 1.0 / 60, 1e-6);
+}
+
+/* What a thread of the app's does to a frame that nobody asked for, in the order that each case is about: no thread, no waiting. */
+TEST(only_a_frame_that_goes_by_the_time_is_the_tests_alone) {
+    CHECK(open_app((BareHeadlessOptions){ 0 }, 200, 100));
+    double by = 5;
+    bare__headless_drive(event_only, &by);   /* the test's frames */
+    CHECK(bare_frame());
+    CHECK(!bare__headless_rest(0));
+
+    CHECK(bare__alone_from());
+    CHECK(bare_frame());
+    bare_time();
+    CHECK(bare__alone_was());
+    CHECK(bare__alone_was());    /* also for the next check of the same frame */
+
+    CHECK(bare__alone_from());
+    CHECK(bare_frame());
+    bare_dt();
+    CHECK(bare__alone_was());
+
+    /* The app had settled, the thread stored its result and woke it, and only then the check began: that wake is counted already, and
+     * the frame takes it. */
+    bare_wake();
+    bool alone = bare__alone_from();
+    CHECK(bare_frame());
+    CHECK(!bare__headless_rest(0));
+    bare_time();
+    CHECK(!alone);
+
+    CHECK(bare__alone_from());
+    bare_wake();                 /* before the frame reads the result, and after it */
+    CHECK(bare_frame());
+    bare_time();
+    CHECK(!bare__alone_was());
+    CHECK(bare__alone_from());
+    CHECK(bare_frame());
+    bare_time();
+    bare_wake();
+    CHECK(!bare__alone_was());
+    CHECK(bare_frame());
+
+    /* The thread stored its result, and its wake is still to come, however long it takes: the app didn't look at the time, so what is
+     * new in the frame can't come from the time that the test let pass. */
+    CHECK(bare__alone_from());
+    CHECK(bare_frame());
+    CHECK(!bare__alone_was());
 }
 
 TEST(two_windows_have_their_own_pictures) {
@@ -591,6 +639,7 @@ int main(void) {
     RUN(a_rest_lasts_or_a_wake_ends_it);
     RUN(a_driver_moves_the_clock_and_the_mouse);
     RUN(a_driver_frame_takes_time);
+    RUN(only_a_frame_that_goes_by_the_time_is_the_tests_alone);
     RUN(two_windows_have_their_own_pictures);
     RUN(focus_returns_when_a_window_closes);
     RUN(dialogs_and_answers_queue_up);

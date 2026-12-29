@@ -164,7 +164,8 @@ What happens once belongs in `if (bare_button("Paris").clicked) { ... }`.
 clock: `time()` and `clock()` go by the real time, and in a test 5 seconds pass in a moment, so use `bare_time()`.
 
 `note only the test drew the frame that shows this`: the check passed, but in the app the text would come late or never. A test draws a
-frame when its waiting ends, and the app had asked for none: call `bare_every(1)` in each frame, or `bare_wake_in(3)` for one moment.
+frame when its waiting ends, and the app had asked for none: call `bare_every(1)` in each frame, or `bare_wake_in(3)` for one moment. It is
+said only of an app that calls `bare_time` or `bare_dt`: in others the change can come from a thread that is about to call `bare_wake`.
 
 `BARE_CAPTURE`, `BARE_RECORD`, `BARE_EVENTS` and the variables that go with them don't reach the app. A note says so. Use `shot`.
 

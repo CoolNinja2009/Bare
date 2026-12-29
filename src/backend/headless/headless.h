@@ -86,6 +86,7 @@ void        *bare__window_main(void);                    /* bare_window's, NULL:
 int          bare__window_drops(void *platform_self);    /* dropped files that the app didn't ask for yet */
 BareContext *bare__window_ctx(void *platform_self);      /* bare.c; NULL: no such window */
 const char  *bare__window_title(void *platform_self);
+extern bool  bare__time_asked;                           /* bare_time or bare_dt was called since the driver cleared it */
 float        bare__window_zoom(void *platform_self);     /* the platform's logical pixels in one of the app's */
 /* Something is being loaded. This ends when its wake is sent, not when a frame shows it, and that can be in the middle of a turn. So a
  * turn with wait < 0 asks these two first, then bare__headless_rest(0): only when all three say no is the app settled. */
