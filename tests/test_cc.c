@@ -407,6 +407,78 @@ TEST(one_row_for_all) {
     CHECK(second && !strchr(second + 1, '\n')[1]);
 }
 
+/* The letters' colour is told once, wherever it stands: the row has it, or its look could not change it. */
+TEST(letters_in_a_look) {
+    static const char *const lines[][3] = {   /* the fields that the compiler is about, in its order; what the only hint says */
+        { "bare_text(\"a\", .text_color = t->muted, .hover = { .color = t->accent });", "text_color hover",
+          ": take .text_color and .hover out, and put bare_row(.text_color = t->muted, .hover = { .text_color = t->accent }) { } around this bare_text. N" },
+        { "bare_text(\"a\", .hover = { .color = t->accent }, .animate = BARE_EASE(0.3f, BARE_EASE_OUT));", "hover",
+          ": take .hover and .animate out, and put bare_row(.hover = { .text_color = t->accent }, .animate = BARE_EASE(0.3f, BARE_EASE_OUT)) { } around this bare_text. N" },
+        { "bare_text(\"a\", .color = t->muted, .hover = { .color = t->accent });", "hover *color",
+          ": take .color and .hover out, and put bare_row(.text_color = t->muted, .hover = { .text_color = t->accent }) { } around this bare_text. N" },
+        { "bare_text(\"a\", .border = 1, .animate = BARE_EASE(0.3f, BARE_EASE_OUT));", "border", ": take it out, and put bare_row(.border = 1) { } around this bare_text. N" },
+        { "bare_text(\"a\", .text_color = t->muted);", "text_color", ": use .color." },
+        { "bare_span(\"a\", .text_color = t->muted, .hover = { .color = t->accent });", "text_color", ": use .color." } };
+    char path[600], output[1600], *obeyed = read_file("obeyed", "c");
+    CHECK(obeyed);
+    snprintf(path, sizeof path, "%s.c", scratch);
+    for (int i = 0; i < (int)(sizeof lines / sizeof lines[0]); i++) {
+        FILE *f = bare_open(path, "wb");
+        CHECK(f);
+        if (!f || !obeyed) return;
+        fprintf(f, "    %s\n", lines[i][0]);
+        fclose(f);
+        *output = 0;
+        for (const char *name = lines[i][1]; *name; name += strcspn(name, " "), name += *name == ' ') {   /* *: of the BareColor that a compiler takes it for */
+            bool inner = *name == '*';
+            name += inner;
+            snprintf(output + strlen(output), sizeof output - strlen(output), "%s:1:5: error: '%s' has no member named '%.*s'\n", path,
+                     inner ? "BareColor" : "BareTextStyle", (int)strcspn(name, " "), name);
+        }
+        const char *got = hints(output, HEADER), *end = strchr(got, '\n');
+        bool right = strstr(got, lines[i][2]) && end && !end[1];
+        if (!right) printf("    %s\n      %s\n", lines[i][0], got);
+        CHECK(right);
+        const char *code = strstr(got, "bare_row(."), *stop = code ? strstr(code, " { } around") : NULL;
+        if (stop) CHECK(strstr(obeyed, bare_piece(code, stop)));
+    }
+}
+
+/* A field of another call on the same line still gets its hint. */
+TEST(a_look_hides_no_other_call) {
+    char path[600], output[1600];
+    snprintf(path, sizeof path, "%s.c", scratch);
+    FILE *f = bare_open(path, "wb");
+    CHECK(f);
+    if (!f) return;
+    fprintf(f, "bare_text(\"a\", .hover = { .color = red }); use((BareColor){ .color = 1 });\n");
+    fclose(f);
+    snprintf(output, sizeof output, "%s:1:17: error: 'BareTextStyle' has no member named 'hover'\n%s:1:62: error: 'BareColor' has no member named 'color'\n", path, path);
+    CHECK(strstr(hints(output, HEADER), "BareColor has no \"color\""));
+}
+
+/* What the app does with a new text isn't lost: its { } stay. */
+TEST(a_number_in_an_if) {
+    static const char *const lines[][2] = {
+        { "if (bare_input(v, 20).changed) { n++; }", "Then: bare_input(v_text, sizeof v_text, ...) in the if, and in its { }: v = atof(v_text);\n" },
+        { "if (open && bare_input(v, 20).submitted) { n++; }", "Then: bare_input(v_text, sizeof v_text, ...) in the if, and in its { }: v = atof(v_text);\n" },
+        { "if (open) bare_input(v, 20);", "Then: if (bare_input(v_text, sizeof v_text, ...).changed) v = atof(v_text);\n" },
+        { "bare_input(v, 20);", "Then: if (bare_input(v_text, sizeof v_text, ...).changed) v = atof(v_text);\n" } };
+    char path[600], output[900];
+    snprintf(path, sizeof path, "%s.c", scratch);
+    for (int i = 0; i < 4; i++) {
+        FILE *f = bare_open(path, "wb");
+        CHECK(f);
+        if (!f) return;
+        fprintf(f, "float v = 1;\n    %s\n", lines[i][0]);
+        fclose(f);
+        snprintf(output, sizeof output, "%s:2:9: error: incompatible type for argument 1 of 'bare_input_'\n", path);
+        const char *got = hints(output, HEADER);
+        if (!strstr(got, lines[i][1])) printf("    %s\n      %s\n", lines[i][0], got);
+        CHECK(strstr(got, lines[i][1]));
+    }
+}
+
 /* A function of C whose header isn't there. */
 TEST(headers) {
     static const char *const lines[][3] = {
@@ -533,6 +605,9 @@ int main(int argc, char **argv) {
     RUN(missing_colours);
     RUN(nothing_is_lost);
     RUN(one_row_for_all);
+    RUN(letters_in_a_look);
+    RUN(a_look_hides_no_other_call);
+    RUN(a_number_in_an_if);
     RUN(headers);
     RUN(syntax);
     RUN(own_style);

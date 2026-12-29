@@ -34,7 +34,7 @@
 #endif
 
 #define SETTLE_FRAMES 300   /* 5 s of the virtual clock */
-#define LOAD_S        5.0   /* real seconds for pictures and videos */
+#define LOAD_S        20    /* real seconds for pictures and videos: a busy computer needs them, and the tool gives a run 30 */
 
 enum { SETTLE, ACT, PICTURE, RELEASE };
 
@@ -183,7 +183,7 @@ static void settle_again(void) {
 }
 
 static void note_once(bool *said, const char *what) {
-    if (!*said) bare__test_line("note %s after 5 seconds", what);
+    if (!*said) bare__test_line("note %s", what);
     *said = true;
 }
 
@@ -201,10 +201,10 @@ static bool settled(double wait, BareActEvents *e) {
             return false;
         }
         t.gave_up = true;    /* not again before every command, unless that load ends */
-        note_once(&t.said_loading, "still loading pictures or videos");
+        note_once(&t.said_loading, "still loading pictures or videos after 20 seconds");
     }
     bool late = ++t.frames >= SETTLE_FRAMES;   /* an animation without an end is normal in some apps */
-    if (late && !t.last_frame) note_once(&t.said_animating, "still animating");
+    if (late && !t.last_frame) note_once(&t.said_animating, "still animating after 5 seconds");
     if (!late && (wait == 0 || bare__headless_rest(0))) {
         bare__check_turn(0);   /* a thread of the app's may have woken it */
         return false;

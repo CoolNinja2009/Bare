@@ -44,10 +44,26 @@ static const char *for_letters(const char *look) {
     return look;
 }
 
+bool bare_around_inside(const BareSource *s, const BareError *e, const char *place) {
+    const char *from, *to, *end = place, *point = bare_source_point(s, e->line, e->column);
+    int depth = 0, inside = 0;
+    if (!place || !bare_source_region(s, e->line, &from, &to)) return false;
+    for (; *end; end++) if ((depth += strchr("({[", *end) ? 1 : strchr(")}]", *end) ? -1 : 0) == 0) break;
+    BareValue v;
+    for (const char *at = from; bare_source_value(s, &at, to, &v);) {
+        if (strcmp(v.field, e->a) || v.open == place) continue;   /* what stands right in it is known already */
+        bool in = v.from > place && v.from < end;
+        if (point && point >= v.from && point < v.to) return in;
+        if (!in) return false;   /* it can be this one */
+        inside++;
+    }
+    return inside > 0;
+}
+
 static bool is_look(const char *name) { return !strcmp(name, "hover") || !strcmp(name, "press") || !strcmp(name, "focus"); }
 
 BareAround bare_around(const BareNames *n, const BareSource *s, const BareError *e, const char *name) {
-    BareAround r = { "it", "", NULL, false };
+    BareAround r = { "it", "", NULL, false, false };
     const BareStruct *box = bare_names_struct(n, "BareBox"), *text = bare_names_struct(n, "BareTextStyle");
     char fields[1000], out[300];
     const char *from, *to, *names[12];
@@ -58,18 +74,18 @@ BareAround bare_around(const BareNames *n, const BareSource *s, const BareError 
     if (!s || !find_field(s, e, &first) || !bare_source_region(s, e->line, &from, &to)) return r;
     r.place = first.open;
     r.variable = first.root && !strcmp(first.root, "BareTextStyle");
-    bool look = false;
     for (const char *at = from; bare_source_value(s, &at, to, &v);) {
         const char *its = v.open == first.open && !v.depth && !bare_names_field(text, v.field) ? bare_alike_field(box, v.field) : NULL;
-        look = look || (its && is_look(its));
+        r.look = r.look || (its && is_look(its));
     }
     *fields = 0;
     for (const char *at = from; count < 12 && bare_source_value(s, &at, to, &v);) {
         if (v.open != first.open || v.depth) continue;
+        const char *own = bare_names_field(text, v.field) ? v.field : bare_alike_field(text, v.field);
         /* The letters' own .color would win against the one of the row's look. */
-        bool letters = look && !strcmp(v.field, "color");
-        if (!letters && (bare_names_field(text, v.field) || bare_alike_field(text, v.field) || bare_alike_field_note(n, text, v.field))) continue;
-        const char *its = letters ? "text_color" : bare_alike_field(box, v.field), *value = value_of(&v);
+        bool letters = r.look && own && !strcmp(own, "color"), moves = r.look && own && !strcmp(own, "animate");
+        if (!letters && !moves && (own || bare_alike_field_note(n, text, v.field))) continue;
+        const char *its = letters ? "text_color" : moves ? own : bare_alike_field(box, v.field), *value = value_of(&v);
         if (!its) continue;
         size_t used = strlen(fields);
         snprintf(fields + used, sizeof fields - used, "%s.%s = %s", count ? ", " : "", its, !value ? "..." : is_look(its) ? for_letters(value) : value);

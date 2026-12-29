@@ -20,8 +20,8 @@ const char *bare_source_before_dot(const BareSource *s, const char **member, boo
 /* The same on this very line, with what is put there in *value: "clicked" and "on_start;..." for bare_button("Start").clicked = on_start; */
 const char *bare_source_put(const BareSource *s, const char **member, const char **value, int line);
 /* The number that is the first argument of this call on the line: "celsius" for bare_input(celsius, 20) with float celsius.
- * NULL too when no declaration says that it is a number. */
-const char *bare_source_number(const BareSource *s, const char *call, int line);
+ * NULL too when no declaration says that it is a number. *in_if: the call is in the ( ) of an if. */
+const char *bare_source_number(const BareSource *s, const char *call, int line, bool *in_if);
 /* The next bare_ call on this line with nothing behind its ), and its result is a condition or meets ! && || ?, or, with assigned, is
  * put into a variable. *at: 0 at first. */
 const char *bare_source_whole(const BareSource *s, int line, bool assigned, int *at);

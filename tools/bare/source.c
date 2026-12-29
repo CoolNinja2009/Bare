@@ -191,7 +191,19 @@ const char *bare_source_declared(const BareSource *s, const char *name, int *sta
     return type;
 }
 
-const char *bare_source_number(const BareSource *s, const char *call, int line) {
+static bool in_if(const BareSource *s, const char *at) {
+    int depth = 0;
+    for (const char *p = at; p > s->text && !strchr(";{}", p[-1]); p--) {
+        if (p[-1] == ')') depth++;
+        if (p[-1] != '(' || depth-- > 0) continue;
+        depth = 0;
+        const char *last = before(s, p - 1), *word = last ? name_until(s, last + 1) : NULL;
+        if (word && last + 1 - word == 2 && !strncmp(word, "if", 2)) return true;
+    }
+    return false;
+}
+
+const char *bare_source_number(const BareSource *s, const char *call, int line, bool *inside) {
     static const char numbers[] = "int float double long short unsigned signed size_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t";
     const char *from = line_at(s, line), *stop = from ? from + strcspn(from, "\n") : NULL;
     for (const char *at = from; at && (at = bare_find_word(at, call)) != NULL && at < stop; at++) {
@@ -201,7 +213,10 @@ const char *bare_source_number(const BareSource *s, const char *call, int line) 
         name = bare_piece(name, end);
         int stars;
         const char *type = bare_source_declared(s, name, &stars);
-        if (type && !stars && is_one_of(type, strlen(type), numbers)) return name;
+        if (type && !stars && is_one_of(type, strlen(type), numbers)) {
+            *inside = in_if(s, at);
+            return name;
+        }
     }
     return NULL;
 }

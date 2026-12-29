@@ -172,10 +172,16 @@ static bool advise_member(Advice *a, const BareError *e, Hint *h, int *line) {
     bool options = strstr("BareBox BareTextStyle BareInput", s->name) != NULL;
     int count = 0;
     char group[600];
-    const char *row = !strcmp(s->name, "BareTextStyle") && !note && !meant ? bare_alike_field(bare_names_struct(&a->names, "BareBox"), e->a) : NULL;
-    BareAround around = { "it", "", NULL, false };
+    bool letters = meant && call && strcmp(call, "bare_span") && (!strcmp(meant, "color") || !strcmp(meant, "animate"));   /* they follow a .hover */
+    const char *row = !strcmp(s->name, "BareTextStyle") && !note && (!meant || letters) ? bare_alike_field(bare_names_struct(&a->names, "BareBox"), e->a) : NULL;
+    BareAround around = { "it", "", NULL, false, false };
     if (row) around = bare_around(&a->names, a->has_source ? &a->source : NULL, e, row);
-    for (int i = 0; i < a->count; i++) if (around.place && a->places[i] == around.place) return false;   /* the hint had all fields of the call */
+    if (letters && around.look) meant = NULL;
+    else if (letters) around.place = NULL;
+    for (int i = 0; i < a->count; i++) {   /* the hint had all fields of the call, and what is in them */
+        if (around.place && a->places[i] == around.place) return false;
+        if (a->has_source && bare_around_inside(&a->source, e, a->places[i])) return false;
+    }
     a->places[a->count] = around.place;
     add(h, "%s has no \"%s\"", s->name, e->a);
     if (!strcmp(s->name, "BareTheme") && a->has_source && bare_mixup_group(&a->names, &a->source, e, group, sizeof group)) {
@@ -314,10 +320,12 @@ static bool advise_syntax(Advice *a, const BareError *e, Hint *h) {
 }
 
 static bool advise_text(Advice *a, const BareError *e, Hint *h) {
-    const char *name = a->has_source ? bare_source_number(&a->source, "bare_input", e->line) : NULL;
+    bool in_if = false;
+    const char *name = a->has_source ? bare_source_number(&a->source, "bare_input", e->line, &in_if) : NULL;
     if (!name) return false;
-    add(h, "bare_input edits a text, and \"%s\" is none. Before the loop: char %s_text[64] = \"\"; Then: "
-           "if (bare_input(%s_text, sizeof %s_text, ...).changed) %s = atof(%s_text);", name, name, name, name, name, name);
+    add(h, "bare_input edits a text, and \"%s\" is none. Before the loop: char %s_text[64] = \"\"; Then: ", name, name);
+    if (in_if) add(h, "bare_input(%s_text, sizeof %s_text, ...) in the if, and in its { }: %s = atof(%s_text);", name, name, name, name);   /* what is there stays */
+    else add(h, "if (bare_input(%s_text, sizeof %s_text, ...).changed) %s = atof(%s_text);", name, name, name, name);
     return true;
 }
 
