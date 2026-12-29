@@ -626,6 +626,9 @@ if(TARGET bare_cli AND BARE_TESTABLE)
         "MATCH=${only}${up}\n")
     cli_test(alone_not_in_the_other_window 0 ${hints} "ARGS=--\;alarm-windows"
         "DO=${start}\; wait 4\; window \"Second\"\; expect text \"Steady\"\; expect text \"Bright\" absent" MATCH=passed "${alone}")
+    # What the wait brought was asked for, and stays so when a later check finds something that wasn't.
+    cli_test(alone_not_what_was_woken_before 0 ${hints} "ARGS=--\;alarm-woken" "DO=${start}\; wait 1\; expect text \"Done\"\; ${up}\; expect text \"Done\""
+        "MATCH=passed.*${only}${up}\n" "NOT_MATCH=picture. Call[^\n]*Done")
     cli_test(alone_asked_too_late 0 ${hints} "ARGS=--\;alarm-late-every" "DO=${start}\; ${up}" "MATCH=${only}${up}\n")
     foreach(how every wake-in continuous)   # the app asked for it
         cli_test(alone_not_${how} 0 ${hints} "ARGS=--\;alarm-${how}" "DO=${start}\; ${up}" MATCH=passed "${alone}")

@@ -88,6 +88,11 @@ static void alarm_clock(const char *how) {
     if (!strcmp(how, "wake-in") && start >= 0 && !over) bare_wake_in(3.1f);
     if (!strcmp(how, "continuous")) bare_continuous(true);
     if (!strcmp(how, "late-every") && over) bare_every(1);   /* asked for only by the frame that nobody asked for */
+    if (!strcmp(how, "woken") && start >= 0) {   /* half a second after the click there is a wake, as from a thread that has done its part */
+        static bool done;
+        if (!done && bare_time() - start > 0.5) done = true, bare_wake();
+        bare_text(done ? "Done" : "Working", .size = 14);
+    }
     if (over) bare_text("Time is up", .size = 14);
     else bare_text("Running", .size = 14);
     bare_box(.width = 100, .height = 20, .color = over ? BARE_RGB(200, 60, 60) : BARE_RGB(60, 60, 60), .animate = BARE_EASE(0.3f, BARE_EASE_OUT));

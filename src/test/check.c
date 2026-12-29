@@ -523,7 +523,10 @@ BareActResult bare__check(double wait, BareActEvents *e) {
     if (k.phase == START) k.until = now + FAST_S, k.phase = FAST;
     if (k.phase == FAST) {
         double left = k.until - now, step = wait < 0 ? left : wait > 0 ? wait : FRAME_S;
-        if (wait < 0 && !k.unasked) k.unasked = bare__alone_from();
+        if (wait < 0 && !k.unasked) {
+            k.untrue = 0;   /* that was about the frame of a wait, and bare__alone_was answers for this one from now on */
+            k.unasked = bare__alone_from();
+        }
         if (left > 1e-6) {
             bare__headless_advance(step < left ? step : left);
             return BARE_ACT_FRAME;
