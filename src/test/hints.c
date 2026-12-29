@@ -20,6 +20,7 @@ static struct {
     bool  swallowed, submits;      /* submits: it was Enter in a one-line field of the app's */
     bool  field;                   /* a field took it, so it had the focus to type with */
     const char *number;            /* bare__hints_number */
+    bool  slept;                   /* bare__hints_slept */
     bool  resized;                 /* the script gave the window another size */
     char  word[24];                /* the key, as the script says it */
     char  who[BARE_SHOWN + 160];   /* what took it */
@@ -32,6 +33,7 @@ void bare__hints_begin(const BareCommand *c) {
         k != BARE_CMD_WINDOW)
         h.swallowed = false, h.key = 0;
     h.number = NULL;
+    h.slept = false;
     h.resized = h.resized || k == BARE_CMD_RESIZE;
 }
 
@@ -40,6 +42,7 @@ void bare__hints_passed(const BareCommand *c) {
 }
 
 void bare__hints_number(const char *line) { h.number = line; }
+void bare__hints_slept(void) { h.slept = true; }
 
 /* The find and go-to bars of bare_editor are Bare's: the app has no .submitted of theirs to read. */
 static bool bares_field(const BareContext *ctx, int elem) {
@@ -181,23 +184,30 @@ static bool tell_target(const BareCommand *c) {
     return false;
 }
 
-/* What the test saw for itself, the surest first. NULL: nothing that explains it. */
-static const char *surest(const BareCommand *c) {
+/* What the test saw for itself, the surest first. NULL: nothing that explains it. left: it says only when
+ * the target was last there, and that an app slept explains more. */
+static const char *surest(const BareCommand *c, bool *left) {
     const char *(*const why[])(const BareCommand *) = { bare__why_undone, bare__why_ran_away, bare__why_almost, bare__why_left, bare__why_enter, bare__why_label };
     const char *said = wants(c) ? bare__flash_hint(&c->target) : NULL;
     if (!said && c->kind == BARE_CMD_DRAG_TO) said = bare__flash_hint(&c->to);
+    *left = false;
     for (int i = 0; i < (int)(sizeof why / sizeof *why) && !said; i++) {
         if (why[i] == bare__why_enter && h.swallowed) continue;   /* the hint about the key says which call was the wrong one */
         said = why[i](c);
+        *left = said && why[i] == bare__why_left;
     }
     return said;
 }
 
-bool bare__hints_sure(const BareCommand *c) { return surest(c) != NULL; }
+bool bare__hints_sure(const BareCommand *c) {
+    bool left;
+    return surest(c, &left) && !left;
+}
 
 void bare__hints_tell(const BareCommand *c) {
-    const char *said = surest(c);
-    if (said) { bare__test_line("  hint     %s", said); return; }
+    bool left;
+    const char *said = surest(c, &left);
+    if (said && !(left && h.slept)) { bare__test_line("  hint     %s", said); return; }
     if (tell_outgrown(c)) return;
     bool told = tell_target(c);
     for (int i = 0; !told && i < h.count && i < USED; i++) told = tell_cramped(h.used[i].window, h.used[i].id);

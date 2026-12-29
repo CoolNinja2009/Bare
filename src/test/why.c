@@ -16,7 +16,10 @@
 /* When the target of a command was there. In one window: the last one that had it. */
 typedef struct Last {
     void *window;           /* NULL: it was never there */
+    void *in;               /* the window that was looked at for it, last in frame `looked`: with a gap nothing is certain */
+    int   looked;
     int   from, to;         /* the frames, the first is 1 */
+    bool  older;            /* it was there before `from`, and nobody looked */
     bool  gone;             /* after `to` */
     int   came;             /* the command that ran when it came, -1: none */
     int   acted, during;    /* when it was gone: the last command that did something, the one that ran */
@@ -33,6 +36,7 @@ typedef struct Control {
     bool     undone;        /* right after that the app put this back: */
     float    had;           /* what the user had made of it */
     char     had_text[VALUE];
+    int      looked;        /* the frame */
 } Control;
 
 static struct {
@@ -40,7 +44,9 @@ static struct {
     Last    *last;          /* one for each command */
     int      frame;
     int      acted, during; /* -1: none yet */
+    int      did;           /* the last one that acted and was no wait, -1 */
     bool     input;         /* of the last frame */
+    int      input_at;      /* the last frame that had some */
     Control  control[CONTROLS];
     int      count;
     bool     entered;       /* Enter went down in a one-line field, and since then no text on the screen has changed: */
@@ -61,7 +67,7 @@ void bare__why_script(const BareScript *s) {
     free(y.last);
     memset(&y, 0, sizeof y);
     y.script = s;
-    y.acted = y.during = -1;
+    y.acted = y.during = y.did = -1;
     if (s && s->count) y.last = calloc((size_t)s->count, sizeof *y.last);   /* NULL: nothing is said */
 }
 
@@ -70,24 +76,47 @@ void bare__why_begin(const BareCommand *c) {
     y.during = (int)(c - y.script->at);
     if (only_looks(c->kind)) return;
     y.acted = y.during;
-    if (c->kind != BARE_CMD_WAIT) y.entered = false;
+    if (c->kind != BARE_CMD_WAIT) y.entered = false, y.did = y.during;
 }
 
 /* ---- what happens, frame by frame -------------------------------------------------- */
 
 static bool is_there(const BareContext *ctx, const BareSeen *s) { return ctx->elems[s->hit].opacity >= 0.01f && s->rect.w > 0 && s->rect.h > 0; }
 
-static void look_for(void *window, const BareContext *ctx, const BareSeenList *l, int from) {
-    for (int i = from; y.last && i < y.script->count && i < from + AHEAD; i++) {
+static void look_for(int i, void *window, const BareContext *ctx, const BareSeenList *l) {
+    Last *p = &y.last[i];
+    bool known = p->looked == y.frame - 1 && (!p->looked || p->in == window);
+    int at;
+    p->in = window, p->looked = y.frame;
+    if (bare__first(l, &y.script->at[i].target, &at) && is_there(ctx, &l->at[at])) {
+        if (!known || !p->window || p->gone) p->from = y.frame, p->came = known ? y.during : -1, p->older = !known;
+        p->window = window, p->to = y.frame, p->gone = false;
+    } else if (!known) {
+        p->window = NULL;
+    } else if (p->window && !p->gone) {
+        /* What a command did can show a frame later, more so in another window. */
+        bool late = y.did >= 0 && y.frame <= y.input_at + 2;
+        p->gone = true, p->acted = y.acted, p->during = late ? y.did : y.during;
+    }
+}
+
+/* Each target in the window that it will be looked for in. l: of the one that commands are for now. */
+static void look_ahead(void *window, BareSeenList l, int from) {
+    BareContext *ctx = bare__window_ctx(window);
+    for (int i = from; i < y.script->count && i < from + AHEAD; i++) {
         const BareCommand *c = &y.script->at[i];
-        Last *p = &y.last[i];
-        int at;
-        if (!c->has_target || says_gone(c)) continue;
-        if (bare__find(l, &c->target, &at, 1) && is_there(ctx, &l->at[at])) {
-            if (p->window != window || p->gone) p->from = y.frame, p->came = y.during;
-            p->window = window, p->to = y.frame, p->gone = false;
-        } else if (p->window == window && !p->gone) {
-            p->gone = true, p->acted = y.acted, p->during = y.during;
+        if (c->kind == BARE_CMD_WINDOW) {
+            int count;
+            bool hidden;
+            void *w = bare__aim_titled(c->text, &count, &hidden);
+            if (count != 1) w = NULL;   /* it comes later, or has another title now */
+            if (w != window) {
+                window = w;
+                ctx = w ? bare__window_ctx(w) : NULL;
+                l = ctx ? bare__inspect(ctx, false) : (BareSeenList){ 0 };
+            }
+        } else if (l.count && c->has_target && !says_gone(c)) {
+            look_for(i, window, ctx, &l);
         }
     }
 }
@@ -110,9 +139,12 @@ static void look_at_control(void *window, const BareElem *e, const BareSeen *s) 
     bool is_new, wrote = false;
     Control *c = control_of(window, s, &is_new);
     if (!c) return;
+    if (c->looked != y.frame - 1) is_new = true, c->wrote = false;   /* what happened meanwhile isn't known */
+    c->looked = y.frame;
     if (field) {
+        BareCommandKind k = y.during < 0 ? BARE_CMD_WAIT : y.script->at[y.during].kind;
         bool other = !is_new && strcmp(c->text, s->value);
-        wrote = other && y.input;
+        wrote = other && y.input && s->value[0] && (k == BARE_CMD_TYPE || k == BARE_CMD_KEY);
         if (other && !y.input && c->wrote) c->undone = true, memcpy(c->had_text, c->text, VALUE);
         snprintf(c->text, VALUE, "%s", s->value);
     } else {
@@ -152,16 +184,18 @@ void bare__why_look(int from) {
     void *window = bare__aim_window();
     BareContext *ctx = window ? bare__window_ctx(window) : NULL;
     if (y.entered && screen() != y.screen) y.entered = false;
-    if (!y.script || !ctx) return;
-    BareSeenList l = bare__inspect(ctx, false);
-    if (!l.count) return;
+    if (!y.script) return;
+    BareSeenList l = { 0 };
+    if (ctx) l = bare__inspect(ctx, false);
+    if (!l.count) { y.frame += y.frame > 0; return; }   /* not the first yet, or one that nobody looked at */
     y.frame++;
-    look_for(window, ctx, &l, from);
     for (int i = 0; i < l.count; i++) look_at_control(window, &ctx->elems[l.at[i].hit], &l.at[i]);
+    if (y.last) look_ahead(window, l, from);   /* last: it can make the list anew */
 }
 
 void bare__why_drew(bool input, bool enter) {
     y.input = input;
+    if (input) y.input_at = y.frame + 1;
     void *window = enter ? bare__aim_window() : NULL;
     BareContext *ctx = window ? bare__window_ctx(window) : NULL;
     if (!ctx || !y.script) return;
@@ -175,14 +209,31 @@ void bare__why_drew(bool input, bool enter) {
 
 static char line[BARE_SEEN_LINE * 2 + 400];
 
+/* The start of s, at most max bytes and only whole characters. */
+static size_t start_of(const char *s, size_t max) {
+    size_t n = strlen(s);
+    if (n <= max) return n;
+    for (n = max; n && ((unsigned char)s[n] & 0xC0) == 0x80;) n--;
+    return n;
+}
+
+/* s in quotes, cut after so many bytes: a line is no place for a whole page. */
+static void quote_start(const char *s, size_t max, char *out, size_t size) {
+    char text[BARE_SEEN_TEXT + 1];
+    size_t n = start_of(s, max);
+    snprintf(text, sizeof text, "%.*s", (int)n, s);
+    bare__quote(text, out, size);
+    if (s[n]) snprintf(out + strlen(out), size - strlen(out), "...");
+}
+
 /* edit "Celsius". Valid until the call after the next. */
 static const char *called(const BareSeen *s) {
-    static char out[2][BARE_SEEN_LINE], name[BARE_SEEN_LINE];
+    static char out[2][BARE_SEEN_LINE];
     static int next;
-    char *o = out[next = !next];
-    if (s->name && s->name[0]) bare__quote(s->name, name, sizeof name);
-    snprintf(o, BARE_SEEN_LINE, "%s%s%.200s", bare__role_name(s->role), s->name && s->name[0] ? " " : s->id_name ? " " : "",
-             s->name && s->name[0] ? name : s->id_name ? s->id_name : "");
+    char *o = out[next = !next], name[BARE_SEEN_LINE] = "";
+    bool named = s->name && s->name[0];
+    if (named) quote_start(s->name, 150, name, sizeof name);
+    snprintf(o, BARE_SEEN_LINE, "%s%s%s", bare__role_name(s->role), named || s->id_name ? " " : "", named ? name : s->id_name ? s->id_name : "");
     return o;
 }
 
@@ -260,9 +311,9 @@ const char *bare__why_undone(const BareCommand *c) {
         if (k->role == BARE_ROLE_EDIT) {
             char had[BARE_SEEN_LINE], now[BARE_SEEN_LINE];
             if (!strcmp(k->text, k->had_text)) continue;
-            bare__quote(k->had_text, had, sizeof had);
-            bare__quote(k->text, now, sizeof now);
-            snprintf(line, sizeof line, "%s had %.250s typed into it, and then the app itself set its text to %.250s", called(s), had, now);
+            quote_start(k->had_text, 100, had, sizeof had);
+            quote_start(k->text, 100, now, sizeof now);
+            snprintf(line, sizeof line, "%s had %s typed into it, and then the app itself set its text to %s", called(s), had, now);
         } else if (k->now == k->had) {
             continue;
         } else if (k->role == BARE_ROLE_CHECKBOX) {
@@ -294,7 +345,7 @@ const char *bare__why_ran_away(const BareCommand *c) {
     BareSeenList l;
     void *window;
     const BareSeen *s = is_missing(c, &l, &window) ? other_number(&l, &c->target) : NULL;
-    return s ? bare__numbers_ran_away(window, s) : NULL;
+    return s ? bare__numbers_ran_away(window, s, c->target.name) : NULL;
 }
 
 /* ---- almost the same text -------------------------------------------------------------- */
@@ -306,6 +357,7 @@ static bool as_format(const char *text, char *out, size_t size) {
     for (const char *c = text; *c; c++) {
         if (n + 3 >= size || *c == '%' || *c == '"' || *c == '\\' || (unsigned char)*c < 0x20) return false;
         if (!is_digit(*c)) { out[n++] = *c; continue; }
+        if ((c > text && c[-1] == '-') || (*c == '0' && is_digit(c[1]))) return false;   /* %d brings its own minus, and no zero before */
         while (is_digit(c[1])) c++;
         if (++numbers > 1) return false;
         out[n++] = '%', out[n++] = 'd';
@@ -314,16 +366,27 @@ static bool as_format(const char *text, char *out, size_t size) {
     return numbers == 1;
 }
 
+/* b goes on where a ends: on its line, and not far to the side. */
+static bool goes_on(BareRect a, BareRect b) {
+    float height = fminf(a.h, b.h), shared = fminf(a.y + a.h, b.y + b.h) - fmaxf(a.y, b.y);
+    return shared > height / 2 && b.x > a.x && b.x - (a.x + a.w) < height * 2;
+}
+
 /* How many texts from i on, one after another but for controls between them, make up the wanted one, with or without spaces. 0: they don't. */
 static int pieces(const BareSeenList *l, int i, const char *wanted, int *at) {
     const char *rest = wanted;
+    BareRect last = { 0 };
     for (int n = 0; i < l->count && n < PIECES; i++) {
         const BareSeen *s = &l->at[i];
         size_t len = s->role == BARE_ROLE_TEXT && s->name ? strlen(s->name) : 0;
-        if (!len) { if (!n) return 0; continue; }
+        if (!len && !n) return 0;
+        if (!len) { if (s->role && goes_on(last, s->visible)) last = s->visible; continue; }   /* as the button of "Milk:" [-] "6" [+] */
+        if (n && !goes_on(last, s->visible)) return 0;
         if (n && *rest == ' ' && s->name[0] != ' ') rest++;
+        else if (n && is_digit(rest[-1]) && is_digit(*rest)) return 0;   /* two numbers beside each other aren't one */
         if (strncmp(rest, s->name, len) || !(s->visible.w > 0 && s->visible.h > 0)) return 0;
         at[n++] = i;
+        last = s->visible;
         rest += len;
         if (!*rest) return n > 1 ? n : 0;
     }
@@ -338,8 +401,8 @@ static const char *in_pieces(const BareSeenList *l, const BareTarget *t) {
     int len = snprintf(line, sizeof line, "it stands in %s texts:", words[n]);
     for (int i = 0; i < n; i++) {
         char one[BARE_SEEN_LINE];
-        bare__quote(l->at[at[i]].name, one, sizeof one);
-        len += snprintf(line + len, sizeof line - (size_t)len, "%s %.120s", i == 0 ? "" : i == n - 1 ? " and" : ",", one);
+        quote_start(l->at[at[i]].name, 60, one, sizeof one);
+        len += snprintf(line + len, sizeof line - (size_t)len, "%s %s", i == 0 ? "" : i == n - 1 ? " and" : ",", one);
     }
     char format[128];
     if (as_format(t->name, format, sizeof format)) snprintf(line + len, sizeof line - (size_t)len, ". Make it one: bare_text(bare_fmt(\"%s\", n))", format);
@@ -390,8 +453,8 @@ static const char *place(const char *from, const char *rest, const char *whole) 
     return out;
 }
 
-/* got: what is there. */
-static const char *difference(const char *want, const char *got) {
+/* got: what is there, whose: "the app's text". */
+static const char *difference(const char *want, const char *got, const char *whose, bool text) {
     char quoted[BARE_SEEN_LINE], a[80], b[80];
     if (same_but_case(want, got)) {
         bare__quote(got, quoted, sizeof quoted);
@@ -407,14 +470,14 @@ static const char *difference(const char *want, const char *got) {
     size_t extra = g - start - end, lacks = w - start - end;
     if (start + end < 2) return NULL;
     if (is_format(more, extra) && lacks && lacks <= 12) {
-        snprintf(line, sizeof line, "the only difference: the app's text has %s in place of %s. bare_text shows a %% as it is: bare_text(bare_fmt(...)) fills it in",
-                 part(more, extra, a, sizeof a), part(less, lacks, b, sizeof b));
+        snprintf(line, sizeof line, "the only difference: %s has %s in place of %s. %s", whose, part(more, extra, a, sizeof a), part(less, lacks, b, sizeof b),
+                 text ? "bare_text shows a % as it is: bare_text(bare_fmt(...)) fills it in" : "A % is shown as it is: bare_fmt(...) fills it in");
         return line;
     }
     if (!is_sign(more, extra) || !is_sign(less, lacks) || (start + end) * 2 < w) return NULL;
-    if (!lacks) snprintf(line, sizeof line, "the only difference: the app's text has %s %s", part(more, extra, a, sizeof a), place(more, more + extra, got));
-    else if (!extra) snprintf(line, sizeof line, "the only difference: the app's text lacks %s %s", part(less, lacks, b, sizeof b), place(less, less + lacks, want));
-    else snprintf(line, sizeof line, "the only difference: the app's text has %s in place of %s", part(more, extra, a, sizeof a), part(less, lacks, b, sizeof b));
+    if (!lacks) snprintf(line, sizeof line, "the only difference: %s has %s %s", whose, part(more, extra, a, sizeof a), place(more, more + extra, got));
+    else if (!extra) snprintf(line, sizeof line, "the only difference: %s lacks %s %s", whose, part(less, lacks, b, sizeof b), place(less, less + lacks, want));
+    else snprintf(line, sizeof line, "the only difference: %s has %s in place of %s", whose, part(more, extra, a, sizeof a), part(less, lacks, b, sizeof b));
     return line;
 }
 
@@ -437,7 +500,9 @@ const char *bare__why_almost(const BareCommand *c) {
     for (int i = 0; i < n && !said; i++) {
         const BareSeen *s = &l.at[at[i]];
         if (s->role != t->role || !s->name || !s->name[0] || bare__same_but_numbers(s->name, t->name) || is_named(s->name)) continue;
-        said = difference(t->name, s->name);
+        char whose[64] = "the app's text";
+        if (s->role != BARE_ROLE_TEXT) snprintf(whose, sizeof whose, "the %.40s's name", s->role == BARE_ROLE_EDIT ? "field" : bare__role_name(s->role));
+        said = difference(t->name, s->name, whose, s->role == BARE_ROLE_TEXT);
     }
     return said;
 }
@@ -465,17 +530,21 @@ const char *bare__why_left(const BareCommand *c) {
             strcmp(b->target.name, c->target.name) && bare__same_but_numbers(b->target.name, c->target.name)) return NULL;
     }
     int frames = p->to - p->from + 1;
-    char times[40];
-    snprintf(times, sizeof times, frames == 1 ? "one frame" : "%d frames", frames);
+    char times[48] = "";
+    if (!p->older) snprintf(times, sizeof times, frames == 1 ? " for one frame" : " for %d frames", frames);
     if (p->during < 0 || p->acted < 0) {
         if (p->from == 1 && frames == 1) snprintf(line, sizeof line, "it was there in the first frame, and gone in the next one, without any input");
-        else snprintf(line, sizeof line, "it was there for %s, and then gone, without any input", times);
+        else snprintf(line, sizeof line, "it was there%s, and then gone, without any input", times);
         return line;
     }
     const BareCommand *during = &y.script->at[p->during];
-    if (p->came == p->during) snprintf(line, sizeof line, "it was there for %s only, during %.200s", times, during->source);
-    else if (during->kind == BARE_CMD_WAIT || only_looks(during->kind)) snprintf(line, sizeof line, "it was there, and left without any input, during %.200s", during->source);
-    else snprintf(line, sizeof line, "it was there until %.200s", during->source);
+    const char *source = during->source;
+    size_t cut = start_of(source, 200);
+    const char *dots = source[cut] ? "..." : "";
+    if (p->came == p->during) snprintf(line, sizeof line, "it was there%s only, during %.*s%s", times, (int)cut, source, dots);
+    else if (during->kind == BARE_CMD_WAIT || only_looks(during->kind))
+        snprintf(line, sizeof line, "it was there, and left without any input, during %.*s%s", (int)cut, source, dots);
+    else snprintf(line, sizeof line, "it was there until %.*s%s", (int)cut, source, dots);
     return line;
 }
 

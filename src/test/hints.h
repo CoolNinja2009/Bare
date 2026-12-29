@@ -12,4 +12,5 @@ void bare__hints_passed(const BareCommand *c);             /* c has done its par
 void bare__hints_number(const char *line);                 /* what the failing check found out about a number (numbers.h), NULL: nothing */
 /* c failed: something surer is known than what the checks themselves find out about the time and an app that slept. */
 bool bare__hints_sure(const BareCommand *failed);
+void bare__hints_slept(void);                              /* the failing check has said that the app slept */
 void bare__hints_tell(const BareCommand *failed);          /* a command failed: prints at most one line of each kind */

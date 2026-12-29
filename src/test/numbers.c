@@ -18,6 +18,8 @@ typedef struct Text {
     /* since the last command that acts */
     int    changed, unasked;  /* the frames in which it did; those of them that only the test wanted */
     double least, most;       /* the steps in frames without input */
+    double pace;              /* the first of them, of the number that changed alone: least and most are of all digits together */
+    bool   uneven;            /* another one was different */
 } Text;
 
 static struct {
@@ -87,6 +89,22 @@ static double number_of(const char *s) {
     return *first == '-' ? -v : v;
 }
 
+/* How much more the first number is in a that isn't the same in b. */
+static double beyond(const char *a, const char *b) {
+    const char *from_a = a, *from_b = b;
+    while (*a && *b) {
+        if (!starts_number(from_a, a) || !starts_number(from_b, b)) { a++, b++; continue; }
+        const char *end_a = after_number(a), *end_b = after_number(b);
+        double x = 0, y = 0;
+        for (const char *c = a; c < end_a; c++) if (is_digit(*c)) x = x * 10 + (*c - '0');
+        for (const char *c = b; c < end_b; c++) if (is_digit(*c)) y = y * 10 + (*c - '0');
+        double by = (*a == '-' ? -x : x) - (*b == '-' ? -y : y);
+        if (by != 0) return by;
+        a = end_a, b = end_b;
+    }
+    return 0;
+}
+
 static void see(void *window, const BareSeen *s) {
     Text *t = n.text, *end = n.text + n.count;
     while (t < end && (t->window != window || t->id != s->id)) t++;
@@ -102,7 +120,10 @@ static void see(void *window, const BareSeen *s) {
         if (!n.real) t->moved++, t->by = step;
         if (!n.input && !n.acted) t->early = true;
         if (!n.input) {
+            double pace = beyond(name, t->name);
             t->unasked += n.unasked;
+            if (t->pace == 0) t->pace = pace;
+            t->uneven = t->uneven || pace != t->pace;
             if (t->least == 0 || fabs(step) < fabs(t->least)) t->least = step;
             if (fabs(step) > fabs(t->most)) t->most = step;
         }
@@ -153,18 +174,20 @@ void bare__numbers_drew(double wait, double passed, bool input) {
 
 /* What was clicked once is counted in every frame: also in those that nobody but the test wanted, and when the app has long come to rest. Or
  * it was so from the start, before the script did anything.
- * A clock does that too, but goes by the time, and in an app that wakes itself it may be anything. */
-static bool ran_away(const Text *t) {
+ * A clock does that too, but goes by the time, and in an app that wakes itself it may be anything. From the start on it can also be a progress
+ * that has yet to get there, or dice: a count takes equal steps, and has gone past the wanted number. */
+static bool ran_away(const Text *t, const char *wanted) {
     if (n.woke || t->unasked < 2 || (n.acted ? !n.word[0] || t->early : !t->early || t->changed < 3)) return false;
+    if (!n.acted && (t->uneven || beyond(t->name, wanted) * t->pace <= 0)) return false;
     bool by_time = (t->least > 0) == (t->most > 0) && fabs(t->most) >= JUMP * fabs(t->least);
     return !by_time;
 }
 
-const char *bare__numbers_ran_away(void *window, const BareSeen *s) {
+const char *bare__numbers_ran_away(void *window, const BareSeen *s, const char *wanted) {
     static char line[BARE_SEEN_LINE + 300], name[BARE_SEEN_LINE];
     const Text *t = n.text, *end = n.text + n.count;
     while (t < end && (t->window != window || t->id != s->id)) t++;
-    if (t == end || !ran_away(t)) return NULL;
+    if (t == end || !ran_away(t, wanted)) return NULL;
     bare__quote(s->name, name, sizeof name);
     if (n.acted)
         snprintf(line, sizeof line, "%s changed in %d frames after one %s: what happens once belongs in the if (...clicked), not in the loop", name,

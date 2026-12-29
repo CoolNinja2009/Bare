@@ -46,6 +46,12 @@ int bare__find(const BareSeenList *l, const BareTarget *t, int *out, int max) {
     return n;
 }
 
+bool bare__first(const BareSeenList *l, const BareTarget *t, int *out) {
+    Ids id = ids_of(t);
+    for (int i = 0; i < l->count; i++) if (is(&l->at[i], t, id) && inside(l, i, t->in)) { *out = i; return true; }
+    return false;
+}
+
 /* ---- printing ------------------------------------------------------------- */
 
 /* Whole pieces only, and nothing after one that didn't fit: that leaves no half character or escape. */

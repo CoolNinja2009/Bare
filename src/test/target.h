@@ -24,6 +24,7 @@ typedef struct BareTarget {
 #define BARE_SEEN_LINE 4096         /* enough for any line */
 
 /* The number of elements that match; the first max of them are written to out. */
+bool        bare__first(const BareSeenList *l, const BareTarget *t, int *out);   /* only the first: cheaper */
 int         bare__find(const BareSeenList *l, const BareTarget *t, int *out, int max);
 /* One line, without a line break. indent: two spaces for each listed ancestor. A line that doesn't fit ends in "...". */
 void        bare__seen_print(const BareSeenList *l, int i, bool indent, char *out, size_t size);

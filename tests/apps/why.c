@@ -36,6 +36,7 @@ static void counts(void) {
     if (is("counts-clock")) bare_every(1);
     bare_text(bare_fmt("%d of 5", up), .size = 14);
     bare_text(bare_fmt("Left: %d", down), .size = 14);
+    bare_text(bare_fmt("%d out of 6", down), .size = 14);
     bare_text(bare_fmt("Ready: %d", ready), .size = 14);
 }
 
@@ -115,9 +116,68 @@ static void label(void) {
     if (is("label-named")) bare_input(c, sizeof c, .label = "Path", .width = 200);
 }
 
+/* Two windows: what is done in one changes the other. */
+static BareWindow tools;
+static bool all_gone, cleared;
+static void windows(void) {
+    static char name[32];
+    if (!all_gone) bare_text("Item 1", .size = 14);
+    if (cleared) name[0] = 0, cleared = false;
+    bare_input(name, sizeof name, .label = "Name", .width = 200);
+    if (bare_button("Nothing").clicked) {}
+}
+
+static void tool_window(void) {
+    if (!tools || !bare_use(tools)) return;
+    if (bare_button("Delete all").clicked) all_gone = true;
+    if (bare_button("Clear").clicked) cleared = true;
+}
+
+/* A number that goes on by itself, and is right to: it hasn't come as far as the script wants, or it is no count. */
+static void goes_on(void) {
+    static int percent, k;
+    static float part;
+    static const int dice[] = { 3, 5, 4, 6, 9, 8, 12, 10 };
+    if (percent < 100) percent++;
+    part += 0.01f;
+    bare_text(bare_fmt("Loading %d%%", percent), .size = 14);
+    bare_text(bare_fmt("Loaded %.0f %%", part * 100), .size = 14);
+    bare_text(bare_fmt("Dice: %d", dice[k++ % 8]), .size = 14);
+}
+
+/* Ready, 3 seconds of Running, Ready: the app forgot to wake for the last. */
+static void sleeps(void) {
+    static double at;
+    static bool runs;
+    static int late;
+    if (bare_button("Start").clicked) runs = true, at = bare_time();
+    if (runs && bare_time() - at > 3 && ++late > (is("sleeps-right") ? 0 : 20)) runs = false;   /* more frames than the test draws by itself */
+    if (runs && is("sleeps-right")) bare_every(1);
+    bare_text(runs ? "Running" : "Ready", .size = 14);
+}
+
+static void board(void) {
+    bare_row(.gap = 20) { bare_text("1", .size = 14), bare_text("0", .size = 14); }
+    bare_row(.gap = 5) { bare_text("Left:", .size = 14), bare_text("-5", .size = 14); }
+    bare_row(.gap = 5) { bare_text("Clock:", .size = 14), bare_text("09", .size = 14); }
+    bare_row(.gap = 200) { bare_text("Price", .size = 14), bare_text("Total", .size = 14); }
+    bare_text("Over", .size = 14);
+    bare_text("Under", .size = 14);
+}
+
+static void fills(void) {
+    static char name[300];
+    static int step;
+    if (bare_button("Fill").clicked) strcpy(name, "ann"), step = 1;
+    bare_input(name, sizeof name, .label = "Name:", .width = 200);
+    if (step == 1 && name[0] == 'a') name[0] = 'A', step = 2;
+    if (strlen(name) > 110) name[0] = 0;   /* a long one */
+}
+
 int main(int argc, char **argv) {
     how = argc > 1 ? argv[1] : "";
     if (!bare_window(500, 700, "Why")) return 1;
+    if (starts("windows")) tools = bare_window_new(.width = 200, .height = 150, .title = "Tools");
     while (bare_frame()) {
         bare_column(.padding = 16, .gap = 8) {
             if (starts("left")) left();
@@ -125,8 +185,14 @@ int main(int argc, char **argv) {
             else if (starts("almost")) almost();
             else if (starts("undone")) undone();
             else if (starts("enter")) enter();
+            else if (starts("windows")) windows();
+            else if (starts("goes-on")) goes_on();
+            else if (starts("sleeps")) sleeps();
+            else if (starts("board")) board();
+            else if (starts("fills")) fills();
             else label();
         }
+        tool_window();
     }
     bare_quit();
     return 0;

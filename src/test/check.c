@@ -364,6 +364,7 @@ static bool say_slept(void) {
     if (!k.slept || at == 0 || k.script->at[at - 1].kind != BARE_CMD_WAIT) return false;
     bare__test_line("  hint     nothing asked for a frame while the script waited: an app sleeps until there is input. "
                     "bare_every(1) or bare_wake_in(1) wakes it, and bare_time() is its clock, not time()");
+    bare__hints_slept();
     return true;
 }
 

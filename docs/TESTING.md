@@ -158,7 +158,7 @@ worked out first. If time should change it, call `bare_every(1)` in each frame.
 `hint     "Score: 19 of 3" changed in 5 frames after one click`: the loop runs for every frame, so a `score++` in it counts them.
 What happens once belongs in `if (bare_button("Paris").clicked) { ... }`.
 `"35 of 5" changed in 6 frames without any input` is the same from the start: a count that is made anew in every frame starts with
-`count = 0;` inside the loop.
+`count = 0;` inside the loop. It is said only when the number has gone past the wanted one: "Loading 6%" has yet to get to 100.
 
 `hint     only the numbers differ, and frames came`: the app draws, but the number stays. Look at how it is worked out first. If it is a
 clock: `time()` and `clock()` go by the real time, and in a test 5 seconds pass in a moment, so use `bare_time()`.

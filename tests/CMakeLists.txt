@@ -526,6 +526,7 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     # A number that is counted up, or down, from the start.
     cli_test(why_counts_up 1 ${why} "ARGS=--\;counts" "DO=expect text \"5 of 5\"" "MATCH=\n  hint     \"[0-9]+ of 5\" changed in [0-9]+ frames without any input: what is counted in the loop is counted again in every frame, so give it its first value inside the loop, before the counting, as in count = 0.\n" "${one_hint}")
     cli_test(why_counts_down 1 ${why} "ARGS=--\;counts" "DO=expect text \"Left: 5\"" "MATCH=\n  hint     \"Left: -[0-9]+\" changed in [0-9]+ frames without any input: what is counted in the loop is counted again in every frame, so give it its first value inside the loop, before the counting, as in count = 0.\n" "${one_hint}")
+    cli_test(why_counts_down_of_several 1 ${why} "ARGS=--\;counts" "DO=expect text \"5 out of 6\"" "MATCH=\n  hint     \"-[0-9]+ out of 6\" changed in [0-9]+ frames without any input: what is counted in the loop is counted again in every frame, so give it its first value inside the loop, before the counting, as in count = 0.\n" "${one_hint}")
     cli_test(why_counts_right 0 ${why} "ARGS=--\;counts-right" "DO=expect text \"5 of 5\"\; expect text \"Left: 5\"" "MATCH=passed")
     cli_test(why_counts_not_when_ready 1 ${why} "ARGS=--\;counts" "DO=expect text \"Ready: 3\"" "MATCH=only the numbers differ" NOT_MATCH=changed)
     cli_test(why_counts_not_a_clock 1 ${why} "ARGS=--\;counts-clock" "DO=expect text \"5 of 5\"" "MATCH=no element matches" NOT_MATCH=changed)
@@ -536,7 +537,7 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     cli_test(why_almost_a_space 1 ${why} "ARGS=--\;almost" "DO=expect text \"Hello world\"" "MATCH=\n  hint     the only difference: the app's text has a space before \"world\"\n" "${one_hint}")
     cli_test(why_almost_capitals 1 ${why} "ARGS=--\;almost" "DO=expect text \"Are you sure?\"" "MATCH=\n  hint     the only difference is capital letters: the app writes \"Are You Sure[?]\"\n" "${one_hint}")
     cli_test(why_almost_a_format 1 ${why} "ARGS=--\;almost" "DO=expect text \"Apples: 0\"" "MATCH=\n  hint     the only difference: the app's text has \"%d\" in place of \"0\". bare_text shows a % as it is: bare_text[(]bare_fmt[(]...[)][)] fills it in\n" "${one_hint}")
-    cli_test(why_almost_a_button 1 ${why} "ARGS=--\;almost" "DO=click button \"Save as...\"" "MATCH=\n  hint     the only difference: the app's text lacks \"...\" at the end\n" "${one_hint}")
+    cli_test(why_almost_a_button 1 ${why} "ARGS=--\;almost" "DO=click button \"Save as...\"" "MATCH=\n  hint     the only difference: the button's name lacks \"...\" at the end\n" "${one_hint}")
     cli_test(why_almost_two_texts 1 ${why} "ARGS=--\;almost" "DO=expect text \"Milk: 6\"" "MATCH=\n  hint     it stands in two texts: \"Milk:\" and \"6\". Make it one: bare_text[(]bare_fmt[(]\"Milk: %d\", n[)][)]\n" "${one_hint}")
     cli_test(why_almost_three_texts 1 ${why} "ARGS=--\;almost" "DO=expect text \"5 of 7\"" "MATCH=\n  hint     it stands in three texts: \"5\", \"of\" and \"7\". Make it one bare_text\n" "${one_hint}")
     cli_test(why_almost_two_words 1 ${why} "ARGS=--\;almost" "DO=expect text \"Good morning\"" "MATCH=\n  hint     it stands in two texts: \"Good\" and \"morning\". Make it one bare_text\n" "${one_hint}")
@@ -580,6 +581,34 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     cli_test(why_order_undone_before_left 1 ${why} "ARGS=--\;undone" "DO=click button \"Mute\"\; drag slider \"Volume\" by -18 0\; expect text \"Volume: 40\"" "MATCH=\n  hint     slider \"Volume\" was moved to 40, and then" "${one_hint}")
     cli_test(why_order_almost_before_enter 1 ${why} "ARGS=--\;enter" "DO=type \"1\\n\" in edit \"Celsius\"\; expect text \"Ready\"" "MATCH=\n  hint     the only difference" "${one_hint}")
     cli_test(why_order_left_before_enter 1 ${why} "ARGS=--\;enter" "DO=type \"1\\n\" in edit \"Celsius\"\; expect text \"Old\"" "MATCH=\n  hint     it was there in the first frame" "${one_hint}")
+
+    # What left in another window than the one that commands were for.
+    cli_test(why_windows_left 1 ${why} "ARGS=--\;windows" "DO=expect text \"Item 1\"\; window \"Tools\"\; click button \"Delete all\"\; window \"Why\"\; expect text \"Item 1\"" "MATCH=\n  hint     it was there until click button \"Delete all\"\n" "${one_hint}")
+    cli_test(why_windows_left_after_a_wait 1 ${why} "ARGS=--\;windows" "DO=window \"Tools\"\; click button \"Delete all\"\; wait 2\; window \"Why\"\; click button \"Nothing\"\; expect text \"Item 1\"" "MATCH=\n  hint     it was there until click button \"Delete all\"\n" "${one_hint}")
+    cli_test(why_windows_not_undone 1 ${why} "ARGS=--\;windows" "DO=type \"A\" in edit \"Name\"\; window \"Tools\"\; click button \"Clear\"\; window \"Why\"\; expect edit \"Name\" value \"A\"" "MATCH=found    edit" "NOT_MATCH=the app itself")
+    # A number that goes on, but not past the wanted one.
+    cli_test(why_counts_not_percent 1 ${why} "ARGS=--\;goes-on" "DO=expect text \"Loading 100%\"" "MATCH=\n  hint     only the numbers differ.*bare_every[(]1[)]" "${one_hint}")
+    cli_test(why_counts_not_part 1 ${why} "ARGS=--\;goes-on" "DO=expect text \"Loaded 50 %\"" "MATCH=\n  hint     only the numbers differ.*bare_every[(]1[)]" "${one_hint}")
+    cli_test(why_counts_not_dice 1 ${why} "ARGS=--\;goes-on" "DO=expect text \"Dice: 7\"" "MATCH=\n  hint     only the numbers differ.*bare_every[(]1[)]" "${one_hint}")
+    # An app that slept, where the text was there before.
+    cli_test(why_sleeps 1 ${why} "ARGS=--\;sleeps" "DO=click button \"Start\"\; expect text \"Running\"\; wait 4\; expect text \"Ready\"" "MATCH=\n  hint     nothing asked for a frame while the script waited" "${one_hint}")
+    cli_test(why_sleeps_count 1 ${why} "ARGS=--\;sleeps" "DO=click button \"Start\"\; wait 4\; expect text \"Ready\" count 1" "MATCH=\n  hint     nothing asked for a frame while the script waited" "${one_hint}")
+    cli_test(why_sleeps_right 0 ${why} "ARGS=--\;sleeps-right" "DO=click button \"Start\"\; expect text \"Running\"\; wait 4\; expect text \"Ready\"" "MATCH=passed")
+    cli_test(why_sleeps_not_before_a_surer_one 1 ${why} "ARGS=--\;sleeps" "DO=click button \"Start\"\; wait 4\; expect text \"Running!\"" "MATCH=\n  hint     the only difference: the app's text lacks \"!\" at the end\n" "${one_hint}")
+    # More commands than are watched: how long it was there before isn't known.
+    string(REPEAT "click button \"Copy\"\\; " 62 many)
+    cli_test(why_left_long_ago 1 ${why} "ARGS=--\;left" "DO=click button \"Copy\"\; click button \"Delete\"\; ${many}expect text \"Report.txt\"" "MATCH=\n  hint     it was there until click button \"Delete\"\n" "${one_hint}")
+    # What stands in pieces, and what only looks like it.
+    cli_test(why_almost_a_minus 1 ${why} "ARGS=--\;board" "DO=expect text \"Left: -5\"" "MATCH=\n  hint     it stands in two texts: \"Left:\" and \"-5\". Make it one bare_text\n" "${one_hint}")
+    cli_test(why_almost_a_leading_zero 1 ${why} "ARGS=--\;board" "DO=expect text \"Clock: 09\"" "MATCH=\n  hint     it stands in two texts: \"Clock:\" and \"09\". Make it one bare_text\n" "${one_hint}")
+    cli_test(why_almost_not_two_numbers 1 ${why} "ARGS=--\;board" "DO=expect text \"10\"" "MATCH=no element matches" "NOT_MATCH=two texts")
+    cli_test(why_almost_not_far_to_the_side 1 ${why} "ARGS=--\;board" "DO=expect text \"Price Total\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(why_almost_not_below 1 ${why} "ARGS=--\;board" "DO=expect text \"Over Under\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(why_almost_a_field 1 ${why} "ARGS=--\;fills" "DO=type \"a\" in edit \"Name\"" "MATCH=\n  hint     the only difference: the field's name has \":\" at the end\n" "${one_hint}")
+    # Only what was typed was typed, and long texts end between two characters, with their quote.
+    cli_test(why_undone_not_typed 1 ${why} "ARGS=--\;fills" "DO=click button \"Fill\"\; expect edit \"Name:\" value \"ann\"" "MATCH=found    edit" NOT_MATCH=typed)
+    string(REPEAT "é" 55 long)
+    cli_test(why_undone_long 1 ${why} "ARGS=--\;fills" "DO=type \"a${long}\" in edit \"Name:\"\; expect edit \"Name:\" value \"a${long}\"" "MATCH=had \"a[^\"]+\"[.][.][.] typed into it, and then the app itself set its text to \"\"\n" "NOT_MATCH=xc3")
 
     # A check that passes for a frame which only the test drew.
     set(start "click button \"Start\"")

@@ -12,8 +12,9 @@ void bare__numbers_begin(const BareCommand *c);                  /* a command st
 void bare__numbers_look(const BareScript *s, int from);
 void bare__numbers_drew(double wait, double passed, bool input);
 void bare__numbers_real(void);                                  /* the running check has let its virtual time pass, and waits in real time now */
-/* The hint about text s of the window if its number was counted in every frame, NULL: it wasn't. It stays until the next call. */
-const char *bare__numbers_ran_away(void *window, const BareSeen *s);
+/* The hint about text s of the window if its number was counted in every frame, NULL: it wasn't. It stays until the next call. wanted: the same text
+ * with the number that it should have. */
+const char *bare__numbers_ran_away(void *window, const BareSeen *s, const char *wanted);
 /* The hint about text s of the window, which c has waited for in vain, NULL: nothing to say. It stays until the next call. slept: the app
  * drew nothing meanwhile. */
 const char *bare__numbers_hint(void *window, const BareSeen *s, bool slept);
