@@ -29,6 +29,9 @@ int         bare__find(const BareSeenList *l, const BareTarget *t, int *out, int
 /* One line, without a line break. indent: two spaces for each listed ancestor. A line that doesn't fit ends in "...". */
 void        bare__seen_print(const BareSeenList *l, int i, bool indent, char *out, size_t size);
 void        bare__quote(const char *s, char *out, size_t size);    /* a name as it is printed, with its quotes */
+size_t      bare__start_of(const char *s, size_t max);              /* how much of s fits in max bytes, whole characters only */
+/* The start of s in quotes, and ... if that isn't all: a line is no place for a whole page. Cut before it is quoted, so both quotes stay. */
+void        bare__quote_start(const char *s, size_t max, char *out, size_t size);
 /* What the line of element i needs after it when others are printed the same, so that it can still be copied into a test:
  *     "   ! one of 6: write text "Open" in box #card[2]"      or, when nothing around it tells them apart, that it needs an .id
  * "" if its line alone means it. */

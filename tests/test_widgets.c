@@ -6,6 +6,7 @@
 #include "bare_test.h"
 #include "bare.h"
 #include "internal.h"
+#include <math.h>
 #include <string.h>
 
 static BareContext *ctx;
@@ -388,6 +389,21 @@ TEST(int_slider_comes_into_its_range) {
     reset();
 }
 
+/* No range at all: the value stays, whatever is done to the slider. */
+TEST(int_slider_without_a_range) {
+    float none = NAN;
+    const float ends[][2] = { { none, none }, { 0, none }, { none, 100 }, { INFINITY, INFINITY } };
+    for (int i = 0; i < 4; i++) {
+        whole = 7; low = ends[i][0]; high = ends[i][1];
+        CHECK(!int_ui() && whole == 7);
+        CHECK(!int_key(BARE_KEY_RIGHT) && whole == 7);
+        CHECK(!int_key(BARE_KEY_HOME) && whole == 7);
+        CHECK(!int_key(BARE_KEY_END) && whole == 7);
+        reset();
+    }
+    low = 0; high = 100;
+}
+
 /* A control for either kind: each call takes the slider for its own type. */
 TEST(slider_still_takes_float_pointers) {
     struct { float f; int n; } both = { 0.25f, 3 }, *s = &both;
@@ -437,6 +453,7 @@ int main(void) {
     RUN(int_slider_moves_by_at_least_one);
     RUN(int_slider_leaves_a_large_value_alone);
     RUN(int_slider_comes_into_its_range);
+    RUN(int_slider_without_a_range);
     RUN(slider_still_takes_float_pointers);
     return test_report();
 }

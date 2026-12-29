@@ -213,8 +213,10 @@ bool bare_slider_int_(int *value, float lo, float hi, const BareBox *box, const 
     double a = int_end(ceil(lo < hi ? lo : hi)), z = int_end(floor(lo < hi ? hi : lo));
     if (z < a) z = a;   /* none: 0.2 to 0.8 */
     double v = value ? (double)*value : lo;   /* int : float would be a float */
-    int old = value ? *value : whole_in(lo, a, z), now;
-    slider_open(box, (float)v, lo, hi, file, line);
+    int old = value ? *value : a == a && z == z ? whole_in(lo, a, z) : 0, now;
+    bool ranged = span == span;   /* an end that is no number, or both infinite: nothing to move in, and the value stays */
+    if (!ranged) a = z = v = old = value ? *value : 0, span = 0;
+    slider_open(box, (float)v, ranged ? lo : (float)v, ranged ? hi : (float)v, file, line);
     {
         BareState s = bare_this();
         SliderInput in = slider_input(s, span != 0);
@@ -227,7 +229,7 @@ bool bare_slider_int_(int *value, float lo, float hi, const BareBox *box, const 
         if (in.page_more) v += page;
         if (in.home) v = lo;
         if (in.end) v = hi;
-        now = whole_in(v, a, z);
+        now = ranged ? whole_in(v, a, z) : old;   /* v may have become lo */
         if (now != old) late_state(false, (float)now, BARE__LATE_NOW);
         BareElem *e = bare__open_elem(bare_ctx_current());
         if (in.said && e) e->box.a11y.now = (float)now;   /* the core gave it what the screen reader said, 69.6 */

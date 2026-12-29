@@ -3,8 +3,10 @@
 #include "bare_test.h"
 #include "bare.h"
 #include "internal.h"
+#include "inspect.h"
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -18,6 +20,7 @@ static size_t heap_calls;
 static int logs;
 static char logged[512];
 static bool out_of_memory;
+static bool alone;   /* the next context is that of an app nobody tests */
 
 static void *count_alloc(void *user, size_t size) { (void)user; heap_calls++; return malloc(size); }
 static void *count_realloc(void *user, void *p, size_t old_size, size_t size) {
@@ -41,6 +44,7 @@ static void create(void) {
         ctx = bare_ctx_create(&config);
         bare_ctx_set_log(ctx, capture, NULL);
         bare_ctx_make_current(ctx);
+        bare__name_ids(ctx, !alone);   /* as `bare test` does */
         logs = 0;
         logged[0] = 0;
     }
@@ -317,6 +321,40 @@ TEST(every_of_parents_that_go_is_given_back) {
     reset();
 }
 
+static int rows_due(double time, int from, int to) {
+    int due = 0;
+    begin(time);
+    for (int i = from; i < to; i++) bare_column(.id = BARE_IDI("row", i)) { due += bare_every(1); }
+    end();
+    return due;
+}
+
+/* 40,000 timers looked for one by one take several seconds a frame. */
+TEST(every_of_many_rows_is_quick) {
+    alone = true;   /* keeping the names of so many IDs takes heap */
+    rows_due(0, 0, 40000);
+    clock_t start = clock();
+    for (int i = 1; i <= 4; i++) CHECK(rows_due(i * 0.5, 0, 40000) == (i % 2 ? 0 : 40000));
+    CHECK((double)(clock() - start) / CLOCKS_PER_SEC < 2);
+    size_t before = heap_calls;
+    rows_due(2.5, 0, 40000);
+    CHECK(heap_calls == before);
+    alone = false;
+    reset();
+}
+
+/* A place that is given to another timer is that one's alone. */
+TEST(every_of_many_rows_that_come_and_go) {
+    CHECK(rows_due(0.0, 0, 100) == 0);
+    CHECK(rows_due(0.5, 50, 150) == 0);      /* 50 new ones, the places of the first 50 aren't free yet */
+    CHECK(rows_due(1.0, 50, 150) == 50);
+    CHECK(rows_due(1.5, 0, 150) == 50);      /* the first 50 start over, in their old places or others */
+    CHECK(rows_due(2.0, 0, 150) == 50);
+    CHECK(rows_due(2.5, 0, 150) == 100);
+    CHECK(ctx->every_count == 150);
+    reset();
+}
+
 static void turns(double time, int n, bool *due) {
     due[0] = due[1] = false;
     begin(time);
@@ -380,6 +418,14 @@ TEST(a_file_loaded_in_every_frame_is_told_once) {
     CHECK(!strcmp(logged, TOLD("a.txt")));
     reset();
     remove("a.txt");
+}
+
+TEST(loading_in_every_frame_is_told_only_in_a_test) {
+    alone = true;
+    for (int i = 0; i < 10; i++) loads(i, 1, "a.txt", NULL);
+    CHECK(logs == 0 && ctx->shared->load_count == 0);
+    alone = false;
+    reset();
 }
 
 TEST(loading_twice_in_one_frame_is_fine) {
@@ -515,7 +561,10 @@ int main(void) {
     RUN(every_of_two_turns_of_a_line_are_apart);
     RUN(every_with_a_new_period_counts_from_the_last_beat);
     RUN(a_file_loaded_in_every_frame_is_told_once);
+    RUN(loading_in_every_frame_is_told_only_in_a_test);
     RUN(loading_twice_in_one_frame_is_fine);
+    RUN(every_of_many_rows_is_quick);
+    RUN(every_of_many_rows_that_come_and_go);
     RUN(loading_with_a_frame_between_is_fine);
     RUN(a_missing_file_tried_every_frame_is_told_once);
     RUN(loading_before_the_loop_is_fine);

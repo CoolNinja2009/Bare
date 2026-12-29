@@ -97,6 +97,21 @@ void bare__quote(const char *s, char *out, size_t size) {
     out[o.len] = 0;
 }
 
+size_t bare__start_of(const char *s, size_t max) {
+    size_t n = strlen(s);
+    if (n <= max) return n;
+    for (n = max; n && ((unsigned char)s[n] & 0xC0) == 0x80;) n--;
+    return n;
+}
+
+void bare__quote_start(const char *s, size_t max, char *out, size_t size) {
+    char text[BARE_SEEN_TEXT + 1];
+    size_t n = bare__start_of(s, max);
+    snprintf(text, sizeof text, "%.*s", (int)n, s);
+    bare__quote(text, out, size);
+    if (s[n]) snprintf(out + strlen(out), size - strlen(out), "...");
+}
+
 static void print_id(Out *o, const char *id) {   /* "#room[1]" */
     bool plain = true;
     for (const char *c = id + 1; *c; c++)

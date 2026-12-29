@@ -10,11 +10,15 @@
 #include <stdio.h>
 #include <string.h>
 
+#define WHO  (BARE_SHOWN + 640)   /* a name of 150 bytes, each written as \x00 */
+#define SENT 128
 #define USED 32   /* the newest ones: a longer test has long moved on from what is before them */
 
 static struct {
     struct { void *window; BareId id; } used[USED];
     int   count;                   /* all that were ever added */
+    void *last_window;             /* the one that the last command which did something used. last 0: none */
+    BareId last;
     void *window;                  /* of the key */
     int   key;                     /* BARE_KEY_NONE: none is watched, and none was swallowed */
     bool  swallowed, submits;      /* submits: it was Enter in a one-line field of the app's */
@@ -23,7 +27,13 @@ static struct {
     bool  slept;                   /* bare__hints_slept */
     bool  resized;                 /* the script gave the window another size */
     char  word[24];                /* the key, as the script says it */
-    char  who[BARE_SHOWN + 160];   /* what took it */
+    char  who[WHO];                /* what took it */
+    BareId field_id;
+    char  text[SENT];              /* what was in the field then, "": nothing, or too much */
+    /* An Enter that was lost, after which more was typed behind the text that it should have sent. No later command brings that back into
+     * order, so it stays the reason, whatever is done before a check finds out. */
+    bool  lost_maybe, lost;        /* maybe: it was the last thing that was done */
+    char  lost_who[WHO];
 } h;
 
 void bare__hints_begin(const BareCommand *c) {
@@ -31,14 +41,15 @@ void bare__hints_begin(const BareCommand *c) {
     /* What only looks or waits leaves the key as the last thing that was done to the app. */
     if (k != BARE_CMD_EXPECT && k != BARE_CMD_EXPECT_EXIT && k != BARE_CMD_WAIT && k != BARE_CMD_SHOT && k != BARE_CMD_TREE &&
         k != BARE_CMD_WINDOW)
-        h.swallowed = false, h.key = 0;
+        h.swallowed = false, h.key = 0, h.last = 0, h.lost_maybe = h.lost_maybe && k == BARE_CMD_TYPE;
     h.number = NULL;
     h.slept = false;
     h.resized = h.resized || k == BARE_CMD_RESIZE;
 }
 
 void bare__hints_passed(const BareCommand *c) {
-    if (c->kind == BARE_CMD_EXPECT) h.swallowed = false, h.key = 0;   /* the app did what was expected of the key, or needn't */
+    /* The app did what was expected of the key, or needn't. */
+    if (c->kind == BARE_CMD_EXPECT) h.swallowed = false, h.key = 0, h.lost_maybe = h.lost = false;
 }
 
 void bare__hints_number(const char *line) { h.number = line; }
@@ -51,7 +62,22 @@ static bool bares_field(const BareContext *ctx, int elem) {
     return n >= 15 && !strcmp(file + n - 10, "doc_view.c") && !strncmp(file + n - 15, "core", 4);
 }
 
+/* The text of field id, "" if there is none or it is too long to keep. */
+static void text_of(void *window, BareId id, char out[SENT]) {
+    BareSeenList l = bare__inspect(bare__window_ctx(window), false);
+    out[0] = 0;
+    for (int i = 0; i < l.count; i++)
+        if (l.at[i].id == id && l.at[i].value && strlen(l.at[i].value) < SENT) strcpy(out, l.at[i].value);
+}
+
 void bare__hints_used(void *window, BareId id) {
+    h.last_window = window, h.last = id;
+    if (h.lost_maybe) {   /* it is typed into: is this the field, with its text still in it? */
+        char now[SENT];
+        text_of(window, id, now);
+        if (window == h.window && id == h.field_id && !strcmp(now, h.text)) h.lost = true, strcpy(h.lost_who, h.who);
+        h.lost_maybe = false;
+    }
     for (int i = 0; i < h.count && i < USED; i++) if (h.used[i].window == window && h.used[i].id == id) return;
     h.used[h.count % USED].window = window;
     h.used[h.count++ % USED].id = id;
@@ -66,15 +92,18 @@ void bare__hints_key_sends(void *window, const BareCommand *c, int mods) {
         const BareSeen *s = &l.at[i];
         if (!s->focused) continue;
         if (s->name && s->name[0]) {
-            static char name[BARE_SEEN_LINE];
-            bare__quote(s->name, name, sizeof name);
-            snprintf(h.who, sizeof h.who, "%s %.150s", bare__role_name(s->role), name);
+            static char name[WHO - 32];
+            bare__quote_start(s->name, 150, name, sizeof name);
+            snprintf(h.who, sizeof h.who, "%s %s", bare__role_name(s->role), name);
         } else {
             char id[BARE_SHOWN];
             bare__seen_short(s, id, sizeof id);
             snprintf(h.who, sizeof h.who, "%s%s%s", bare__role_name(s->role), id[0] == '#' ? " " : "", id[0] == '#' ? id : "");
         }
         h.window = window;
+        h.field_id = s->id;
+        h.text[0] = 0;
+        if (s->value && strlen(s->value) < SENT) strcpy(h.text, s->value);
         h.key = key;
         h.field = ctx->focus_kind & BARE__FOCUS_FIELD;
         h.submits = key == BARE_KEY_ENTER && !mods && (ctx->focus_kind & BARE__FOCUS_LINE) && !bares_field(ctx, s->hit);
@@ -91,6 +120,7 @@ void bare__hints_key_ran(void) {
     if (!h.key || !bare__aim_open(h.window)) return;
     BareContext *ctx = bare__window_ctx(h.window);
     h.swallowed = ctx->watch == (BARE__WATCH_TAKEN | BARE__WATCH_DENIED);
+    h.lost_maybe = h.swallowed && h.submits && h.text[0];
     ctx->watch_key = 0;
 }
 
@@ -199,25 +229,38 @@ static const char *surest(const BareCommand *c, bool *left) {
     return said;
 }
 
-bool bare__hints_sure(const BareCommand *c) {
-    bool left;
-    return surest(c, &left) && !left;
+/* A control that the script used got no room. */
+static bool tell_used(void) {
+    for (int i = 0; i < h.count && i < USED; i++) if (tell_cramped(h.used[i].window, h.used[i].id)) return true;
+    return false;
 }
 
+static void tell_enter(const char *who) {
+    bare__test_line("  hint     the app asked for the Enter key, but %s took it. Use .submitted of that bare_input, and "
+                    "call it only once in a frame: bool enter = bare_input(...).submitted;", who);
+}
+
+/* All hints are printed here, and each ends it: two reasons for one failure would leave the choice to the reader. What is nearer to the
+ * failure comes first: what was seen of the target, its room, what the last command ran into, and then what is only likely. */
 void bare__hints_tell(const BareCommand *c) {
-    bool left;
+    bool left, check = c->kind == BARE_CMD_EXPECT;
     const char *said = surest(c, &left);
     if (said && !(left && h.slept)) { bare__test_line("  hint     %s", said); return; }
-    if (tell_outgrown(c)) return;
-    bool told = tell_target(c);
-    for (int i = 0; !told && i < h.count && i < USED; i++) told = tell_cramped(h.used[i].window, h.used[i].id);
-    bool key = h.swallowed && (c->kind == BARE_CMD_EXPECT || c->kind == BARE_CMD_EXPECT_EXIT);
-    if (key && h.submits)
-        bare__test_line("  hint     the app asked for the Enter key, but %s took it. Use .submitted of that bare_input, and "
-                        "call it only once in a frame: bool enter = bare_input(...).submitted;", h.who);
-    else if (key)
-        bare__test_line("  hint     the app asked for the %s key, but %s had the focus and took it%s", key_name(h.key), h.who,
-                        h.field ? ". A field keeps the keys it types with: use another key or a button"
-                                : ": call bare_focus(0) after the click");
-    if (h.number && !told && !key) bare__test_line("  hint     %s", h.number);
+    if (tell_outgrown(c) || tell_target(c)) return;
+    if (h.swallowed && (check || c->kind == BARE_CMD_EXPECT_EXIT)) {
+        if (h.submits) tell_enter(h.who);
+        else bare__test_line("  hint     the app asked for the %s key, but %s had the focus and took it%s", key_name(h.key), h.who,
+                             h.field ? ". A field keeps the keys it types with: use another key or a button"
+                                     : ": call bare_focus(0) after the click");
+        return;
+    }
+    if (h.lost && check && wants(c)) { tell_enter(h.lost_who); return; }
+    if (h.last && tell_cramped(h.last_window, h.last)) return;
+    if (h.slept) {
+        bare__test_line("  hint     nothing asked for a frame while the script waited: an app sleeps until there is input. "
+                        "bare_every(1) or bare_wake_in(1) wakes it, and bare_time() is its clock, not time()");
+        return;
+    }
+    if (tell_used()) return;
+    if (h.number) bare__test_line("  hint     %s", h.number);
 }

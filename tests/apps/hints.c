@@ -24,6 +24,36 @@ static void cramped(void) {
     bare_text(muted ? "Muted" : "Playing", .size = 14);
 }
 
+/* Beside a control without room: a key that a field takes from the app. */
+static void cramped_and_key(void) {
+    static char name[32];
+    static bool saved;
+    cramped();
+    bare_input(name, sizeof name, .label = "Name", .width = 200);
+    if (bare_key_pressed(BARE_KEY_S)) saved = true;
+    if (saved) bare_text("Saved", .size = 14);
+}
+
+/* Plants that Enter should add, but the field takes it: the next one is typed behind the first. `right` reads .submitted. */
+static void plants(bool right) {
+    static char plant[64], other[32];
+    static int count;
+    bool enter = bare_input(plant, sizeof plant, .label = "Plant", .width = 200).submitted;
+    if (!right) enter = bare_key_pressed(BARE_KEY_ENTER);
+    if ((bare_button("Add").clicked || enter) && plant[0]) count++, plant[0] = 0;
+    bare_input(other, sizeof other, .label = "Other", .width = 200);
+    bare_text(bare_fmt("%d plants", count), .size = 14);
+}
+
+/* A name that has to be cut, right behind a quote. */
+static void long_name(void) {
+    static char text[32], name[200];
+    memset(name, 'x', 149);
+    strcpy(name + 149, "\"yyyyyyyy");
+    bare_input(text, sizeof text, .label = name, .id = BARE_ID("long"), .width = 200);
+    if (bare_key_pressed(BARE_KEY_S)) bare_text("Saved", .size = 14);
+}
+
 /* Controls that are small for other reasons, or not at all, and things that may well be. */
 static void roomy(void) {
     static float balance = 50, tiny = 50, column = 50;
@@ -278,6 +308,9 @@ int main(int argc, char **argv) {
         bare_column(.padding = 20, .gap = 10) {
             if (!strcmp(how, "cramped")) cramped();
             else if (!strcmp(how, "roomy")) roomy();
+            else if (!strcmp(how, "cramped-key")) cramped_and_key();
+            else if (!strncmp(how, "plants", 6)) plants(!strcmp(how, "plants-right"));
+            else if (!strcmp(how, "long-name")) long_name();
             else if (!strcmp(how, "broken")) {   /* Bare complains after Mute */
                 static bool muted;
                 cramped();

@@ -2,7 +2,7 @@
  *
  * bare_fmt: text with numbers, for any call that takes a string (bare_textf has no options).
  * bare_every: a timer. An idle app draws no frames, so it asks for the one it is due in.
- * bare__loading: the loaders tell it, so that an app which loads a file in every frame hears of it. */
+ * bare__loading: the loaders tell it, so that an app which loads a file in every frame hears of it in a test. */
 #include "internal.h"
 #include "bare.h"
 #include <errno.h>
@@ -32,6 +32,11 @@ const char *bare_fmt(const char *fmt, ...) {
 /* Keeps bare_every's count of a line apart from the elements' on it, or a timer would rename the box after it. */
 #define EVERY_SALT 0x65766572u
 
+static BareEvery *no_memory(BareContext *ctx, const char *file, int line) {
+    bare__log(ctx, "out of memory adding a timer (bare_every) at %s:%d", file, line);
+    return NULL;
+}
+
 /* The timer of this call: named like an element's automatic ID (tree.c), by container, line and turn. */
 static BareEvery *every_state(BareContext *ctx, const char *file, int line) {
     int open = ctx->depth > 0 ? ctx->stack[ctx->depth - 1] : -1;
@@ -40,20 +45,29 @@ static BareEvery *every_state(BareContext *ctx, const char *file, int line) {
     int32_t *seen = bare__map_slot(&ctx->sites, site, NULL);
     uint64_t key = bare__hash_u64(site, (uint64_t)(seen ? (*seen)++ : 0));
 
-    BareEvery *unused = NULL;
-    for (int i = 0; i < ctx->every_count; i++) {
-        BareEvery *e = &ctx->every[i];
-        if (e->key == key) return e;
-        /* Not called last frame or this one: it would start over anyway, so its place is free. */
-        if (!unused && e->frame_index + 1 < ctx->frame_index) unused = e;
-    }
-    if (!unused) {
-        if (!bare__grow(&ctx->alloc, (void **)&ctx->every, &ctx->every_cap, ctx->every_count + 1, sizeof *ctx->every)) {
-            bare__log(ctx, "out of memory adding a timer (bare_every) at %s:%d", file, line);
-            return NULL;
+    if (ctx->every_frame != ctx->frame_index + 1) {
+        ctx->every_frame = ctx->frame_index + 1;
+        ctx->every_free = 0;
+        bare__map_init(&ctx->every_at, &ctx->frame, ctx->every_count);
+        for (int i = 0; i < ctx->every_count; i++) {
+            int32_t *at = bare__map_slot(&ctx->every_at, ctx->every[i].key, NULL);
+            if (at) *at = i + 1;
         }
-        unused = &ctx->every[ctx->every_count++];
     }
+    int32_t *at = bare__map_slot(&ctx->every_at, key, NULL);
+    if (!at) return no_memory(ctx, file, line);
+    if (*at && ctx->every[*at - 1].key == key) return &ctx->every[*at - 1];   /* another key: its place was given away */
+
+    /* Not called last frame or this one: it would start over anyway, so its place is free. */
+    int i = ctx->every_free;
+    while (i < ctx->every_count && ctx->every[i].frame_index + 1 >= ctx->frame_index) i++;
+    ctx->every_free = i;
+    if (i == ctx->every_count) {
+        if (!bare__grow(&ctx->alloc, (void **)&ctx->every, &ctx->every_cap, i + 1, sizeof *ctx->every)) return no_memory(ctx, file, line);
+        ctx->every_count++;
+    }
+    *at = i + 1;
+    BareEvery *unused = &ctx->every[i];
     memset(unused, 0, sizeof *unused);
     unused->key = key;
     unused->last = ctx->time;
@@ -95,6 +109,7 @@ void bare__loading(const char *function, const char *path) {
      * asked first. errno is one per thread in plain C, with no platform header and no thread-local of our own. */
     if (!ctx || ctx->thread != &errno || !ctx->in_frame || !path) return;   /* before the loop is the right way */
     BareShared *s = ctx->shared;
+    if (!s->id_names) return;   /* only `bare test` keeps them: the log of an app that runs as ever has no new line */
     BareLoad load = { bare__hash_str(bare__hash_str(0, function), path), ctx, ctx->frame_index, 1, false };
     int i = 0;
     while (i < s->load_count && !(s->loads[i].key == load.key && s->loads[i].ctx == ctx)) i++;

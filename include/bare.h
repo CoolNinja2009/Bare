@@ -253,7 +253,8 @@ typedef enum BareCursor {
  *     bare_row(.id = BARE_ID("back"), .a11y = { .role = BARE_ROLE_BUTTON, .label = "Back" }) { icon }
  *     bare_row(.a11y = { .role = BARE_ROLE_LIST_ITEM, .selected = sel, .index = i + 1, .count = n }) { name }
  *
- * .label on any element is its name, for tests (docs/TESTING.md) too. A box
+ * .label on any box or widget is its name, for tests (docs/TESTING.md) too; a
+ * bare_text has none, its name is what it says. A box
  * with a .label and no role is a button when it reacts to the mouse (a hover
  * or press look, a cursor, .focusable), and a group otherwise. What .a11y says
  * wins, and .a11y.label without a role does nothing. .label goes on the
@@ -1024,6 +1025,7 @@ BareState bare_this(void);
  * label. No buffer and nothing to free: it lives until the next frame begins.
  * It is for use in a frame: what is made while bare_use has refused a window
  * stays until that window draws again.
+ * Call it from the thread that runs the windows, never from another one.
  *
  *     bare_text(bare_fmt("Total: %d", n), .size = 20); */
 BARE__FORMAT(1, 2)

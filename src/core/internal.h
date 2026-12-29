@@ -36,7 +36,8 @@ void  bare__heap_free(const BareAllocator *a, void *ptr);
 
 /* ---- loading (handy.c) -------------------------------------------------- */
 
-/* Called first by every function that loads a file: the same one in every frame is a mistake. Nothing outside a frame. */
+/* Called first by the functions that load a file and give it back at once: bare_image_load, bare_font_load, bare_doc_load and
+ * bare_sound_load. The same file in every frame is a mistake, which only an app under `bare test` is told. */
 void bare__loading(const char *function, const char *path);
 
 /* ---- arena -------------------------------------------------------------- */
@@ -518,6 +519,9 @@ struct BareContext {
     BareMap       sites;            /* (parent, call site) -> times seen this frame */
     BareMap       ids;              /* id -> element index + 1, this frame */
     BareEvery    *every;   int every_count, every_cap;
+    BareMap       every_at;         /* its key -> index + 1, made by the first bare_every of a frame, */
+    uint64_t      every_frame;      /* that of this frame_index + 1 */
+    int           every_free;       /* all timers before this one are in use */
 
     BareHit      *hits;    int hit_count, hit_cap;      /* last frame, for this frame's input */
     BareVec2      mouse;

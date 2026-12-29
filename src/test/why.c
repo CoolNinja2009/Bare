@@ -209,30 +209,13 @@ void bare__why_drew(bool input, bool enter) {
 
 static char line[BARE_SEEN_LINE * 2 + 400];
 
-/* The start of s, at most max bytes and only whole characters. */
-static size_t start_of(const char *s, size_t max) {
-    size_t n = strlen(s);
-    if (n <= max) return n;
-    for (n = max; n && ((unsigned char)s[n] & 0xC0) == 0x80;) n--;
-    return n;
-}
-
-/* s in quotes, cut after so many bytes: a line is no place for a whole page. */
-static void quote_start(const char *s, size_t max, char *out, size_t size) {
-    char text[BARE_SEEN_TEXT + 1];
-    size_t n = start_of(s, max);
-    snprintf(text, sizeof text, "%.*s", (int)n, s);
-    bare__quote(text, out, size);
-    if (s[n]) snprintf(out + strlen(out), size - strlen(out), "...");
-}
-
 /* edit "Celsius". Valid until the call after the next. */
 static const char *called(const BareSeen *s) {
     static char out[2][BARE_SEEN_LINE];
     static int next;
     char *o = out[next = !next], name[BARE_SEEN_LINE] = "";
     bool named = s->name && s->name[0];
-    if (named) quote_start(s->name, 150, name, sizeof name);
+    if (named) bare__quote_start(s->name, 150, name, sizeof name);
     snprintf(o, BARE_SEEN_LINE, "%s%s%s", bare__role_name(s->role), named || s->id_name ? " " : "", named ? name : s->id_name ? s->id_name : "");
     return o;
 }
@@ -311,8 +294,8 @@ const char *bare__why_undone(const BareCommand *c) {
         if (k->role == BARE_ROLE_EDIT) {
             char had[BARE_SEEN_LINE], now[BARE_SEEN_LINE];
             if (!strcmp(k->text, k->had_text)) continue;
-            quote_start(k->had_text, 100, had, sizeof had);
-            quote_start(k->text, 100, now, sizeof now);
+            bare__quote_start(k->had_text, 100, had, sizeof had);
+            bare__quote_start(k->text, 100, now, sizeof now);
             snprintf(line, sizeof line, "%s had %s typed into it, and then the app itself set its text to %s", called(s), had, now);
         } else if (k->now == k->had) {
             continue;
@@ -401,7 +384,7 @@ static const char *in_pieces(const BareSeenList *l, const BareTarget *t) {
     int len = snprintf(line, sizeof line, "it stands in %s texts:", words[n]);
     for (int i = 0; i < n; i++) {
         char one[BARE_SEEN_LINE];
-        quote_start(l->at[at[i]].name, 60, one, sizeof one);
+        bare__quote_start(l->at[at[i]].name, 60, one, sizeof one);
         len += snprintf(line + len, sizeof line - (size_t)len, "%s %s", i == 0 ? "" : i == n - 1 ? " and" : ",", one);
     }
     char format[128];
@@ -539,7 +522,7 @@ const char *bare__why_left(const BareCommand *c) {
     }
     const BareCommand *during = &y.script->at[p->during];
     const char *source = during->source;
-    size_t cut = start_of(source, 200);
+    size_t cut = bare__start_of(source, 200);
     const char *dots = source[cut] ? "..." : "";
     if (p->came == p->during) snprintf(line, sizeof line, "it was there%s only, during %.*s%s", times, (int)cut, source, dots);
     else if (during->kind == BARE_CMD_WAIT || only_looks(during->kind))

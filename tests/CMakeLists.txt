@@ -366,6 +366,24 @@ if(TARGET bare_cli AND BARE_TESTABLE)
     cli_test(key_find_bar 1 ${hints} "ARGS=--\;editor" "DO=click edit\; key shortcut+f\; key enter\; expect text \"never\""
         "MATCH=${asked} Enter key, but edit[^\n]*A field keeps the keys" NOT_MATCH=submitted)
 
+    # Two reasons, and one line: the one that is nearer to the failure.
+    cli_test(one_key_before_cramped 1 ${hints} "ARGS=--\;cramped-key" "DO=click slider \"Volume\"\; click edit \"Name\"\; key s\; expect text \"Saved\"" "MATCH=${asked} S key, but edit \"Name\"" "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(one_cramped_before_slept 1 ${hints} "ARGS=--\;cramped" "DO=click slider \"Volume\"\; wait 2\; expect text \"Volume: 70\"" "MATCH=${slider_hint}" "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(one_target_before_slept 1 ${hints} "ARGS=--\;cramped" "DO=wait 2\; expect slider \"Volume\" value \"70\"" "MATCH=${slider_hint}" "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(one_slept_before_an_older_one 1 ${hints} "ARGS=--\;cramped" "DO=click slider \"Volume\"\; click button \"Mute\"\; wait 2\; expect text \"never\"" "MATCH=\n  hint     nothing asked for a frame" "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(one_key_before_slept 1 ${hints} "ARGS=--\;cramped-key" "DO=click edit \"Name\"\; key s\; wait 2\; expect text \"Saved\"" "MATCH=${asked} S key" "NOT_MATCH=  hint     .*  hint     ")
+    # Enter was lost, and more was typed behind what it should have sent: nothing after that can be right.
+    cli_test(kept 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\"\; click button \"Add\"\; expect text \"2 plants\"" "MATCH=${asked} Enter key, but edit \"Plant\" took it. Use .submitted of that bare_input, and call it only once in a frame: bool enter = " "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(kept_by_name 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\" in edit \"Plant\"\; click button \"Add\"\; wait 1\; expect text \"2 plants\"" "MATCH=${asked} Enter key, but edit \"Plant\" took it. Use .submitted of that bare_input, and call it only once in a frame: bool enter = " "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(kept_over_another_key 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\" in edit \"Plant\"\; key end\; click button \"Add\"\; expect text \"2 plants\"" "MATCH=${asked} Enter key, but edit \"Plant\" took it. Use .submitted of that bare_input, and call it only once in a frame: bool enter = " "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(kept_right 0 ${hints} "ARGS=--\;plants-right" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\"\; click button \"Add\"\; expect text \"2 plants\"" MATCH=passed)
+    cli_test(kept_not_when_added_otherwise 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; click button \"Add\"\; type \"Cactus\" in edit \"Plant\"\; click button \"Add\"\; expect text \"3 plants\"" "MATCH=only the numbers differ" "NOT_MATCH=the app asked")
+    cli_test(kept_not_in_another_field 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\" in edit \"Other\"\; click button \"Add\"\; expect text \"2 plants\"" "MATCH=no element matches" "NOT_MATCH=the app asked")
+    cli_test(kept_not_after_a_passed_check 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\"\; expect text \"0 plants\"\; click button \"Add\"\; expect text \"2 plants\"" "MATCH=no element matches" "NOT_MATCH=the app asked")
+    cli_test(kept_not_from_an_empty_field 1 ${hints} "ARGS=--\;plants" "DO=click edit \"Plant\"\; key enter\; type \"Cactus\"\; click button \"Add\"\; expect text \"2 plants\"" "MATCH=no element matches" "NOT_MATCH=the app asked")
+    cli_test(kept_not_for_a_click 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\"\; click button \"never\"" "MATCH=no element matches" "NOT_MATCH=the app asked")
+    cli_test(key_long_name 1 ${hints} "ARGS=--\;long-name" "DO=click edit #long\; key s\; expect text \"Saved\"" "MATCH=but edit \"x+.\"\"[.][.][.] had the focus and took it")
+
     # A clock that stands still, seen by an expect alone.
     set(clock "\n  hint     only the numbers differ. The number may be worked out wrong. if time should change it, call bare_every.1. in each frame, as the app slept while this waited\n")
     set(stands "\n  hint     only the numbers differ, and frames came. The number may be worked out wrong. if it is a clock, time.. and clock.. stand still in a test: use bare_time..\n")
