@@ -82,6 +82,78 @@ static void touched(BareDoc *d, int line, bool lines_changed) {
     if (lines_changed) d->rows_dirty = d->longest_dirty = true;   /* a changed line is re-measured when shown */
 }
 
+/* ---- folds ------------------------------------------------------------------ */
+
+/* Every line's `hidden` again, from the folds. */
+static void folds_apply(BareDoc *d) {
+    int until = -1;   /* the last line that a fold above hides */
+    d->fold_count = 0;
+    for (int i = 0; i < d->count; i++) {
+        BareLine *l = &d->lines[i];
+        l->hidden = i <= until;
+        if (l->fold <= 0) continue;
+        if (l->fold > d->count - 1 - i) l->fold = d->count - 1 - i;
+        if (l->fold <= 0) continue;
+        d->fold_count++;
+        if (i + l->fold > until) until = i + l->fold;
+    }
+    d->rows_dirty = true;
+}
+
+/* An edit is about to change lines a..b; `lines` when it adds or removes line breaks. The folds that it breaks open. */
+static void folds_touch(BareDoc *d, int a, int b, bool lines) {
+    if (!d->fold_count) return;
+    bool any = false;
+    for (int i = a; lines && i <= b && i < d->count; i++)
+        if (d->lines[i].fold) { d->lines[i].fold = 0; any = true; }
+    for (int l = a; l <= b && l < d->count; l++) {
+        if (!d->lines[l].hidden) continue;
+        for (int i = l - 1; i >= 0; i--)
+            if (d->lines[i].fold && i + d->lines[i].fold >= l) { d->lines[i].fold = 0; any = true; }
+        break;   /* later lines of the range: their folds start in it, or hide this line too */
+    }
+    if (any) folds_apply(d);
+}
+
+void bare__doc_reveal(BareDoc *d, int line) {
+    if (line < 0 || line >= d->count || !d->lines[line].hidden) return;
+    for (int i = line - 1; i >= 0; i--)
+        if (d->lines[i].fold && i + d->lines[i].fold >= line) d->lines[i].fold = 0;
+    folds_apply(d);
+}
+
+int bare__doc_shown(const BareDoc *d, int line, int dir) {
+    while (line >= 0 && line < d->count && d->lines[line].hidden) line += dir;
+    return line >= 0 && line < d->count ? line : -1;
+}
+
+void bare_doc_fold(BareDoc *d, int line, int count) {
+    if (!d || line < 0 || line >= d->count) return;
+    if (count > d->count - 1 - line) count = d->count - 1 - line;
+    if (count < 0) count = 0;
+    if (d->lines[line].fold == count) return;
+    d->lines[line].fold = count;
+    folds_apply(d);
+    for (int i = 0; i < d->sel_count && count; i++) {   /* a caret can't stay in lines that no one sees */
+        BareSel *s = &d->sels[i];
+        BareTextPos end = { line, d->lines[line].len };
+        if (s->caret.line > line && s->caret.line <= line + count) s->caret = s->anchor = end;
+        else if (s->anchor.line > line && s->anchor.line <= line + count) s->anchor = s->caret;
+        else continue;
+        s->has_goal = s->upstream = false;
+    }
+    if (count) bare__doc_sels_normalize(d);
+}
+
+int bare_doc_folded(const BareDoc *d, int line) { return d && line >= 0 && line < d->count ? d->lines[line].fold : 0; }
+bool bare_doc_line_hidden(const BareDoc *d, int line) { return d && line >= 0 && line < d->count && d->lines[line].hidden; }
+
+void bare_doc_unfold_all(BareDoc *d) {
+    if (!d || !d->fold_count) return;
+    for (int i = 0; i < d->count; i++) d->lines[i].fold = 0;
+    folds_apply(d);
+}
+
 /* Tells the watcher (bare_doc_watch) about a change that is done. */
 static void notify(BareDoc *d, BareTextPos start, BareTextPos old_end, BareTextPos new_end, size_t old_bytes,
                    size_t new_bytes, bool reset) {
@@ -105,6 +177,7 @@ static void clear(BareDoc *d) {
     d->edit_count = d->group_count = d->undo_pos = 0;
     d->pool_len = 0;
     d->sel_pool_len = 0;
+    d->fold_count = 0;
     d->merge = false;
     d->hl_valid = 0;
     d->rows_dirty = true;
@@ -534,6 +607,7 @@ static void record(BareDoc *d, bool insert, BareTextPos at, const char *s, size_
 static BareTextPos insert_raw(BareDoc *d, BareTextPos at, const char *s, int n) {
     BareLine *l = &d->lines[at.line];
     const char *nl = memchr(s, '\n', (size_t)n);
+    folds_touch(d, at.line, at.line, nl != NULL);
     if (!nl) {
         if (!line_reserve(d, l, l->len + n)) return at;
         memmove(l->s + at.col + n, l->s + at.col, (size_t)(l->len - at.col));
@@ -580,6 +654,7 @@ static BareTextPos insert_raw(BareDoc *d, BareTextPos at, const char *s, int n) 
 }
 
 static void delete_raw(BareDoc *d, BareTextPos a, BareTextPos b) {
+    folds_touch(d, a.line, b.line, a.line != b.line);
     BareLine *l = &d->lines[a.line];
     size_t bytes = d->watch_fn ? bare__doc_range_size(d, a, b) : 0;
     if (a.line == b.line) {
@@ -659,11 +734,31 @@ bool bare__doc_undo(BareDoc *d, bool redo) {
         for (int i = 0; i < n; i++) {
             d->sels[i].anchor = bare__doc_clamp(d, d->sels[i].anchor);
             d->sels[i].caret = bare__doc_clamp(d, d->sels[i].caret);
+            bare__doc_reveal(d, d->sels[i].caret.line);
         }
     }
     d->undo_pos += redo ? 1 : -1;
     d->state = d->undo_pos > 0 ? d->groups[d->undo_pos - 1].id : d->base_state;
     d->merge = false;
+    return true;
+}
+
+bool bare_doc_apply(BareDoc *d, const BareTextEdit *e, int count) {
+    if (!d || (count > 0 && !e)) return false;
+    for (int i = 0; i < count; i++) {
+        if (bare__pos_cmp(e[i].start, bare__doc_clamp(d, e[i].start)) || bare__pos_cmp(e[i].end, bare__doc_clamp(d, e[i].end)) ||
+            bare__pos_cmp(e[i].start, e[i].end) > 0 || (i > 0 && bare__pos_cmp(e[i - 1].end, e[i].start) > 0))
+            return false;
+    }
+    bare__doc_begin(d, BARE__UNDO_OTHER);
+    for (int i = count - 1; i >= 0; i--) {   /* from the end, so the earlier positions stay right */
+        int n = !e[i].text ? 0 : e[i].len < 0 ? (int)strlen(e[i].text) : e[i].len;
+        if (!bare__pos_cmp(e[i].start, e[i].end) && !n) continue;
+        bare__doc_delete(d, e[i].start, e[i].end);
+        if (n) bare__doc_insert(d, e[i].start, e[i].text, n);
+    }
+    bare__doc_end(d);
+    bare__doc_sels_normalize(d);
     return true;
 }
 
@@ -977,7 +1072,7 @@ bool bare__doc_rows(BareDoc *d, uint32_t key) {
     int sum = 0;
     for (int i = 0; i < d->count; i++) {
         d->row_sum[i] = sum;
-        sum += d->lines[i].rows ? d->lines[i].rows : 1;
+        sum += d->lines[i].hidden ? 0 : key != 1 && d->lines[i].rows ? d->lines[i].rows : 1;   /* 1: no wrapping */
     }
     d->row_sum[d->count] = sum;
     d->rows_dirty = false;

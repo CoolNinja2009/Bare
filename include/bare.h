@@ -1176,6 +1176,19 @@ void        bare_doc_select(BareDoc *doc, BareTextPos anchor, BareTextPos caret)
 BareTextPos bare_doc_caret(const BareDoc *doc);             /* the main caret */
 int         bare_doc_selections(const BareDoc *doc);        /* how many carets */
 const char *bare_doc_selected(BareDoc *doc, int *len);      /* the main selection's text; valid until it changes */
+/* Changes from code (a formatter, a rename) as one undo step. All positions are places in the text as it is now; the
+ * edits are sorted by `start` and don't overlap. The carets move as the text does. False: an edit is not valid, and
+ * nothing changed. */
+typedef struct BareTextEdit { BareTextPos start, end; const char *text; int len; } BareTextEdit;   /* len < 0: to the NUL */
+bool        bare_doc_apply(BareDoc *doc, const BareTextEdit *edits, int count);
+
+/* Folding: `count` lines after `line` are hidden until they are shown again. An edit in hidden lines, a search match
+ * and a caret that is put there show them. */
+void        bare_doc_fold(BareDoc *doc, int line, int count);   /* count 0: shows them again */
+int         bare_doc_folded(const BareDoc *doc, int line);      /* how many lines `line` hides (0: none) */
+void        bare_doc_unfold_all(BareDoc *doc);
+bool        bare_doc_line_hidden(const BareDoc *doc, int line);
+
 bool        bare_doc_undo(BareDoc *doc);
 bool        bare_doc_redo(BareDoc *doc);
 
@@ -1250,6 +1263,27 @@ typedef struct BareLineMark {
     BareColor color;
 } BareLineMark;
 
+/* A range of lines that can fold: `count` lines after `line`. */
+typedef struct BareFold { int line, count; } BareFold;
+
+/* A note on a piece of text, such as an error of a compiler: a line under the
+ * bytes start..end of `line`, a tint of the line number and a point in the
+ * .overview. `text` stands after the end of the line (NULL: nothing). With
+ * start and end 0 only the text shows. */
+typedef struct BareLineNote {
+    int line, start, end;
+    BareColor color;
+    const char *text;
+} BareLineNote;
+
+/* A key before the editor uses it, for a list at the caret (.key). True: the
+ * app took it. It can change the document. */
+typedef bool (*BareEditorKey)(void *user, int key, int mods);
+
+/* Lines that stay at the top (.sticky): writes the lines that `line` is
+ * inside of (a function, a class), from the outer one to the inner one. */
+typedef int (*BareStickyLines)(void *user, const BareDoc *doc, int line, int *out, int cap);
+
 /* The editor: what a code editor or a notes app needs, built in. Only the
  * lines on screen are laid out and drawn, so huge files scroll at full rate.
  *   - every bare_input shortcut, plus: Ctrl+D selects the next match, Ctrl+
@@ -1266,6 +1300,8 @@ typedef struct BareLineMark {
  *     wrap, visible whitespace, a ruler, the current line highlighted, a
  *     .minimap, .marks on changed lines with an .overview of all of them;
  *     .spans colours lines from the app's own parse
+ *   - for code: .folds (click the arrow at the number), .notes under text,
+ *     .pins, .sticky lines at the top, .key for a completion list
  * (macOS: Cmd for Ctrl.)
  *
  *     static BareDoc *doc;
@@ -1295,6 +1331,14 @@ typedef struct BareEditor {
     const BareLineMark *marks; int mark_count;   /* sorted by line, not overlapping; read during the call only */
     bool mark_lane;                 /* keep room for the bars of .marks without .line_numbers (so text never jumps) */
     bool overview;                  /* a thin strip at the far right: the whole document's marks and the visible part */
+    bool folding;                   /* room for the fold arrows, also while .folds is empty (so text never jumps) */
+    const BareFold *folds; int fold_count;       /* sorted by line; read during the call only */
+    const BareLineNote *notes; int note_count;   /* sorted by line; read during the call only */
+    const int *pins; int pin_count;              /* lines with a point at the left of their number (bookmarks), sorted */
+    BareColor pin_color;                         /* alpha 0 = the accent */
+    BareEditorKey key;          void *key_user;
+    BareStickyLines sticky;     void *sticky_user;
+    BareColor sticky_color;         /* what the sticky lines stand on (default: the theme's surface, never clear) */
     const char *label;              /* the text area's name for screen readers */
     BareColor color;                /* text (alpha 0 = the theme's) */
     BareColor caret, selection;     /* alpha 0 = the theme's */
@@ -1310,6 +1354,11 @@ typedef struct BareEditor {
  * and commands of the app. */
 enum { BARE_EDITOR_BAR_NONE, BARE_EDITOR_BAR_FIND, BARE_EDITOR_BAR_REPLACE, BARE_EDITOR_BAR_GOTO };
 void bare_editor_open(BareDoc *doc, int bar);
+/* Where things were in the last frame, in the window's coordinates, for a list at the caret or a card under the
+ * mouse. False: not on screen. */
+bool bare_editor_caret(const BareDoc *doc, BareRect *rect);                      /* the main caret */
+bool bare_editor_hover(const BareDoc *doc, BareTextPos *at, BareRect *rect);     /* the character under the mouse */
+void bare_editor_center(BareDoc *doc);         /* the next frame scrolls so that the main caret is in the middle */
 bool bare_editor_focused(const BareDoc *doc);   /* its text area or one of its bars has the keyboard focus */
 
 /* ------------------------------------------------------------------------ */

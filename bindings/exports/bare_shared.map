@@ -20,14 +20,18 @@ global:
     bare_denoise_;
     bare_denoise_guides;
     bare_denoise_jitter;
+    bare_doc_apply;
     bare_doc_bom;
     bare_doc_caret;
     bare_doc_create;
     bare_doc_crlf;
     bare_doc_find;
+    bare_doc_fold;
+    bare_doc_folded;
     bare_doc_free;
     bare_doc_insert;
     bare_doc_line;
+    bare_doc_line_hidden;
     bare_doc_lines;
     bare_doc_load;
     bare_doc_mark_saved;
@@ -43,6 +47,7 @@ global:
     bare_doc_text;
     bare_doc_toggle_prefix;
     bare_doc_undo;
+    bare_doc_unfold_all;
     bare_doc_version;
     bare_doc_watch;
     bare_doc_wrap;
@@ -52,7 +57,10 @@ global:
     bare_edit_bind;
     bare_edit_select;
     bare_editor_;
+    bare_editor_caret;
+    bare_editor_center;
     bare_editor_focused;
+    bare_editor_hover;
     bare_editor_open;
     bare_file_chosen;
     bare_file_dialog;

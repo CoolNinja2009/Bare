@@ -13,6 +13,8 @@ typedef struct BareLine {
     int      hl_end;        /* the highlighter's state at the line's end (valid below doc->hl_valid) */
     uint32_t rows_key;      /* the wrap settings `rows` was measured with (0 = not measured) */
     uint16_t rows;          /* screen rows when wrapped */
+    bool     hidden;        /* inside a fold: no rows */
+    int      fold;          /* lines after this one that it hides (0: open) */
 } BareLine;
 
 typedef struct BareSel {
@@ -66,6 +68,12 @@ typedef struct BareDocView {
     int        mm_w, mm_h;          /* physical pixels */
     uint8_t   *mm_px; size_t mm_px_cap;   /* RGBA8, straight alpha */
     uint64_t   mm_key;
+    /* What bare_editor_caret and bare_editor_hover answer, from the last frame. */
+    BareRect   caret_rect, hover_rect;
+    BareTextPos hover_at;
+    bool       caret_seen, hover_seen;
+    bool       center;              /* follow puts the caret in the middle */
+    int        sticky_lines[8], sticky_count;   /* the lines at the top in the last frame */
     float      mm_grab;             /* a drag on the minimap: where in the visible range it was taken */
 } BareDocView;
 
@@ -91,6 +99,7 @@ struct BareDoc {
     /* caches */
     int           hl_valid;                    /* lines below this have a valid hl_end */
     BareHighlighter hl_fn; void *hl_user;      /* the highlighter the states are from */
+    int           fold_count;                  /* lines with a fold */
     int          *row_sum; int row_sum_cap; bool rows_dirty; uint32_t rows_key;   /* prefix sums of rows */
     char         *text;   size_t text_cap; uint64_t text_version; int text_len;   /* bare_doc_text */
     int           longest;                     /* bytes in the longest line (no-wrap width estimate) */
@@ -124,6 +133,8 @@ int   bare__doc_match_current(BareDoc *d);                        /* the match t
 bool  bare__doc_replace_one(BareDoc *d, const BareFinder *finder);   /* the selected match; false: none selected */
 int   bare__doc_replace_all(BareDoc *d, const BareFinder *finder);   /* one undo step; returns how many */
 void  bare__doc_sels_normalize(BareDoc *d);           /* sorted, overlapping ones merged */
+void  bare__doc_reveal(BareDoc *d, int line);         /* opens every fold that hides the line */
+int   bare__doc_shown(const BareDoc *d, int line, int dir);   /* the first line from `line` on that isn't hidden (-1: none) */
 bool  bare__doc_rows(BareDoc *d, uint32_t key);       /* prefix sums current for key; false: out of memory */
 void  bare__doc_view_free(BareDoc *d);
 

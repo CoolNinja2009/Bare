@@ -416,6 +416,13 @@ class DocChangeOptions(TypedDict, total=False):
     reset: bool
 
 
+class TextEditOptions(TypedDict, total=False):
+    start: Union[_raw.BareTextPos, Mapping[str, Any], Sequence[float]]
+    end: Union[_raw.BareTextPos, Mapping[str, Any], Sequence[float]]
+    text: str
+    len: int
+
+
 class HighlightOptions(TypedDict, total=False):
     start: int
     end: int
@@ -439,6 +446,19 @@ class LineMarkOptions(TypedDict, total=False):
     line: int
     count: int
     color: Color
+
+
+class FoldOptions(TypedDict, total=False):
+    line: int
+    count: int
+
+
+class LineNoteOptions(TypedDict, total=False):
+    line: int
+    start: int
+    end: int
+    color: Color
+    text: str
 
 
 class EditorOptions(TypedDict, total=False):
@@ -473,6 +493,19 @@ class EditorOptions(TypedDict, total=False):
     mark_count: int
     mark_lane: bool
     overview: bool
+    folding: bool
+    folds: _raw.BareFold
+    fold_count: int
+    notes: _raw.BareLineNote
+    note_count: int
+    pins: Any
+    pin_count: int
+    pin_color: Color
+    key: Callback
+    key_user: Any
+    sticky: Callback
+    sticky_user: Any
+    sticky_color: Color
     label: str
     color: Color
     caret: Color

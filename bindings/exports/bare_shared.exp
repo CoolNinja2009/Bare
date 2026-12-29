@@ -18,14 +18,18 @@ _bare_continuous
 _bare_denoise_
 _bare_denoise_guides
 _bare_denoise_jitter
+_bare_doc_apply
 _bare_doc_bom
 _bare_doc_caret
 _bare_doc_create
 _bare_doc_crlf
 _bare_doc_find
+_bare_doc_fold
+_bare_doc_folded
 _bare_doc_free
 _bare_doc_insert
 _bare_doc_line
+_bare_doc_line_hidden
 _bare_doc_lines
 _bare_doc_load
 _bare_doc_mark_saved
@@ -41,6 +45,7 @@ _bare_doc_set_text
 _bare_doc_text
 _bare_doc_toggle_prefix
 _bare_doc_undo
+_bare_doc_unfold_all
 _bare_doc_version
 _bare_doc_watch
 _bare_doc_wrap
@@ -50,7 +55,10 @@ _bare_edit
 _bare_edit_bind
 _bare_edit_select
 _bare_editor_
+_bare_editor_caret
+_bare_editor_center
 _bare_editor_focused
+_bare_editor_hover
 _bare_editor_open
 _bare_file_chosen
 _bare_file_dialog

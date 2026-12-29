@@ -31,6 +31,8 @@
 #define HL_BUDGET  200000     /* lines highlighted per frame while catching up */
 #define BRACKET_LINES 3000    /* how far bracket matching looks */
 #define MARK_W     3.0f       /* the bar of a line mark */
+#define FOLD_LANE  2.0f       /* room for the fold arrows, in characters */
+#define STICKY_MAX 5          /* lines that stay at the top */
 #define MARK_LANE  8.0f       /* the room for it without line numbers */
 
 typedef struct Cached { int line; uint64_t version; BareText *t; } Cached;
@@ -44,6 +46,8 @@ typedef struct View {
     float             lh, charw;
     float             width;        /* wrap width; huge without wrapping */
     bool              wrap;
+    bool              rows;         /* places come from the prefix sums: wrapped or folded lines */
+    float             lane;         /* the fold arrows' part of the gutter, at its right */
     float             gutter, text_x;   /* gutter width; where text starts in the content */
     BareEdges         pad;          /* the style's padding: insets the text, not the scroll box (CSS textarea) */
     uint32_t          key;          /* what the rows were measured for */
@@ -165,17 +169,18 @@ static int est_rows(const View *w, int len) {
 
 static void rows_ready(View *w) {
     BareDoc *d = w->d;
-    if (!w->wrap) return;
+    w->rows = w->wrap || d->fold_count > 0;
+    if (!w->rows) return;
     if (d->rows_dirty || d->rows_key != w->key) {
-        for (int i = 0; i < d->count; i++)
+        for (int i = 0; w->wrap && i < d->count; i++)
             if (d->lines[i].rows_key != w->key) d->lines[i].rows = (uint16_t)est_rows(w, d->lines[i].len);
         d->rows_dirty = true;
     }
-    bare__doc_rows(d, w->key);
+    if (!bare__doc_rows(d, w->key) && !w->wrap) w->rows = false;
 }
 
-static int row_of(const View *w, int line) { return w->wrap ? w->d->row_sum[line] : line; }
-static int total_rows(const View *w) { return w->wrap ? w->d->row_sum[w->d->count] : w->d->count; }
+static int row_of(const View *w, int line) { return w->rows ? w->d->row_sum[line] : line; }
+static int total_rows(const View *w) { return w->rows ? w->d->row_sum[w->d->count] : w->d->count; }
 /* A padding side: unset takes the editor's own, BARE_ZERO is a real zero. */
 static float side(float v, float fallback) { return v == 0.0f && !signbit(v) ? fallback : fmaxf(v, 0.0f); }
 
@@ -184,13 +189,14 @@ static float line_y(const View *w, int line) { return w->pad.top + (float)row_of
 static int line_at_row(const View *w, int row) {
     const BareDoc *d = w->d;
     if (row <= 0) return 0;
-    if (!w->wrap) return row < d->count ? row : d->count - 1;
+    if (!w->rows) return row < d->count ? row : d->count - 1;
     int lo = 0, hi = d->count - 1;
     while (lo < hi) {   /* the last line starting at or above the row */
         int mid = (lo + hi + 1) / 2;
         if (d->row_sum[mid] <= row) lo = mid;
         else hi = mid - 1;
     }
+    while (lo > 0 && d->lines[lo].hidden) lo--;   /* the end of the document is folded */
     return lo;
 }
 
@@ -199,7 +205,7 @@ static void measure(View *w, int first, int last) {
     BareDoc *d = w->d;
     if (!w->wrap) return;
     for (int i = first; i <= last && i < d->count; i++) {
-        if (d->lines[i].rows_key == w->key) continue;
+        if (d->lines[i].rows_key == w->key || d->lines[i].hidden) continue;
         BareText *t = layout(w, i);
         int rows = t && t->line_count > 0 ? t->line_count : 1;
         if (rows > 65535) rows = 65535;
@@ -216,7 +222,8 @@ static BareTextPos pos_at(View *w, float cx, float cy, bool *up) {
     *up = false;
     int row = (int)floorf((cy - w->pad.top) / w->lh);
     if (row >= total_rows(w)) {
-        int last = w->d->count - 1;
+        int last = bare__doc_shown(w->d, w->d->count - 1, -1);
+        if (last < 0) last = 0;
         return pos(last, w->d->lines[last].len);
     }
     int line = line_at_row(w, row);
@@ -353,6 +360,15 @@ static void keys(View *w, BareDocCmd *c) {
             continue;   /* plain fields only */
         } else {
             bool extend;
+            if (w->in->key && !w->v->comp_len) {   /* a list of the app at the caret */
+                uint64_t version = w->d->version;
+                bool taken = w->in->key(w->in->key_user, k->key, k->mods);
+                if (w->d->version != version) c->changed = c->moved = true;
+                if (taken) {
+                    if (ctx->focus_id != w->v->area) break;
+                    continue;
+                }
+            }
             BareEditAction a = bare__edit_lookup(ctx, k->key, k->mods, &extend);
             if (a != BARE_EDIT_NONE) act(w, c, a, extend);
         }
@@ -371,7 +387,8 @@ static void unit_at(View *w, BareTextPos p, int unit, BareTextPos *a, BareTextPo
         *b = pos(p.line, y);
     } else if (unit >= 3) {
         *a = pos(p.line, 0);
-        *b = p.line + 1 < d->count ? pos(p.line + 1, 0) : pos(p.line, d->lines[p.line].len);
+        int next = bare__doc_shown(d, p.line + 1, 1);   /* with the lines that it hides */
+        *b = next >= 0 ? pos(next, 0) : pos(d->count - 1, d->lines[d->count - 1].len);
     }
 }
 
@@ -384,6 +401,7 @@ static void column_select(View *w, float x0, float y0, float x1, float y1) {
     if (!bare__grow(&d->alloc, (void **)&d->sels, &d->sel_cap, b - a + 1, sizeof *d->sels)) return;
     int n = 0;
     for (int l = a; l <= b; l++) {
+        if (d->lines[l].hidden) continue;
         BareText *t = layout(w, l);
         bool u;
         float ly = line_y(w, l) + w->lh * 0.5f - line_y(w, l);
@@ -398,6 +416,51 @@ static void column_select(View *w, float x0, float y0, float x1, float y1) {
     d->sel_count = n;
 }
 
+/* The fold of `line` in the app's list, or the open part of one (0: none). */
+static int fold_at(const View *w, int line) {
+    int f = bare_doc_folded(w->d, line);
+    if (f) return f;
+    int lo = 0, hi = w->in->folds ? w->in->fold_count - 1 : -1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (w->in->folds[mid].line == line) return w->in->folds[mid].count;
+        if (w->in->folds[mid].line < line) lo = mid + 1;
+        else hi = mid - 1;
+    }
+    return 0;
+}
+
+/* Where the "..." of a folded line stands, in the content's coordinates. */
+static BareRect fold_pill(View *w, int line) {
+    BareRect e = caret_rect(w, pos(line, w->d->lines[line].len), false);
+    return (BareRect){ e.x + w->charw, e.y + w->lh * 0.18f, w->charw * 3, w->lh * 0.64f };
+}
+
+/* A press on an arrow, on the "..." of a folded line or on a line that stays at the top. True: it was one. */
+static bool press_parts(View *w, BareNode *node, float px, float py) {
+    BareDoc *d = w->d;
+    float vx = px - node->scroll.x, vy = py - node->scroll.y;
+    if (vy < (float)w->v->sticky_count * w->lh) {
+        int l = w->v->sticky_lines[(int)(vy / w->lh)];
+        if (l < d->count) bare_doc_select(d, pos(l, 0), pos(l, 0));
+        return true;
+    }
+    if (py < w->pad.top || (int)((py - w->pad.top) / w->lh) >= total_rows(w)) return false;
+    int line = line_at_row(w, (int)floorf((py - w->pad.top) / w->lh));
+    int f = bare_doc_folded(d, line);
+    if (w->lane > 0 && vx >= w->gutter - w->lane && vx < w->gutter) {
+        int n = fold_at(w, line);
+        if (!n) return false;
+        bare_doc_fold(d, line, f ? 0 : n);
+        return true;
+    }
+    if (!f) return false;
+    BareRect p = fold_pill(w, line);
+    if (px < p.x || px > p.x + p.w || py < p.y || py > p.y + p.h) return false;
+    bare_doc_fold(d, line, 0);
+    return true;
+}
+
 static void mouse(View *w, BareNode *node, bool was_focused, BareDocCmd *c) {
     BareContext *ctx = w->ctx;
     BareDoc *d = w->d;
@@ -409,6 +472,7 @@ static void mouse(View *w, BareNode *node, bool was_focused, BareDocCmd *c) {
     bool mine = bare__chain_has(&ctx->press[BARE__PRESS_LEFT], area);
     if (ctx->press_new && bare__chain_has(&ctx->press_began, area)) {
         float px = ctx->press_pos.x - r.x + node->scroll.x, py = ctx->press_pos.y - r.y + node->scroll.y;
+        if (press_parts(w, node, px, py)) { rows_ready(w); v->drag = 0; return; }
         bool up;
         BareTextPos p = pos_at(w, px, py, &up);
         int clicks = ctx->click_count;
@@ -482,13 +546,16 @@ static void follow(View *w, BareNode *node) {
     BareRect c = caret_rect(w, m->caret, m->upstream);
     float vw = node->view.x, vh = node->view.y;
     float sx = node->scroll.x, sy = node->scroll.y;
-    if (c.y - w->lh * 0.5f < sy) sy = c.y - w->lh * 0.5f;
+    float top = w->in->sticky ? (float)w->v->sticky_count * w->lh : 0;   /* the lines at the top cover text */
+    if (c.y - w->lh * 0.5f - top < sy) sy = c.y - w->lh * 0.5f - top;
     if (c.y + c.h + w->lh * 0.5f > sy + vh) sy = c.y + c.h + w->lh * 0.5f - vh;
     if (!w->wrap) {
         float left = sx + w->text_x, right = sx + vw - w->charw * 2;
         if (c.x < left) sx = c.x - w->text_x - w->charw * 4;
         if (c.x > right) sx = c.x - vw + w->charw * 6;
     }
+    if (w->v->center) sy = c.y - (vh - c.h) * 0.4f;
+    w->v->center = false;
     if (sx < 0) sx = 0;
     if (sy < 0) sy = 0;
     node->scroll = node->scroll_to = (BareVec2){ sx, sy };
@@ -632,6 +699,138 @@ static BareTextDeco *deco_for(View *w, int l, int len, bool focused, bool caret_
 
 static void draw_marks(View *w, float sx, int first, int last);
 
+/* The first note of the list at or after `line`. */
+static int note_from(const BareEditor *in, int line) {
+    int lo = 0, hi = in->notes ? in->note_count : 0, n = hi;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (in->notes[mid].line < line) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < n ? lo : n;
+}
+
+/* The lines under the text of the notes, their texts after the line ends, and the "..." of folded lines. */
+static void draw_notes(View *w, int first, int last) {
+    BareContext *ctx = w->ctx;
+    const BareEditor *in = w->in;
+    BareDoc *d = w->d;
+    int end = in->notes ? in->note_count : 0, shown = -1;
+    for (int i = note_from(in, first); i < end && in->notes[i].line <= last; i++) {
+        const BareLineNote *n = &in->notes[i];
+        if (n->line < 0 || n->line >= d->count || d->lines[n->line].hidden) continue;
+        BareText *t = layout(w, n->line);
+        if (!t) continue;
+        int len = d->lines[n->line].len;
+        int a = n->start < 0 ? 0 : n->start > len ? len : n->start, b = n->end > len ? len : n->end;
+        if (n->start || n->end) {
+            int r0 = bare__text_line_of(t, a, false), r1 = b > a ? bare__text_line_of(t, b, true) : r0;
+            for (int r = r0; r <= r1; r++) {
+                float x0 = r == r0 ? bare__text_x_on_line(t, r, a, w->width) : 0;
+                float x1 = b <= a ? x0 + w->charw : r == r1 ? bare__text_x_on_line(t, r, b, w->width) : t->max_line;
+                if (x1 < x0) { float s = x0; x0 = x1; x1 = s; }   /* right-to-left text */
+                if (x1 - x0 < 3) x1 = x0 + 3;
+                bare_box(.position = BARE_ABSOLUTE, .x = w->text_x + x0, .y = line_y(w, n->line) + (float)(r + 1) * w->lh - 3,
+                         .width = x1 - x0, .height = 2, .radius = 1, .color = n->color, .passthrough = true);
+            }
+        }
+        if (n->text && n->text[0] && n->line != shown && !d->lines[n->line].fold) {
+            shown = n->line;   /* one text after a line: the first */
+            BareRect e = caret_rect(w, pos(n->line, len), false);
+            bare_row(.position = BARE_ABSOLUTE, .x = e.x + w->charw * 3, .y = e.y, .passthrough = true)
+                bare_text(n->text, .font = w->st.font, .size = w->st.size * 0.92f, .line_height = w->lh / (w->st.size * 0.92f),
+                          .color = n->color, .nowrap = true);
+        }
+    }
+    for (int l = first; l <= last && l < d->count && d->fold_count; l++) {
+        if (d->lines[l].hidden || !d->lines[l].fold) continue;
+        BareRect p = fold_pill(w, l);
+        bare_box(.position = BARE_ABSOLUTE, .x = p.x, .y = p.y, .width = p.w, .height = p.h, .radius = 4,
+                 .color = alpha(ctx->shared->theme.accent, 60), .passthrough = true);
+        for (int i = 0; i < 3; i++)
+            bare_box(.position = BARE_ABSOLUTE, .x = p.x + p.w * (0.28f + 0.22f * (float)i) - 1.5f, .y = p.y + p.h * 0.5f - 1.5f,
+                     .width = 3, .height = 3, .radius = 1.5f, .color = ctx->shared->theme.text, .passthrough = true);
+    }
+}
+
+/* The heads of the scopes that the first line on screen is in, over the text. */
+static void draw_sticky(View *w, BareNode *node, float sx, float sy, const char *file, int fline) {
+    BareContext *ctx = w->ctx;
+    BareDoc *d = w->d;
+    BareDocView *v = w->v;
+    int lines[STICKY_MAX], n = 0, cap = STICKY_MAX;
+    float vis_h = node ? node->view.y : 0;
+    if ((float)cap * w->lh > vis_h * 0.4f) cap = (int)(vis_h * 0.4f / w->lh);
+    v->sticky_count = 0;
+    if (!w->in->sticky || !node || sy <= w->pad.top || cap <= 0) return;
+    /* A head stands at the top when it scrolled away under the ones before it, and its scope still goes on there. */
+    for (;;) {
+        int row = (int)floorf((sy - w->pad.top) / w->lh + (float)n + 0.01f), got[16];
+        if (n >= cap || row < 0 || row >= total_rows(w)) break;
+        int at = line_at_row(w, row), k = w->in->sticky(w->in->sticky_user, d, at, got, 16), take = -1;
+        for (int i = 0; i < k && i < 16; i++)
+            if ((n == 0 || got[i] > lines[n - 1]) && got[i] < at && got[i] >= 0 && !d->lines[got[i]].hidden) { take = got[i]; break; }
+        if (take < 0) break;
+        lines[n++] = take;
+    }
+    if (!n) return;
+    BareColor bg = or_default(w->in->sticky_color, ctx->shared->theme.surface);
+    bg.a = 255;
+    BareBox box;
+    memset(&box, 0, sizeof box);
+    box.position = BARE_ABSOLUTE;
+    box.x = sx;
+    box.y = sy;
+    box.width = node->view.x;
+    box.height = (float)n * w->lh;
+    box.color = bg;
+    box.clip = true;
+    box.passthrough = true;
+    bare_open_(&box, file, fline);
+    for (int i = 0; i < n; i++) {
+        BareText *t = layout(w, lines[i]);
+        v->sticky_lines[i] = lines[i];
+        if (!t) continue;
+        BareBox row;
+        memset(&row, 0, sizeof row);
+        row.position = BARE_ABSOLUTE;
+        row.x = w->text_x;
+        row.y = (float)i * w->lh;
+        row.width = fmaxf(node->view.x - w->text_x, 1);
+        row.height = w->lh;
+        row.clip = true;
+        row.passthrough = true;
+        bare_open_(&row, file, fline);
+        BareTextStyle st = w->st;
+        st.id = 0;
+        int ti = bare__text_push(ctx, "", 0, &st, file, fline);
+        if (ti >= 0) {
+            ctx->elems[ti].text = t;
+            t->deco = NULL;
+        }
+        bare_close_();
+        if (w->in->line_numbers)
+            bare_row(.position = BARE_ABSOLUTE, .x = 0, .y = (float)i * w->lh, .width = w->gutter - w->charw - w->lane,
+                     .height = w->lh, .justify = BARE_END, .passthrough = true)
+                bare_text(fmt(ctx, "%d", lines[i] + 1), .font = w->st.font, .size = w->st.size, .line_height = w->st.line_height,
+                          .color = alpha(ctx->shared->theme.muted, 150), .nowrap = true);
+    }
+    bare_close_();
+    bare_box(.position = BARE_ABSOLUTE, .x = sx, .y = sy + (float)n * w->lh, .width = node->view.x, .height = 1,
+             .color = alpha(ctx->shared->theme.border, 160), .passthrough = true);
+    v->sticky_count = n;
+}
+
+/* A small arrow, from boxes, so that it needs no font: right for a folded line, down for an open one. */
+static void fold_arrow(View *w, float x, float y, bool closed) {
+    BareColor c = alpha(w->ctx->shared->theme.muted, closed ? 255 : 190);
+    for (int i = 0; i < 4; i++) {
+        float at = (float)i, half = 3.5f - at;
+        if (closed) bare_box(.position = BARE_ABSOLUTE, .x = x - 2 + at, .y = y - half, .width = 1, .height = half * 2, .color = c, .passthrough = true);
+        else bare_box(.position = BARE_ABSOLUTE, .x = x - half, .y = y - 2 + at, .width = half * 2, .height = 1, .color = c, .passthrough = true);
+    }
+}
+
 static void draw_lines(View *w, BareNode *node, bool focused, float vis_h, const char *file, int fline) {
     BareContext *ctx = w->ctx;
     BareDoc *d = w->d;
@@ -688,6 +887,7 @@ static void draw_lines(View *w, BareNode *node, bool focused, float vis_h, const
     int comp_line = v->comp_len > 0 && focused ? m->caret.line : -1;
     float widest = v->max_w;
     for (int l = first; l <= last && l < d->count; l++) {
+        if (d->lines[l].hidden) continue;
         int len;
         const char *s = bare_doc_line(d, l, &len);
         BareText *t;
@@ -714,6 +914,7 @@ static void draw_lines(View *w, BareNode *node, bool focused, float vis_h, const
         te->text->deco = deco_for(w, l, comp_at >= 0 ? len + v->comp_len : len, focused, on, br, has_br, comp_at);
     }
     v->max_w = widest;
+    draw_notes(w, first, last);
 
     /* the gutter, held still against sideways scrolling, over the text under it */
     if (in->line_numbers) {
@@ -725,25 +926,39 @@ static void draw_lines(View *w, BareNode *node, bool focused, float vis_h, const
         g.width = w->gutter;
         g.height = total;
         g.dir = BARE_COLUMN;
-        g.pad = (BareEdges){ y0, w->charw, 0, 0 };
+        g.pad = (BareEdges){ y0, w->charw + w->lane, 0, 0 };
         g.align = BARE_END;
         g.passthrough = true;
         BareColor bg = ctx->shared->theme.input.color.a ? ctx->shared->theme.input.color : ctx->shared->theme.surface;
         if (in->style) bg = in->style->color;   /* a clear editor has a clear gutter (glass shows through) */
         g.color = bg;
         bare_open_(&g, file, fline);
+        bool arrows = ctx->mouse.x - (node ? node->rect.x : 0) < w->gutter;   /* open arrows show under the mouse only */
+        int note = note_from(in, first), pin = 0;
         for (int l = first; l <= last && l < d->count; l++) {
+            while (pin < in->pin_count && in->pins && in->pins[pin] < l) pin++;
+            while (note < in->note_count && in->notes && in->notes[note].line < l) note++;
+            if (d->lines[l].hidden) continue;
             BareText *t = layout(w, l);
             int rows = t && t->line_count > 0 ? t->line_count : 1;
             bool cur = l == m->caret.line;
+            bool noted = in->notes && note < in->note_count && in->notes[note].line == l &&
+                         (in->notes[note].start || in->notes[note].end);
+            if (in->pins && pin < in->pin_count && in->pins[pin] == l)
+                bare_box(.position = BARE_ABSOLUTE, .x = 2, .y = line_y(w, l) + w->lh * 0.5f - 4, .width = 8, .height = 8, .radius = 4,
+                         .color = or_default(in->pin_color, ctx->shared->theme.accent), .passthrough = true);
+            if (w->lane > 0 && fold_at(w, l) && (arrows || d->lines[l].fold))
+                fold_arrow(w, w->gutter - w->lane * 0.55f, line_y(w, l) + w->lh * 0.5f, d->lines[l].fold > 0);
             bare_row(.height = (float)rows * w->lh, .passthrough = true) {
                 bare_text(fmt(ctx, "%d", l + 1), .font = w->st.font, .size = w->st.size, .line_height = w->st.line_height,
-                           .color = cur ? ctx->shared->theme.text : alpha(ctx->shared->theme.muted, 150), .nowrap = true);
+                           .color = noted ? in->notes[note].color : cur ? ctx->shared->theme.text
+                                                                        : alpha(ctx->shared->theme.muted, 150), .nowrap = true);
             }
         }
         bare_close_();
     }
     if (in->marks && w->gutter > 0) draw_marks(w, sx, first, last);
+    draw_sticky(w, node, sx, sy, file, fline);
     bare_close_();
 }
 
@@ -752,7 +967,7 @@ static void draw_lines(View *w, BareNode *node, bool focused, float vis_h, const
 static void draw_marks(View *w, float sx, int first, int last) {
     const BareEditor *in = w->in;
     if (last >= w->d->count) last = w->d->count - 1;
-    float x = sx + (in->line_numbers ? w->gutter - w->charw * 0.5f - MARK_W * 0.5f : 1);
+    float x = sx + (in->line_numbers ? w->gutter - w->lane - w->charw * 0.5f - MARK_W * 0.5f : 1);
     for (int i = 0; i < in->mark_count; i++) {
         const BareLineMark *m = &in->marks[i];
         if (m->line > last + 1) break;
@@ -765,6 +980,7 @@ static void draw_marks(View *w, float sx, int first, int last) {
         int a = m->line < first ? first : m->line, b = m->line + m->count - 1 > last ? last : m->line + m->count - 1;
         if (b < a) continue;
         float y = line_y(w, a);
+        if (line_y(w, b + 1) <= y) continue;   /* folded away */
         bare_box(.position = BARE_ABSOLUTE, .x = x, .y = y, .width = MARK_W, .height = line_y(w, b + 1) - y,
                  .color = m->color, .passthrough = true);
     }
@@ -1106,6 +1322,16 @@ static void over_draw(View *w, const BareNode *node, BareId ov, BareColor bg, co
                 y = e;
             }
         }
+        float last_y = -4;   /* the notes: points at the right half, none on another */
+        for (int i = 0; w->in->notes && i < w->in->note_count; i++) {
+            const BareLineNote *t = &w->in->notes[i];
+            if (t->line < 0 || t->line >= w->d->count || !(t->start || t->end)) continue;
+            float y = (float)row_of(w, t->line) * w->lh / doc * h;
+            if (y < last_y + 3) continue;
+            last_y = y;
+            bare_box(.position = BARE_ABSOLUTE, .x = OV_WIDTH * 0.5f, .y = y, .width = OV_WIDTH * 0.5f, .height = 3, .color = t->color,
+                     .passthrough = true);
+        }
         if (node && node->view.y > 0 && node->view.y < doc)
             bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = node->scroll.y / doc * h, .width = OV_WIDTH,
                      .height = fmaxf(node->view.y / doc * h, 8), .color = alpha(ctx->shared->theme.text, 36), .passthrough = true);
@@ -1125,6 +1351,56 @@ void bare__doc_view_free(BareDoc *d) {
 
 void bare_editor_open(BareDoc *doc, int bar) {
     if (doc && bar >= BARE_EDITOR_BAR_NONE && bar <= BARE_EDITOR_BAR_GOTO) doc->view.open_req = (uint8_t)(bar + 1);
+}
+
+bool bare_editor_caret(const BareDoc *doc, BareRect *rect) {
+    if (rect && doc) *rect = doc->view.caret_rect;
+    return doc && doc->view.caret_seen;
+}
+
+bool bare_editor_hover(const BareDoc *doc, BareTextPos *at, BareRect *rect) {
+    if (at && doc) *at = doc->view.hover_at;
+    if (rect && doc) *rect = doc->view.hover_rect;
+    return doc && doc->view.hover_seen;
+}
+
+void bare_editor_center(BareDoc *doc) {
+    if (doc) doc->view.center = doc->view.follow = true;
+}
+
+/* What bare_editor_caret and bare_editor_hover answer until the next frame. */
+static void places(View *w, const BareNode *node, bool hovered) {
+    BareContext *ctx = w->ctx;
+    BareDocView *v = w->v;
+    v->caret_seen = v->hover_seen = false;
+    if (!node || node->view.y <= 0) return;
+    float ox = node->rect.x - node->scroll.x, oy = node->rect.y - node->scroll.y;
+    const BareSel *m = &w->d->sels[w->d->main];
+    if (!w->d->lines[m->caret.line].hidden) {
+        BareRect r = caret_rect(w, m->caret, m->upstream);
+        r.x += ox;
+        r.y += oy;
+        r.h = w->lh;
+        v->caret_rect = r;
+        v->caret_seen = r.y + r.h > node->rect.y && r.y < node->rect.y + node->view.y && r.x >= node->rect.x &&
+                        r.x <= node->rect.x + node->view.x;
+    }
+    float x = ctx->mouse.x - ox, y = ctx->mouse.y - oy;
+    if (!hovered || v->drag || ctx->mouse.x - node->rect.x < w->gutter ||
+        ctx->mouse.y - node->rect.y < (float)v->sticky_count * w->lh || y < w->pad.top ||
+        (int)((y - w->pad.top) / w->lh) >= total_rows(w))
+        return;
+    bool up;
+    BareTextPos p = pos_at(w, x, y, &up);
+    BareRect c = caret_rect(w, p, up);
+    if (c.x > x && p.col > 0) {   /* the character that the mouse is on, not the nearest gap */
+        p.col = bare__edit_prev(w->d->lines[p.line].s, p.col);
+        c = caret_rect(w, p, false);
+    }
+    if (p.col >= w->d->lines[p.line].len || x < c.x || x > c.x + w->charw * 2.5f || y > c.y + w->lh) return;
+    v->hover_at = p;
+    v->hover_rect = (BareRect){ c.x + ox, c.y + oy, w->charw, w->lh };
+    v->hover_seen = true;
 }
 
 bool bare_editor_focused(const BareDoc *doc) {
@@ -1204,7 +1480,8 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
     int digits = 1;
     for (int n = doc->count; n >= 10; n /= 10) digits++;
     if (digits < 3) digits = 3;
-    w->gutter = in->line_numbers ? (float)(digits + 2) * w->charw : in->mark_lane ? MARK_LANE : 0;
+    w->lane = in->line_numbers && (in->folding || in->folds) ? FOLD_LANE * w->charw : 0;
+    w->gutter = in->line_numbers ? (float)(digits + 2) * w->charw + w->lane : in->mark_lane ? MARK_LANE : 0;
     {
         BareBox q = box, rs;   /* the style's padding: the outer box's own is zero */
         q.padding = 0;
@@ -1270,12 +1547,13 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
     if (focused) keys(w, &c);
     focused = ctx->focus_id == v->area;
     v->focused = focused;
-    if (c.changed) rows_ready(w);
+    if (c.changed || doc->rows_dirty) rows_ready(w);
     if (c.moved || c.changed || v->follow) {
         v->blink = ctx->time;
         follow(w, node);
         v->follow = false;
     }
+    places(w, node, bare__chain_has(&ctx->hover, v->area));
 
     /* bare_editor_open from the app */
     if (v->open_req) {
@@ -1291,6 +1569,7 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
 
     /* the find bar, then the text area (and the minimap at its right) */
     if (v->find_open || v->goto_open) find_bar(w, id);
+    if (doc->rows_dirty) rows_ready(w);   /* a match in folded lines, a replace */
     v->was_in_bar = in_bar || (ctx->focus_id && (ctx->focus_id == v->find_field || ctx->focus_id == v->replace_field ||
                                                  ctx->focus_id == v->goto_field));
     focused = ctx->focus_id == v->area;

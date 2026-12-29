@@ -136,12 +136,12 @@ static void vertical(BareDocCmd *c, BareSel *s, int rows) {
     }
     for (; rows > 0; rows--) {
         if (t && row + 1 < t->line_count) row++;
-        else if (line + 1 < d->count) { line++; t = lay(c, line); row = 0; }
+        else if (bare__doc_shown(d, line + 1, 1) >= 0) { line = bare__doc_shown(d, line + 1, 1); t = lay(c, line); row = 0; }
         else { s->caret = pos(line, d->lines[line].len); s->upstream = false; return; }
     }
     for (; rows < 0; rows++) {
         if (row > 0) row--;
-        else if (line > 0) { line--; t = lay(c, line); row = t && t->line_count > 0 ? t->line_count - 1 : 0; }
+        else if (bare__doc_shown(d, line - 1, -1) >= 0) { line = bare__doc_shown(d, line - 1, -1); t = lay(c, line); row = t && t->line_count > 0 ? t->line_count - 1 : 0; }
         else { s->caret = pos(0, 0); s->upstream = false; return; }
     }
     bool up = false;
@@ -219,6 +219,11 @@ static void move(BareDocCmd *c, BareEditAction a, bool extend) {
         case BARE_EDIT_TEXT_START: to = pos(0, 0); break;
         case BARE_EDIT_TEXT_END: to = pos(d->count - 1, d->lines[d->count - 1].len); break;
         default: break;
+        }
+        if (d->lines[to.line].hidden) {   /* the carets go over folded lines */
+            bool down = bare__pos_cmp(to, s->caret) > 0;
+            int l = bare__doc_shown(d, to.line, down && a != BARE_EDIT_TEXT_END ? 1 : -1);
+            to = l < 0 ? s->caret : pos(l, down && a != BARE_EDIT_TEXT_END ? 0 : d->lines[l].len);
         }
         s->caret = to;
         s->upstream = up;
@@ -898,6 +903,8 @@ void bare__doc_run(BareDocCmd *c, BareEditAction a, bool extend) {
         return;
     }
     bare__doc_sels_normalize(d);
+    if (d->fold_count && a != BARE_EDIT_SELECT_ALL)
+        for (int i = 0; i < d->sel_count; i++) bare__doc_reveal(d, d->sels[i].caret.line);
     if (d->version != version) c->changed = true;
     c->moved = true;
 }
@@ -954,6 +961,7 @@ void bare_doc_select(BareDoc *d, BareTextPos anchor, BareTextPos caret) {
     d->main = 0;
     put(&d->sels[0], bare__doc_clamp(d, anchor), bare__doc_clamp(d, caret));
     d->merge = false;
+    bare__doc_reveal(d, d->sels[0].caret.line);
     d->view.follow = true;
 }
 

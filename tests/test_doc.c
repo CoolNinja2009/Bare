@@ -895,6 +895,153 @@ TEST(null_text_with_explicit_length) {
     bare_doc_free(d);
 }
 
+static void doc_lines(BareDoc *d, int n) {
+    char *s = malloc((size_t)n * 12);
+    int k = 0;
+    for (int i = 0; i < n; i++) k += sprintf(s + k, i ? "\nl%d" : "l%d", i);
+    bare_doc_set_text(d, s, k);
+    free(s);
+}
+
+TEST(folds_hide_lines_and_open_for_edits_and_carets) {
+    fresh();
+    BareDoc *d = bare_doc_create();
+    doc_lines(d, 20);
+    bare_doc_select(d, P(4, 1), P(4, 1));
+    bare_doc_fold(d, 2, 5);
+    CHECK(bare_doc_folded(d, 2) == 5 && bare_doc_line_hidden(d, 3) && bare_doc_line_hidden(d, 7) && !bare_doc_line_hidden(d, 8));
+    CHECK(bare_doc_caret(d).line == 2 && bare_doc_caret(d).col == 2);   /* the caret left the hidden lines */
+    bare__doc_command(d, BARE_EDIT_DOWN, false);
+    CHECK(bare_doc_caret(d).line == 8);
+    bare__doc_command(d, BARE_EDIT_UP, false);
+    CHECK(bare_doc_caret(d).line == 2);
+    bare__doc_command(d, BARE_EDIT_LINE_END, false);
+    bare__doc_command(d, BARE_EDIT_RIGHT, false);
+    CHECK(bare_doc_caret(d).line == 8 && bare_doc_caret(d).col == 0);
+    bare__doc_command(d, BARE_EDIT_LEFT, false);
+    CHECK(bare_doc_caret(d).line == 2 && bare_doc_caret(d).col == 2);
+    bare_doc_insert(d, "x");                           /* in the head: still folded */
+    CHECK(bare_doc_folded(d, 2) == 5);
+    bare_doc_select(d, P(0, 0), P(0, 0));
+    bare_doc_insert(d, "new\n");                       /* above: the fold moves with its line */
+    CHECK(bare_doc_folded(d, 3) == 5 && bare_doc_line_hidden(d, 8) && !bare_doc_line_hidden(d, 9));
+    bare_doc_undo(d);
+    CHECK(bare_doc_folded(d, 2) == 5);
+    bare_doc_select(d, P(8, 0), P(8, 0));
+    bare__doc_command(d, BARE_EDIT_BACKSPACE, false);  /* joins with the last hidden line: it must be seen */
+    CHECK(bare_doc_folded(d, 2) == 0 && !bare_doc_line_hidden(d, 5) && bare_doc_lines(d) == 19);
+    bare_doc_undo(d);
+    CHECK(bare_doc_lines(d) == 20);
+    bare_doc_fold(d, 1, 10);                           /* one in another */
+    bare_doc_fold(d, 14, 100);                         /* cut at the end */
+    CHECK(bare_doc_folded(d, 14) == 5);
+    bare_doc_fold(d, 3, 2);
+    bare_doc_select(d, P(5, 0), P(5, 0));
+    CHECK(!bare_doc_line_hidden(d, 5) && bare_doc_folded(d, 1) == 0 && bare_doc_folded(d, 3) == 0 && bare_doc_folded(d, 14) == 5);
+    bare__doc_command(d, BARE_EDIT_TEXT_END, false);
+    CHECK(bare_doc_caret(d).line == 14);
+    bare_doc_unfold_all(d);
+    CHECK(!d->fold_count && !bare_doc_line_hidden(d, 19));
+    bare_doc_fold(d, 1, 3);
+    bare_doc_select(d, P(1, 0), P(1, 2));
+    bare_doc_insert(d, "a\nb");                        /* a new line between the head and its lines */
+    CHECK(!d->fold_count);
+    bare_doc_fold(d, 1, 3);
+    bare_doc_set_text(d, "one", -1);
+    CHECK(!d->fold_count && !bare_doc_line_hidden(d, 0));
+    bare_doc_free(d);
+}
+
+TEST(apply_changes_all_or_nothing_in_one_step) {
+    fresh();
+    BareDoc *d = doc_of("int a;\nint b;\nend");
+    bare_doc_select(d, P(1, 5), P(1, 5));
+    BareTextEdit e[] = { { P(0, 4), P(0, 5), "alpha", -1 }, { P(1, 0), P(1, 0), "x\n", -1 }, { P(1, 6), P(2, 3), NULL, 0 } };
+    CHECK(bare_doc_apply(d, e, 3));
+    int n;
+    CHECK(!strcmp(bare_doc_text(d, &n), "int alpha;\nx\nint b;"));
+    CHECK(bare_doc_caret(d).line == 2 && bare_doc_caret(d).col == 5);
+    CHECK(bare_doc_undo(d) && !strcmp(bare_doc_text(d, &n), "int a;\nint b;\nend"));
+    BareTextEdit bad[] = { { P(0, 2), P(0, 5), "", 0 }, { P(0, 4), P(0, 6), "", 0 } };
+    CHECK(!bare_doc_apply(d, bad, 2));
+    BareTextEdit past[] = { { P(0, 2), P(9, 5), "", 0 } };
+    CHECK(!bare_doc_apply(d, past, 1) && !strcmp(bare_doc_text(d, &n), "int a;\nint b;\nend"));
+    bare_doc_free(d);
+}
+
+static int keys_seen;
+static bool take_down(void *user, int k, int mods) {
+    (void)mods;
+    keys_seen++;
+    if (k == BARE_KEY_TAB) { bare_doc_insert(user, "done"); return true; }
+    return k == BARE_KEY_DOWN;
+}
+static int one_head(void *user, const BareDoc *doc, int line, int *out, int cap) {
+    (void)user; (void)doc;
+    if (line <= 3 || line > 150 || cap < 1) return 0;
+    out[0] = 3;
+    return 1;
+}
+
+TEST(folded_lines_take_no_rows_and_the_parts_for_code_draw) {
+    for (int wrap = 0; wrap < 2; wrap++) {
+        fresh();
+        BareDoc *d = bare_doc_create();
+        doc_lines(d, 200);
+        BareFold folds[2] = { { 1, 3 }, { 10, 150 } };
+        BareLineNote notes[2] = { { 0, 0, 2, { 220, 40, 40, 255 }, "wrong" }, { 5, 0, 0, { 90, 90, 90, 255 }, "who" } };
+        int pins[1] = { 6 };
+        BareEditor opt;
+        memset(&opt, 0, sizeof opt);
+        opt.wrap = wrap;
+        opt.line_numbers = opt.folding = opt.overview = true;
+        opt.folds = folds; opt.fold_count = 2;
+        opt.notes = notes; opt.note_count = 2;
+        opt.pins = pins; opt.pin_count = 1;
+        opt.key = take_down; opt.key_user = d;
+        opt.sticky = one_head;
+        for (int i = 0; i < 3; i++) frame_ed(d, opt);
+        const BareNode *n = node_of(d->view.area);
+        CHECK(n);
+        float tall = n ? n->content.y : 0;
+        CHECK(shows_text("wrong") && shows_text("who") && shows_text("l3"));
+        /* the arrow of line 2, in the right part of the gutter */
+        click(d->view.caret_rect.x - 20, 6 + 15 * 1.5f);
+        frame_ed(d, opt);
+        frame_ed(d, opt);
+        CHECK(bare_doc_folded(d, 1) == 3 && !shows_text("l3") && shows_text("l5"));
+        bare_doc_fold(d, 10, 150);
+        for (int i = 0; i < 3; i++) frame_ed(d, opt);
+        n = node_of(d->view.area);
+        CHECK(n && tall - n->content.y > 152 * 15 && tall - n->content.y < 154 * 15);
+        CHECK(shows_text("l161") && !shows_text("l20"));
+        bare_doc_unfold_all(d);
+        bare_doc_select(d, P(100, 0), P(100, 0));
+        bare_editor_center(d);
+        bare_focus(d->view.area);
+        for (int i = 0; i < 3; i++) frame_ed(d, opt);
+        CHECK(shows_text("l3") && d->view.sticky_count == 1 && d->view.sticky_lines[0] == 3);   /* the head stays at the top */
+        BareRect r;
+        CHECK(bare_editor_caret(d, &r) && r.y > 100 && r.y < 140);
+        keys_seen = 0;
+        key(BARE_KEY_DOWN, 0);                              /* the app takes it: the caret stays */
+        frame_ed(d, opt);
+        CHECK(keys_seen == 1 && bare_doc_caret(d).line == 100);
+        key(BARE_KEY_TAB, 0);
+        BareState s = frame_ed(d, opt);
+        int len;
+        CHECK(s.changed && !memcmp(bare_doc_line(d, 100, &len), "donel100", 8));
+        key(BARE_KEY_UP, 0);
+        frame_ed(d, opt);
+        CHECK(bare_doc_caret(d).line == 99);
+        click(150, 5);                                      /* the head at the top: goes there */
+        frame_ed(d, opt);
+        frame_ed(d, opt);
+        CHECK(bare_doc_caret(d).line == 3);
+        bare_doc_free(d);
+    }
+}
+
 int main(void) {
     RUN(null_text_with_explicit_length);
     RUN(lines_load_and_save_with_their_endings);
@@ -917,6 +1064,9 @@ int main(void) {
     RUN(only_the_lines_on_screen_are_declared);
     RUN(wrapped_lines_take_rows_and_down_walks_them);
     RUN(spans_get_the_line_number_and_win_over_highlight);
+    RUN(folds_hide_lines_and_open_for_edits_and_carets);
+    RUN(apply_changes_all_or_nothing_in_one_step);
+    RUN(folded_lines_take_no_rows_and_the_parts_for_code_draw);
     RUN(the_find_bar_toggles_a_finder_and_shows_its_error);
     RUN(bare_editor_open_opens_each_bar);
     RUN(the_minimap_takes_only_its_width_and_scrolls);

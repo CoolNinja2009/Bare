@@ -450,6 +450,14 @@ static void part29(void) {
 }
 
 static void part30(void) {
+    SIZE(BareTextEdit);
+    OFFSET(BareTextEdit, start);
+    OFFSET(BareTextEdit, end);
+    OFFSET(BareTextEdit, text);
+    OFFSET(BareTextEdit, len);
+}
+
+static void part31(void) {
     SIZE(BareHighlight);
     OFFSET(BareHighlight, start);
     OFFSET(BareHighlight, end);
@@ -461,7 +469,7 @@ static void part30(void) {
     OFFSET(BareHighlight, strike);
 }
 
-static void part31(void) {
+static void part32(void) {
     SIZE(BareFinder);
     OFFSET(BareFinder, user);
     OFFSET(BareFinder, prepare);
@@ -470,14 +478,29 @@ static void part31(void) {
     OFFSET(BareFinder, failed);
 }
 
-static void part32(void) {
+static void part33(void) {
     SIZE(BareLineMark);
     OFFSET(BareLineMark, line);
     OFFSET(BareLineMark, count);
     OFFSET(BareLineMark, color);
 }
 
-static void part33(void) {
+static void part34(void) {
+    SIZE(BareFold);
+    OFFSET(BareFold, line);
+    OFFSET(BareFold, count);
+}
+
+static void part35(void) {
+    SIZE(BareLineNote);
+    OFFSET(BareLineNote, line);
+    OFFSET(BareLineNote, start);
+    OFFSET(BareLineNote, end);
+    OFFSET(BareLineNote, color);
+    OFFSET(BareLineNote, text);
+}
+
+static void part36(void) {
     SIZE(BareEditor);
     OFFSET(BareEditor, id);
     OFFSET(BareEditor, style);
@@ -510,6 +533,19 @@ static void part33(void) {
     OFFSET(BareEditor, mark_count);
     OFFSET(BareEditor, mark_lane);
     OFFSET(BareEditor, overview);
+    OFFSET(BareEditor, folding);
+    OFFSET(BareEditor, folds);
+    OFFSET(BareEditor, fold_count);
+    OFFSET(BareEditor, notes);
+    OFFSET(BareEditor, note_count);
+    OFFSET(BareEditor, pins);
+    OFFSET(BareEditor, pin_count);
+    OFFSET(BareEditor, pin_color);
+    OFFSET(BareEditor, key);
+    OFFSET(BareEditor, key_user);
+    OFFSET(BareEditor, sticky);
+    OFFSET(BareEditor, sticky_user);
+    OFFSET(BareEditor, sticky_color);
     OFFSET(BareEditor, label);
     OFFSET(BareEditor, color);
     OFFSET(BareEditor, caret);
@@ -517,7 +553,7 @@ static void part33(void) {
     OFFSET(BareEditor, id_);
 }
 
-static void part34(void) {
+static void part37(void) {
     SIZE(BareTheme);
     OFFSET(BareTheme, background);
     OFFSET(BareTheme, surface);
@@ -538,7 +574,7 @@ static void part34(void) {
     OFFSET(BareTheme, caption);
 }
 
-static void part35(void) {
+static void part38(void) {
     SIZE(BareWindowOptions);
     OFFSET(BareWindowOptions, width);
     OFFSET(BareWindowOptions, height);
@@ -567,7 +603,7 @@ static void part35(void) {
     OFFSET(BareWindowOptions, prepared);
 }
 
-static void part36(void) {
+static void part39(void) {
     SIZE(BareBlurBox);
     OFFSET(BareBlurBox, rect);
     OFFSET(BareBlurBox, radius);
@@ -575,7 +611,7 @@ static void part36(void) {
     OFFSET(BareBlurBox, id);
 }
 
-static void part37(void) {
+static void part40(void) {
     SIZE(BareMonitor);
     OFFSET(BareMonitor, id);
     OFFSET(BareMonitor, area);
@@ -585,13 +621,13 @@ static void part37(void) {
     OFFSET(BareMonitor, primary);
 }
 
-static void part38(void) {
+static void part41(void) {
     SIZE(BareVideoOptions);
     OFFSET(BareVideoOptions, width);
     OFFSET(BareVideoOptions, height);
 }
 
-static void part39(void) {
+static void part42(void) {
     SIZE(BareVideoInfo);
     OFFSET(BareVideoInfo, ready);
     OFFSET(BareVideoInfo, failed);
@@ -601,13 +637,13 @@ static void part39(void) {
     OFFSET(BareVideoInfo, fps);
 }
 
-static void part40(void) {
+static void part43(void) {
     VALUE("BARE_COLUMN", BARE_COLUMN);
     VALUE("BARE_ROW", BARE_ROW);
     VALUE("BARE_STACK", BARE_STACK);
 }
 
-static void part41(void) {
+static void part44(void) {
     VALUE("BARE_ALIGN_DEFAULT", BARE_ALIGN_DEFAULT);
     VALUE("BARE_START", BARE_START);
     VALUE("BARE_CENTER", BARE_CENTER);
@@ -618,12 +654,12 @@ static void part41(void) {
     VALUE("BARE_SPACE_EVENLY", BARE_SPACE_EVENLY);
 }
 
-static void part42(void) {
+static void part45(void) {
     VALUE("BARE_POSITION_FLOW", BARE_POSITION_FLOW);
     VALUE("BARE_ABSOLUTE", BARE_ABSOLUTE);
 }
 
-static void part43(void) {
+static void part46(void) {
     VALUE("BARE_TOP_LEFT", BARE_TOP_LEFT);
     VALUE("BARE_TOP", BARE_TOP);
     VALUE("BARE_TOP_RIGHT", BARE_TOP_RIGHT);
@@ -635,19 +671,19 @@ static void part43(void) {
     VALUE("BARE_BOTTOM_RIGHT", BARE_BOTTOM_RIGHT);
 }
 
-static void part44(void) {
+static void part47(void) {
     VALUE("BARE_SCROLL_NONE", BARE_SCROLL_NONE);
     VALUE("BARE_SCROLL_X", BARE_SCROLL_X);
     VALUE("BARE_SCROLL_Y", BARE_SCROLL_Y);
     VALUE("BARE_SCROLL_BOTH", BARE_SCROLL_BOTH);
 }
 
-static void part45(void) {
+static void part48(void) {
     VALUE("BARE_FIT_STRETCH", BARE_FIT_STRETCH);
     VALUE("BARE_FIT_COVER", BARE_FIT_COVER);
 }
 
-static void part46(void) {
+static void part49(void) {
     VALUE("BARE_CURSOR_DEFAULT", BARE_CURSOR_DEFAULT);
     VALUE("BARE_CURSOR_HAND", BARE_CURSOR_HAND);
     VALUE("BARE_CURSOR_TEXT", BARE_CURSOR_TEXT);
@@ -661,7 +697,7 @@ static void part46(void) {
     VALUE("BARE_CURSOR_RESIZE_NESW", BARE_CURSOR_RESIZE_NESW);
 }
 
-static void part47(void) {
+static void part50(void) {
     VALUE("BARE_ROLE_NONE", BARE_ROLE_NONE);
     VALUE("BARE_ROLE_BUTTON", BARE_ROLE_BUTTON);
     VALUE("BARE_ROLE_SPLIT_BUTTON", BARE_ROLE_SPLIT_BUTTON);
@@ -698,26 +734,26 @@ static void part47(void) {
     VALUE("BARE_ROLE_COUNT", BARE_ROLE_COUNT);
 }
 
-static void part48(void) {
+static void part51(void) {
     VALUE("BARE_EXPAND_NONE", BARE_EXPAND_NONE);
     VALUE("BARE_COLLAPSED", BARE_COLLAPSED);
     VALUE("BARE_EXPANDED", BARE_EXPANDED);
 }
 
-static void part49(void) {
+static void part52(void) {
     VALUE("BARE_ANIM_NONE", BARE_ANIM_NONE);
     VALUE("BARE_ANIM_EASE", BARE_ANIM_EASE);
     VALUE("BARE_ANIM_SPRING", BARE_ANIM_SPRING);
 }
 
-static void part50(void) {
+static void part53(void) {
     VALUE("BARE_REGULAR", BARE_REGULAR);
     VALUE("BARE_MEDIUM", BARE_MEDIUM);
     VALUE("BARE_SEMIBOLD", BARE_SEMIBOLD);
     VALUE("BARE_BOLD", BARE_BOLD);
 }
 
-static void part51(void) {
+static void part54(void) {
     VALUE("BARE_RGBA8", BARE_RGBA8);
     VALUE("BARE_RGBA16F", BARE_RGBA16F);
     VALUE("BARE_RG16F", BARE_RG16F);
@@ -726,14 +762,14 @@ static void part51(void) {
     VALUE("BARE_DEPTH", BARE_DEPTH);
 }
 
-static void part52(void) {
+static void part55(void) {
     VALUE("BARE_BLEND_NONE", BARE_BLEND_NONE);
     VALUE("BARE_BLEND_ADD", BARE_BLEND_ADD);
     VALUE("BARE_BLEND_OVER", BARE_BLEND_OVER);
     VALUE("BARE_BLEND_ALPHA", BARE_BLEND_ALPHA);
 }
 
-static void part53(void) {
+static void part56(void) {
     VALUE("BARE_DEPTH_LESS", BARE_DEPTH_LESS);
     VALUE("BARE_DEPTH_LESS_EQUAL", BARE_DEPTH_LESS_EQUAL);
     VALUE("BARE_DEPTH_GREATER", BARE_DEPTH_GREATER);
@@ -742,7 +778,7 @@ static void part53(void) {
     VALUE("BARE_DEPTH_ALWAYS", BARE_DEPTH_ALWAYS);
 }
 
-static void part54(void) {
+static void part57(void) {
     VALUE("BARE_DENOISE_RESULT", BARE_DENOISE_RESULT);
     VALUE("BARE_DENOISE_NOISY", BARE_DENOISE_NOISY);
     VALUE("BARE_DENOISE_HISTORY", BARE_DENOISE_HISTORY);
@@ -752,13 +788,13 @@ static void part54(void) {
     VALUE("BARE_DENOISE_SPECULAR", BARE_DENOISE_SPECULAR);
 }
 
-static void part55(void) {
+static void part58(void) {
     VALUE("BARE_TRANSFORM_NONE", BARE_TRANSFORM_NONE);
     VALUE("BARE_UPPERCASE", BARE_UPPERCASE);
     VALUE("BARE_LOWERCASE", BARE_LOWERCASE);
 }
 
-static void part56(void) {
+static void part59(void) {
     VALUE("BARE_GLASS_CLEAR", BARE_GLASS_CLEAR);
     VALUE("BARE_GLASS_FROST", BARE_GLASS_FROST);
     VALUE("BARE_GLASS_LENS", BARE_GLASS_LENS);
@@ -766,7 +802,7 @@ static void part56(void) {
     VALUE("BARE_GLASS_DROP", BARE_GLASS_DROP);
 }
 
-static void part57(void) {
+static void part60(void) {
     VALUE("BARE_EDIT_NONE", BARE_EDIT_NONE);
     VALUE("BARE_EDIT_LEFT", BARE_EDIT_LEFT);
     VALUE("BARE_EDIT_RIGHT", BARE_EDIT_RIGHT);
@@ -819,7 +855,7 @@ static void part57(void) {
     VALUE("BARE_EDIT_ACTION_COUNT_", BARE_EDIT_ACTION_COUNT_);
 }
 
-static void part58(void) {
+static void part61(void) {
     VALUE("BARE_MOD_SHIFT", BARE_MOD_SHIFT);
     VALUE("BARE_MOD_CTRL", BARE_MOD_CTRL);
     VALUE("BARE_MOD_ALT", BARE_MOD_ALT);
@@ -827,33 +863,33 @@ static void part58(void) {
     VALUE("BARE_MOD_SHORTCUT", BARE_MOD_SHORTCUT);
 }
 
-static void part59(void) {
+static void part62(void) {
     VALUE("BARE_FIND_CASE", BARE_FIND_CASE);
     VALUE("BARE_FIND_WORD", BARE_FIND_WORD);
     VALUE("BARE_FIND_REGEX", BARE_FIND_REGEX);
     VALUE("BARE_FIND_REPLACING", BARE_FIND_REPLACING);
 }
 
-static void part60(void) {
+static void part63(void) {
     VALUE("BARE_EDITOR_BAR_NONE", BARE_EDITOR_BAR_NONE);
     VALUE("BARE_EDITOR_BAR_FIND", BARE_EDITOR_BAR_FIND);
     VALUE("BARE_EDITOR_BAR_REPLACE", BARE_EDITOR_BAR_REPLACE);
     VALUE("BARE_EDITOR_BAR_GOTO", BARE_EDITOR_BAR_GOTO);
 }
 
-static void part61(void) {
+static void part64(void) {
     VALUE("BARE_BACKDROP_RESTING", BARE_BACKDROP_RESTING);
     VALUE("BARE_BACKDROP_LIVE", BARE_BACKDROP_LIVE);
     VALUE("BARE_BACKDROP_OFF", BARE_BACKDROP_OFF);
 }
 
-static void part62(void) {
+static void part65(void) {
     VALUE("BARE_FILE_OPEN", BARE_FILE_OPEN);
     VALUE("BARE_FILE_SAVE", BARE_FILE_SAVE);
     VALUE("BARE_FILE_FOLDER", BARE_FILE_FOLDER);
 }
 
-static void part63(void) {
+static void part66(void) {
     VALUE("BARE_KEY_NONE", BARE_KEY_NONE);
     VALUE("BARE_KEY_ESCAPE", BARE_KEY_ESCAPE);
     VALUE("BARE_KEY_ENTER", BARE_KEY_ENTER);
@@ -937,7 +973,7 @@ static void part63(void) {
     VALUE("BARE_KEY_SHORTCUT", BARE_KEY_SHORTCUT);
 }
 
-static void part64(void) {
+static void part67(void) {
     BareColor c = BARE_WHITE;
     VALUE("BARE_WHITE.r", c.r);
     VALUE("BARE_WHITE.g", c.g);
@@ -945,7 +981,7 @@ static void part64(void) {
     VALUE("BARE_WHITE.a", c.a);
 }
 
-static void part65(void) {
+static void part68(void) {
     BareColor c = BARE_BLACK;
     VALUE("BARE_BLACK.r", c.r);
     VALUE("BARE_BLACK.g", c.g);
@@ -953,7 +989,7 @@ static void part65(void) {
     VALUE("BARE_BLACK.a", c.a);
 }
 
-static void part66(void) {
+static void part69(void) {
     BareColor c = BARE_CLEAR;
     VALUE("BARE_CLEAR.r", c.r);
     VALUE("BARE_CLEAR.g", c.g);
@@ -961,19 +997,19 @@ static void part66(void) {
     VALUE("BARE_CLEAR.a", c.a);
 }
 
-static void part67(void) {
+static void part70(void) {
     VALUE("BARE_ZERO", BARE_ZERO);
 }
 
-static void part68(void) {
+static void part71(void) {
     VALUE("BARE_FIT", BARE_FIT);
 }
 
-static void part69(void) {
+static void part72(void) {
     VALUE("BARE_GROW", BARE_GROW);
 }
 
-static void part70(void) {
+static void part73(void) {
     BareShadow c = BARE_SHADOW_SOFT;
     VALUE("BARE_SHADOW_SOFT.x", c.x);
     VALUE("BARE_SHADOW_SOFT.y", c.y);
@@ -985,7 +1021,7 @@ static void part70(void) {
     VALUE("BARE_SHADOW_SOFT.color.a", c.color.a);
 }
 
-static void part71(void) {
+static void part74(void) {
     BareShadow c = BARE_SHADOW_SMALL;
     VALUE("BARE_SHADOW_SMALL.x", c.x);
     VALUE("BARE_SHADOW_SMALL.y", c.y);
@@ -997,7 +1033,7 @@ static void part71(void) {
     VALUE("BARE_SHADOW_SMALL.color.a", c.color.a);
 }
 
-static void part72(void) {
+static void part75(void) {
     BareShadow c = BARE_SHADOW_LARGE;
     VALUE("BARE_SHADOW_LARGE.x", c.x);
     VALUE("BARE_SHADOW_LARGE.y", c.y);
@@ -1009,7 +1045,7 @@ static void part72(void) {
     VALUE("BARE_SHADOW_LARGE.color.a", c.color.a);
 }
 
-static void part73(void) {
+static void part76(void) {
     BareGlass c = BARE_GLASS;
     VALUE("BARE_GLASS.refraction", c.refraction);
     VALUE("BARE_GLASS.depth", c.depth);
@@ -1033,7 +1069,7 @@ static void part73(void) {
     VALUE("BARE_GLASS.liquid.a", c.liquid.a);
 }
 
-static void part74(void) {
+static void part77(void) {
     BareGlass c = BARE_GLASS_FROSTED;
     VALUE("BARE_GLASS_FROSTED.refraction", c.refraction);
     VALUE("BARE_GLASS_FROSTED.depth", c.depth);
@@ -1057,7 +1093,7 @@ static void part74(void) {
     VALUE("BARE_GLASS_FROSTED.liquid.a", c.liquid.a);
 }
 
-static void part75(void) {
+static void part78(void) {
     float c[] = { BARE_LINEAR };
     VALUE("BARE_LINEAR[0]", c[0]);
     VALUE("BARE_LINEAR[1]", c[1]);
@@ -1065,7 +1101,7 @@ static void part75(void) {
     VALUE("BARE_LINEAR[3]", c[3]);
 }
 
-static void part76(void) {
+static void part79(void) {
     float c[] = { BARE_EASE_IN };
     VALUE("BARE_EASE_IN[0]", c[0]);
     VALUE("BARE_EASE_IN[1]", c[1]);
@@ -1073,7 +1109,7 @@ static void part76(void) {
     VALUE("BARE_EASE_IN[3]", c[3]);
 }
 
-static void part77(void) {
+static void part80(void) {
     float c[] = { BARE_EASE_OUT };
     VALUE("BARE_EASE_OUT[0]", c[0]);
     VALUE("BARE_EASE_OUT[1]", c[1]);
@@ -1081,7 +1117,7 @@ static void part77(void) {
     VALUE("BARE_EASE_OUT[3]", c[3]);
 }
 
-static void part78(void) {
+static void part81(void) {
     float c[] = { BARE_EASE_IN_OUT };
     VALUE("BARE_EASE_IN_OUT[0]", c[0]);
     VALUE("BARE_EASE_IN_OUT[1]", c[1]);
@@ -1089,7 +1125,7 @@ static void part78(void) {
     VALUE("BARE_EASE_IN_OUT[3]", c[3]);
 }
 
-static void part79(void) {
+static void part82(void) {
     BareAnim c = BARE_INSTANT;
     VALUE("BARE_INSTANT.kind", c.kind);
     VALUE("BARE_INSTANT.duration", c.duration);
@@ -1101,7 +1137,7 @@ static void part79(void) {
     VALUE("BARE_INSTANT.damping", c.damping);
 }
 
-static void part80(void) {
+static void part83(void) {
     BareAnim c = BARE_SPRING_SMOOTH;
     VALUE("BARE_SPRING_SMOOTH.kind", c.kind);
     VALUE("BARE_SPRING_SMOOTH.duration", c.duration);
@@ -1113,7 +1149,7 @@ static void part80(void) {
     VALUE("BARE_SPRING_SMOOTH.damping", c.damping);
 }
 
-static void part81(void) {
+static void part84(void) {
     BareAnim c = BARE_SPRING_SNAPPY;
     VALUE("BARE_SPRING_SNAPPY.kind", c.kind);
     VALUE("BARE_SPRING_SNAPPY.duration", c.duration);
@@ -1125,7 +1161,7 @@ static void part81(void) {
     VALUE("BARE_SPRING_SNAPPY.damping", c.damping);
 }
 
-static void part82(void) {
+static void part85(void) {
     BareAnim c = BARE_SPRING_BOUNCY;
     VALUE("BARE_SPRING_BOUNCY.kind", c.kind);
     VALUE("BARE_SPRING_BOUNCY.duration", c.duration);
@@ -1137,23 +1173,23 @@ static void part82(void) {
     VALUE("BARE_SPRING_BOUNCY.damping", c.damping);
 }
 
-static void part83(void) {
+static void part86(void) {
     VALUE("BARE_MONO", BARE_MONO);
 }
 
-static void part84(void) {
+static void part87(void) {
     VALUE("BARE_SANS", BARE_SANS);
 }
 
-static void part85(void) {
+static void part88(void) {
     VALUE("BARE_MAX_INPUTS", BARE_MAX_INPUTS);
 }
 
-static void part86(void) {
+static void part89(void) {
     VALUE("BARE_MAX_TARGETS", BARE_MAX_TARGETS);
 }
 
-static void part87(void) {
+static void part90(void) {
     VALUE("BARE_MAX_STORAGE", BARE_MAX_STORAGE);
 }
 
@@ -1246,5 +1282,8 @@ int main(void) {
     part85();
     part86();
     part87();
+    part88();
+    part89();
+    part90();
     return 0;
 }

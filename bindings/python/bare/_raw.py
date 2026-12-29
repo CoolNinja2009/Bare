@@ -100,6 +100,9 @@ class BareTextPos(Structure):
 class BareDocChange(Structure):
     pass
 
+class BareTextEdit(Structure):
+    pass
+
 class BareHighlight(Structure):
     pass
 
@@ -107,6 +110,12 @@ class BareFinder(Structure):
     pass
 
 class BareLineMark(Structure):
+    pass
+
+class BareFold(Structure):
+    pass
+
+class BareLineNote(Structure):
     pass
 
 class BareEditor(Structure):
@@ -142,6 +151,8 @@ BareFinder_prepare = CFUNCTYPE(c_void_p, c_void_p, c_char_p, c_int)
 BareFinder_match = CFUNCTYPE(c_bool, c_void_p, POINTER(c_char), c_int, c_int, POINTER(c_int), POINTER(c_int))
 BareFinder_replace = CFUNCTYPE(c_int, c_void_p, POINTER(c_char), c_int, c_int, c_int, c_char_p, POINTER(c_char), c_int)
 BareFinder_failed = CFUNCTYPE(c_void_p, c_void_p)
+BareEditorKey = CFUNCTYPE(c_bool, c_void_p, c_int, c_int)
+BareStickyLines = CFUNCTYPE(c_int, c_void_p, POINTER(BareDoc), c_int, POINTER(c_int), c_int)
 BareFrameFn = CFUNCTYPE(None, c_void_p, c_void_p, c_int, c_int, c_int, c_bool)
 bare_run_frame = CFUNCTYPE(None, c_void_p)
 bare_frame_inside_frame = CFUNCTYPE(None, c_void_p)
@@ -555,6 +566,13 @@ BareDocChange._fields_ = [
     ("reset", c_bool),
 ]
 
+BareTextEdit._fields_ = [
+    ("start", BareTextPos),
+    ("end", BareTextPos),
+    ("text", c_char_p),
+    ("len", c_int),
+]
+
 BareHighlight._fields_ = [
     ("start", c_int),
     ("end", c_int),
@@ -578,6 +596,19 @@ BareLineMark._fields_ = [
     ("line", c_int),
     ("count", c_int),
     ("color", BareColor),
+]
+
+BareFold._fields_ = [
+    ("line", c_int),
+    ("count", c_int),
+]
+
+BareLineNote._fields_ = [
+    ("line", c_int),
+    ("start", c_int),
+    ("end", c_int),
+    ("color", BareColor),
+    ("text", c_char_p),
 ]
 
 BareEditor._fields_ = [
@@ -612,6 +643,19 @@ BareEditor._fields_ = [
     ("mark_count", c_int),
     ("mark_lane", c_bool),
     ("overview", c_bool),
+    ("folding", c_bool),
+    ("folds", POINTER(BareFold)),
+    ("fold_count", c_int),
+    ("notes", POINTER(BareLineNote)),
+    ("note_count", c_int),
+    ("pins", POINTER(c_int)),
+    ("pin_count", c_int),
+    ("pin_color", BareColor),
+    ("key", BareEditorKey),
+    ("key_user", c_void_p),
+    ("sticky", BareStickyLines),
+    ("sticky_user", c_void_p),
+    ("sticky_color", BareColor),
     ("label", c_char_p),
     ("color", BareColor),
     ("caret", BareColor),
@@ -1349,10 +1393,18 @@ FUNCTIONS = {
     "bare_doc_caret": (BareTextPos, (POINTER(BareDoc),)),
     "bare_doc_selections": (c_int, (POINTER(BareDoc),)),
     "bare_doc_selected": (POINTER(c_char), (POINTER(BareDoc), POINTER(c_int),)),
+    "bare_doc_apply": (c_bool, (POINTER(BareDoc), POINTER(BareTextEdit), c_int,)),
+    "bare_doc_fold": (None, (POINTER(BareDoc), c_int, c_int,)),
+    "bare_doc_folded": (c_int, (POINTER(BareDoc), c_int,)),
+    "bare_doc_unfold_all": (None, (POINTER(BareDoc),)),
+    "bare_doc_line_hidden": (c_bool, (POINTER(BareDoc), c_int,)),
     "bare_doc_undo": (c_bool, (POINTER(BareDoc),)),
     "bare_doc_redo": (c_bool, (POINTER(BareDoc),)),
     "bare_doc_find": (c_bool, (POINTER(BareDoc), c_char_p, c_int, BareTextPos, POINTER(BareTextPos), POINTER(BareTextPos),)),
     "bare_editor_open": (None, (POINTER(BareDoc), c_int,)),
+    "bare_editor_caret": (c_bool, (POINTER(BareDoc), POINTER(BareRect),)),
+    "bare_editor_hover": (c_bool, (POINTER(BareDoc), POINTER(BareTextPos), POINTER(BareRect),)),
+    "bare_editor_center": (None, (POINTER(BareDoc),)),
     "bare_editor_focused": (c_bool, (POINTER(BareDoc),)),
     "bare_theme": (POINTER(BareTheme), ()),
     "bare_set_theme": (None, (POINTER(BareTheme),)),
