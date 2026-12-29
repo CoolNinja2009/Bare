@@ -119,6 +119,7 @@ Each one is complete and tested. Copy the whole program, then change it. The sec
 /* form.c */
 #include "bare.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int main(void) {
