@@ -35,14 +35,32 @@ static struct {
 
 static bool is_digit(char c) { return c >= '0' && c <= '9'; }
 
+/* The start of a number: its first digit, or a minus before it that joins no two things, as the ones of 2026-12-29 do. */
+static bool starts_number(const char *s, const char *at) {
+    if (*at != '-') return is_digit(*at);
+    char before = at > s ? at[-1] : ' ';
+    return is_digit(at[1]) && !is_digit(before) && !(before >= 'a' && before <= 'z') && !(before >= 'A' && before <= 'Z') && (unsigned char)before < 0x80;
+}
+
+static const char *after_number(const char *at) {
+    if (*at == '-') at++;
+    while (is_digit(*at)) at++;
+    return at;
+}
+
 bool bare__same_but_digits(const char *a, const char *b) {
     while (*a || *b) {
-        if (is_digit(*a) && is_digit(*b)) {
-            while (is_digit(*a)) a++;
-            while (is_digit(*b)) b++;
-        } else if (*a++ != *b++) {
-            return false;
-        }
+        if (is_digit(*a) && is_digit(*b)) a = after_number(a), b = after_number(b);
+        else if (*a++ != *b++) return false;
+    }
+    return true;
+}
+
+bool bare__same_but_numbers(const char *a, const char *b) {
+    const char *from_a = a, *from_b = b;
+    while (*a || *b) {
+        if (starts_number(from_a, a) && starts_number(from_b, b)) a = after_number(a), b = after_number(b);
+        else if (*a++ != *b++) return false;
     }
     return true;
 }
@@ -60,11 +78,13 @@ void bare__numbers_begin(const BareCommand *c) {
     for (int i = 0; i < n.count; i++) n.text[i].changed = n.text[i].unasked = 0, n.text[i].least = n.text[i].most = 0;
 }
 
-/* All digits as one number: 0:09 and 0:10 are one step apart. */
+/* All digits as one number: 0:09 and 0:10 are one step apart. Its sign is that of the first. */
 static double number_of(const char *s) {
+    const char *first = s;
+    while (*first && !starts_number(s, first)) first++;
     double v = 0;
-    for (; *s; s++) if (is_digit(*s)) v = v * 10 + (*s - '0');
-    return v;
+    for (const char *c = first; *c; c++) if (is_digit(*c)) v = v * 10 + (*c - '0');
+    return *first == '-' ? -v : v;
 }
 
 static void see(void *window, const BareSeen *s) {
@@ -76,7 +96,7 @@ static void see(void *window, const BareSeen *s) {
         if (n.count == TEXTS) return;
         *t = (Text){ .window = window, .id = s->id };
         n.count++;
-    } else if (strcmp(t->name, name) && bare__same_but_digits(t->name, name)) {
+    } else if (strcmp(t->name, name) && bare__same_but_numbers(t->name, name)) {
         double step = number_of(name) - number_of(t->name);
         t->changed++;
         if (!n.real) t->moved++, t->by = step;
@@ -94,7 +114,7 @@ static void see(void *window, const BareSeen *s) {
 static bool is_asked(const BareScript *s, int from, const char *name) {
     for (int i = from; i < s->count; i++) {
         const BareTarget *t = &s->at[i].target;
-        if (s->at[i].kind == BARE_CMD_EXPECT && t->role == BARE_ROLE_TEXT && t->has_name && bare__same_but_digits(t->name, name)) return true;
+        if (s->at[i].kind == BARE_CMD_EXPECT && t->role == BARE_ROLE_TEXT && t->has_name && bare__same_but_numbers(t->name, name)) return true;
     }
     return false;
 }
@@ -131,24 +151,33 @@ void bare__numbers_drew(double wait, double passed, bool input) {
     n.unasked = !input && (wait < 0 || passed < wait - 1e-6);   /* or before the time that the app asked for */
 }
 
-/* What was clicked once is counted in every frame: also in those that nobody but the test wanted, and when the app has long come to rest.
+/* What was clicked once is counted in every frame: also in those that nobody but the test wanted, and when the app has long come to rest. Or
+ * it was so from the start, before the script did anything.
  * A clock does that too, but goes by the time, and in an app that wakes itself it may be anything. */
 static bool ran_away(const Text *t) {
-    if (!n.word[0] || n.woke || t->early || t->unasked < 2) return false;
+    if (n.woke || t->unasked < 2 || (n.acted ? !n.word[0] || t->early : !t->early || t->changed < 3)) return false;
     bool by_time = (t->least > 0) == (t->most > 0) && fabs(t->most) >= JUMP * fabs(t->least);
     return !by_time;
 }
 
-const char *bare__numbers_hint(void *window, const BareSeen *s, bool slept) {
+const char *bare__numbers_ran_away(void *window, const BareSeen *s) {
     static char line[BARE_SEEN_LINE + 300], name[BARE_SEEN_LINE];
     const Text *t = n.text, *end = n.text + n.count;
     while (t < end && (t->window != window || t->id != s->id)) t++;
-    if (t < end && ran_away(t)) {
-        bare__quote(s->name, name, sizeof name);
+    if (t == end || !ran_away(t)) return NULL;
+    bare__quote(s->name, name, sizeof name);
+    if (n.acted)
         snprintf(line, sizeof line, "%s changed in %d frames after one %s: what happens once belongs in the if (...clicked), not in the loop", name,
                  t->changed, n.word);
-        return line;
-    }
+    else
+        snprintf(line, sizeof line, "%s changed in %d frames without any input: what is counted in the loop is counted again in every frame, so give "
+                 "it its first value inside the loop, before the counting, as in count = 0;", name, t->changed);
+    return line;
+}
+
+const char *bare__numbers_hint(void *window, const BareSeen *s, bool slept) {
+    const Text *t = n.text, *end = n.text + n.count;
+    while (t < end && (t->window != window || t->id != s->id)) t++;
     if (slept)
         return "only the numbers differ. The number may be worked out wrong; if time should change it, call bare_every(1) in each frame, as the "
                "app slept while this waited";

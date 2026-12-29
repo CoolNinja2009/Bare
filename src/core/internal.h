@@ -289,6 +289,7 @@ typedef struct BareElem {
      * reader's tree has what was pushed, and the rest with the next frame. */
     uint8_t     late;               /* BARE__LATE_*: which of these are set */
     bool        late_checked;
+    bool        no_label;           /* a bare_input without .label */
     float       late_now;
     const char *late_value;
     const char *whole;              /* an editor's text: all of it, where a screen reader gets a line (bare__inspect_whole) */
@@ -597,6 +598,7 @@ struct BareContext {
     uint8_t       watch;
     bool          app_waits;         /* bare_wake_in or bare_every asked for a frame, for `bare test`, which sets it back */
     bool          saw_key_down;      /* bare_key_down said true; for `bare test`, which sets it back */
+    BareId        saw_submit;        /* the last bare_input that said .submitted; for `bare test`, which sets it back */
     uint8_t       focus_how;         /* 1 = mouse, 2 = keyboard (Tab), 3 = bare_focus */
     bool          focus_declared;    /* the focused element was declared this frame */
     BareKeyEv    *in;      int in_count, in_cap;       /* the keyboard queue */

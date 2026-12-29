@@ -188,6 +188,7 @@ if(BARE_BACKEND STREQUAL "SDL3")
                 src/test/expect.c
                 src/test/read.c
                 src/test/suggest.c
+                src/test/why.c
                 src/test/words.c)
         else()
             target_compile_definitions(${name} PRIVATE BARE_NOT_TESTABLE)

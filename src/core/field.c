@@ -281,6 +281,7 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
     bool disabled = fe->disabled;
     fe->focus = disabled ? 0 : kind;
     fe->a11y_password = in->password;
+    fe->no_label = !in->label || !*in->label;
     if (focused) ctx->focus_kind = kind;
     fe->no_bars = !in->multiline;
     fe->scroll_pad = in->multiline ? 0.0f : 2.0f;   /* room for the caret after the last character */
@@ -390,6 +391,7 @@ BareState bare_input_(char *buf, int cap, const BareInput *in, const char *file,
     s.focused = now_focused;
     s.changed = e.changed;
     s.submitted = e.submitted;
+    if (e.submitted) ctx->saw_submit = id;
     return s;
 }
 

@@ -137,11 +137,28 @@ edge. Make the window larger. The number is the least that everything there now 
 be more than 1600 x 900, or the script or `--size` gave the window its size, the hint is to let a box around it scroll:
 `.scroll = BARE_SCROLL_Y`. It needs a `.height` for that, as `.height = BARE_GROW`. In nested boxes only the one that the hint names helps.
 
+`hint     it was there until click button "Delete"`: what the check looks for left then. Either that command shouldn't take it away, or
+something should have brought it back. `it was there in the first frame, and gone in the next one, without any input`: the app changes
+something by itself in every frame, such as `question++` in the loop.
+
+`hint     it stands in two texts: "Milk:" and "0"`: a check is for one text, and a screen reader says one line in one piece too. With
+`the only difference: the app's text has "$" before "0"` the text is there but for that sign. Change the app or the script, whichever is wrong.
+
+`hint     slider "Volume" was moved to 50, and then the app itself set its variable to 0`: something in the loop, such as `if (mute) volume = 0;`,
+runs in every frame and undoes what the user does. It belongs in the `if` of what it follows from: `if (bare_button("Mute").clicked) volume = 0;`.
+
+`hint     edit "Celsius" took Enter (.submitted was true), and no text on the screen changed`: nothing in the app reads the `.submitted` of
+that field, or what it does shows nowhere. `if (bare_button("Convert").clicked || in.submitted)` lets both do the same.
+
+`hint     a text beside a field doesn't name it`: `edit "Celsius"` is found by the field's `.label`, or by its `.placeholder` without one.
+
 `hint     only the numbers differ`: a wrong sum looks like this, and so does a clock that stands still. Look at how the number is
 worked out first. If time should change it, call `bare_every(1)` in each frame.
 
 `hint     "Score: 19 of 3" changed in 5 frames after one click`: the loop runs for every frame, so a `score++` in it counts them.
 What happens once belongs in `if (bare_button("Paris").clicked) { ... }`.
+`"35 of 5" changed in 6 frames without any input` is the same from the start: a count that is made anew in every frame starts with
+`count = 0;` inside the loop.
 
 `hint     only the numbers differ, and frames came`: the app draws, but the number stays. Look at how it is worked out first. If it is a
 clock: `time()` and `clock()` go by the real time, and in a test 5 seconds pass in a moment, so use `bare_time()`.

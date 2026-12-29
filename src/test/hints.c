@@ -4,6 +4,7 @@
 #include "run.h"
 #include "read.h"
 #include "sight.h"
+#include "why.h"
 #include "../backend/headless/headless.h"
 #include "../core/internal.h"
 #include <stdio.h>
@@ -180,10 +181,23 @@ static bool tell_target(const BareCommand *c) {
     return false;
 }
 
+/* What the test saw for itself, the surest first. NULL: nothing that explains it. */
+static const char *surest(const BareCommand *c) {
+    const char *(*const why[])(const BareCommand *) = { bare__why_undone, bare__why_ran_away, bare__why_almost, bare__why_left, bare__why_enter, bare__why_label };
+    const char *said = wants(c) ? bare__flash_hint(&c->target) : NULL;
+    if (!said && c->kind == BARE_CMD_DRAG_TO) said = bare__flash_hint(&c->to);
+    for (int i = 0; i < (int)(sizeof why / sizeof *why) && !said; i++) {
+        if (why[i] == bare__why_enter && h.swallowed) continue;   /* the hint about the key says which call was the wrong one */
+        said = why[i](c);
+    }
+    return said;
+}
+
+bool bare__hints_sure(const BareCommand *c) { return surest(c) != NULL; }
+
 void bare__hints_tell(const BareCommand *c) {
-    const char *flash = wants(c) ? bare__flash_hint(&c->target) : NULL;
-    if (!flash && c->kind == BARE_CMD_DRAG_TO) flash = bare__flash_hint(&c->to);
-    if (flash) { bare__test_line("  hint     %s", flash); return; }
+    const char *said = surest(c);
+    if (said) { bare__test_line("  hint     %s", said); return; }
     if (tell_outgrown(c)) return;
     bool told = tell_target(c);
     for (int i = 0; !told && i < h.count && i < USED; i++) told = tell_cramped(h.used[i].window, h.used[i].id);
