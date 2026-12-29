@@ -417,14 +417,17 @@ BareImage bare_image_load(const char *path);                      /* PNG, JPEG, 
 BareImage bare_image_from_pixels(int width, int height, const void *rgba8);  /* pixels are copied */
 /* Text into memory, as canvas 2D's fillText (for atlases and canvases): one line
  * of `text` in `font` at `size` pixels as an 8-bit coverage mask, *width x
- * *height bytes, malloc'd (free() it); NULL when nothing is visible. *x, *y:
+ * *height bytes, for bare_free; NULL when nothing is visible. *x, *y:
  * the mask's top-left corner from the pen on the baseline (y down); *advance:
  * how far the pen moves. Pointers may be NULL. Needs the window open. */
 BareImage bare_image_from_memory(const void *data, int size);     /* a file's bytes, a photo upright; 0 on failure */
-/* A file's bytes to RGBA8 pixels in memory, as stored (no EXIF orientation), malloc'd (free() them); NULL on failure. */
+/* A file's bytes to RGBA8 pixels in memory, as stored (no EXIF orientation), for bare_free; NULL on failure. */
 unsigned char *bare_image_decode(const void *data, int size, int *width, int *height);
 unsigned char *bare_text_pixels(const char *text, BareFont font, float size, int *width, int *height, int *x, int *y,
                                 float *advance);
+/* Frees what the two calls above return. In a program that links Bare's static library free() does too; with
+ * bare_shared it may not, because the library can have a C runtime of its own. NULL is fine. */
+void      bare_free(void *p);
 void      bare_image_free(BareImage image);                       /* images and canvases */
 BareVec2  bare_image_size(BareImage image);                       /* in pixels; {0, 0} if unknown */
 /* New pixels for an image made by bare_image_from_pixels or bare_image_load,

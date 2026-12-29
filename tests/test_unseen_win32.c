@@ -3,7 +3,7 @@
  *
  *     test_unseen_win32 EXIT WINDOWS COMMAND...
  *
- * EXIT is the exit code to expect. WINDOWS: how many windows the app opens by itself. They have to be seen on the tool's private
+ * EXIT is the exit code to expect. WINDOWS: how many windows the app opens by itself. They have to be seen on the tool's hidden
  * desktop, which also shows that this test can see windows at all. 0: not even there may one be visible. A graphics driver makes hidden
  * ones for itself (--gpu), which are fine there. */
 #undef _WIN32_WINNT
@@ -116,7 +116,7 @@ static int run(int argc, char **argv, const char *timeout, DWORD *code) {
         printf("can't start it: error %lu\n", GetLastError());
         return 1;
     }
-    snprintf(w.private_name, sizeof w.private_name, "bare-test-%lu", p.dwProcessId);
+    snprintf(w.private_name, sizeof w.private_name, "bare-test");   /* other tests' windows are on it too: is_ours */
     if (!AssignProcessToJobObject(w.job, p.hProcess)) {
         printf("no job: error %lu\n", GetLastError());
         TerminateProcess(p.hProcess, 1);

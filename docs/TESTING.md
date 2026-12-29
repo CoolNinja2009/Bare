@@ -288,6 +288,8 @@ though its users never wait for the GPU.
 | `bare time` | works | works | only the CPU number |
 | A window that the app makes itself, without Bare | can't appear: hidden desktop | can't appear: no display | **could appear** |
 
+On Windows a `waitfor.exe` can stay for up to 5 minutes after a run. It keeps the hidden desktop for the next one, and can be ended at any time.
+
 Every test passes on Windows 11 (GCC, MSVC), Arch Linux (GCC, clang) and macOS 26 on an Intel processor, where those of `--gpu` are
 skipped (2026-12-28). Not run yet on Apple silicon, on a Mac's or a Linux computer's own graphics card, or on Ubuntu.
 

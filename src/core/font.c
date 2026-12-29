@@ -281,6 +281,8 @@ void bare_font_add_face(BareFont family, BareFont face, int weight, bool italic)
 
 /* ---- text into memory ------------------------------------------------------------ */
 
+void bare_free(void *p) { free(p); }
+
 /* Two walks over the shaped run: the first finds the box every glyph covers
  * (pen positions kept fractional, as the glyph cache does), the second adds
  * each glyph's coverage into it. */

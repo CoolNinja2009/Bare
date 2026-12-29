@@ -1,0 +1,23 @@
+type "héllo 🙂" in edit "Name"
+expect text "Hello héllo 🙂!"
+key enter
+expect text "sent héllo 🙂"
+key shortcut+z
+expect text "Hello héllo !"
+key shortcut+shift+z
+expect text "Hello héllo 🙂!"
+type "abcdé🙂xyz" in edit "Short"
+expect text "short is 7: abcdéx."
+expect text "long is 5000"
+click edit "Long"
+key end
+key backspace
+expect text "long is 4998"
+type "z"
+expect text "long is 4998"
+click checkbox "Wrap"
+click slider "Level"
+click list-item "item 1"
+expect text "wrap True, level 50, picked 1"
+click button "Focus name"
+expect text "name has focus"

@@ -1,0 +1,4 @@
+click button "Save"
+click button "Save"
+expect button "Save" focused
+expect text "Saved 2"
