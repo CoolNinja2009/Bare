@@ -14,7 +14,7 @@ static const char *scratch;   /* a file to write to */
 #define HEADER "../../include/bare.h"
 
 static const char *const cases[] = { "theme", "fields", "other_kind", "input", "style", "no_address", "no_struct", "unknown", "constants", "events",
-                                     "raylib", "imgui", "condition", "to_bool", "assign", "own", "mixed", "mixed_color" };
+                                     "raylib", "imgui", "condition", "to_bool", "assign", "own", "mixed", "mixed_color", "callback", "number", "brackets" };
 static const char *const compilers[] = { "gcc", "clang", "msvc" };
 enum { CASES = sizeof cases / sizeof cases[0] };
 
@@ -218,6 +218,49 @@ TEST(mixed_up) {
     CHECK(!wrong);
 }
 
+/* A message that says little: what the line shows decides. */
+TEST(syntax) {
+    static const struct { const char *code, *message, *want; } lines[] = {
+        { "bare_button(\"a\").clicked = on_start;", "'on_start' undeclared (first use in this function)", ": .clicked is an answer" },
+        { "bare_button(\"a\").clicked = bare_button_clicked;", "'bare_button_clicked' undeclared", ": .clicked is an answer" },
+        { "bare_button(\"a\").clicked = bare_start_clicked; } void bare_start_clicked(void) {", "'bare_start_clicked' undeclared", ": .clicked is an answer" },
+        { "if (bare_button(\"a\").clicked == bare_button_clicked) n++;", "'bare_button_clicked' undeclared", "use bare_button(...).clicked" },
+        { "if (bare_button(\"a\").clicked) n = on_start;", "'on_start' undeclared", NULL },
+        { "n = &n++;", "lvalue required as unary '&' operand", NULL },
+        { "bare_button(\"a\").clicked = [&]() { n = 1; };", "expected expression", ": .clicked is an answer" },
+        { "bare_button(\"a\").clicked = ;", "expected expression before ';' token", NULL },
+        { "n = [1];", "expected expression before '[' token", NULL },
+        { "bare_checkbox(\"a\", .width = 40);", "expected expression before '.' token", "\"bool *value\" is missing before .width: bare_checkbox(label, bool *value, ...)" },
+        { "bare_slider(&n, 0, .width = 40);", "expected expression", "\"hi\" is missing before .width: bare_slider(float *value, lo, hi, ...)" },
+        { "bare_slider(&n, .width = 40);", "expected expression", "\"lo, hi\" is missing before .width: bare_slider(float *value, lo, hi, ...)" },
+        { "bare_slider(&n, 0, , .width = 40);", "expected expression", NULL },
+        { "bare_checkbox(\"a\", &on, .width = );", "expected expression", NULL },
+        { "bare_row(.width = 40, .pad = { .left = }) {", "expected expression", NULL },
+        { "print(\"a\", .width = 40);", "expected expression", NULL },
+        { "const char *a = bare_fmt(\"a\", .width = 40);", "expected expression", NULL },
+        { "bare_input(n, sizeof n);", "passing argument 1 of 'bare_input_' makes pointer from integer without a cast", "and \"n\" is none" },
+        { "bare_input(&n, sizeof n);", "passing argument 1 of 'bare_input_' makes pointer from integer without a cast", NULL },
+        { "bare_input(list[n], 20);", "passing argument 1 of 'bare_input_' makes pointer from integer without a cast", NULL },
+        { "char name[20]; bare_input(name, 20); strcpy(n, name);", "incompatible integer to pointer conversion passing 'int' to parameter of type 'char *'", NULL },
+        { "strcpy(n, name);", "incompatible integer to pointer conversion passing 'int' to parameter of type 'char *'", NULL },
+    };
+    char path[600], output[900];
+    int wrong = 0;
+    snprintf(path, sizeof path, "%s.c", scratch);
+    for (int i = 0; i < (int)(sizeof lines / sizeof lines[0]); i++) {
+        FILE *f = bare_open(path, "wb");
+        CHECK(f);
+        if (!f) return;
+        fprintf(f, "    %s\n", lines[i].code);
+        fclose(f);
+        snprintf(output, sizeof output, "%s:1:9: error: %s\n", path, lines[i].message);
+        const char *got = hints(output, HEADER);
+        bool right = lines[i].want ? strstr(got, lines[i].want) != NULL : !*got;
+        if (!right) wrong++, printf("    %s\n      %s\n", lines[i].code, got);
+    }
+    CHECK(!wrong);
+}
+
 /* `card` may be the app's own style, whatever the theme has. */
 TEST(own_style) {
     const char *output = "own_style.c:%d:9: error: incompatible types when initializing type 'const struct BareBox *' using type 'BareBox'\n";
@@ -283,6 +326,7 @@ int main(int argc, char **argv) {
     RUN(other_names_for_a_call);
     RUN(guesses);
     RUN(mixed_up);
+    RUN(syntax);
     RUN(own_style);
     RUN(which_call);
     RUN(names_of_windows);

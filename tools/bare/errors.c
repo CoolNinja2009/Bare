@@ -49,6 +49,19 @@ static const struct { BareErrorKind kind; bool swapped; const char *text; } know
     { BARE_ERR_ASSIGN, false, "lvalue required as left operand of assignment" },
     { BARE_ERR_ASSIGN, false, "expression is not assignable" },
     { BARE_ERR_ASSIGN, false, "'=': left operand must be l-value" },
+
+    { BARE_ERR_ADDRESS, false, "lvalue required as unary '&' operand" },
+    { BARE_ERR_ADDRESS, false, "cannot take the address of an rvalue" },
+    { BARE_ERR_ADDRESS, false, "'&' requires l-value" },
+    { BARE_ERR_SYNTAX, false, "expected expression" },             /* with "before '.' token" (GCC) or nothing more (Clang) */
+    { BARE_ERR_SYNTAX, false, "syntax error: '.'" },
+    { BARE_ERR_SYNTAX, false, "syntax error: '['" },
+
+    { BARE_ERR_TEXT, false, "passing argument 1 of 'bare_input_' makes pointer from integer" },
+    { BARE_ERR_TEXT, false, "incompatible type for argument 1 of 'bare_input_'" },
+    { BARE_ERR_TEXT, false, "incompatible integer to pointer conversion passing '@'~ to parameter of type 'char *'" },
+    { BARE_ERR_TEXT, false, "passing '@'~ to parameter of incompatible type 'char *'" },
+    { BARE_ERR_TEXT, false, "'function': cannot convert from '@' to 'char *'" },
 };
 
 /* Two names at most, which are only copied for a message that fits. */

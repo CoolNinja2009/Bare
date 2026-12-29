@@ -1,0 +1,3 @@
+number.c
+number.c(7): error C2440: 'function': cannot convert from 'float' to 'char *'
+number.c(7): warning C4024: 'bare_input_': different types for formal and actual parameter 1

@@ -81,6 +81,11 @@ static const char *call_around(const BareSource *s, const char *p) {
     return NULL;
 }
 
+static const char *in_line(const BareSource *s, const char *word, int line) {
+    const char *from = line_at(s, line), *at = from ? bare_find_word(from, word) : NULL;
+    return at && at < from + strcspn(from, "\n") ? at : NULL;
+}
+
 static bool takes(const char *call, const char *kind) {   /* in bare_row(.padding = 8) { bare_text("Hi", .padding = 4); } it is the second */
     bool text = !strncmp(call, "bare_text", 9) || !strcmp(call, "bare_paragraph") || !strcmp(call, "bare_span"), input = !strcmp(call, "bare_input");
     return !strcmp(kind, "BareTextStyle") ? text : !strcmp(kind, "BareInput") ? input : !strcmp(kind, "BareBox") ? !text && !input : true;
@@ -103,23 +108,73 @@ const char *bare_source_around(const BareSource *s, const char *member, const ch
     return NULL;
 }
 
+/* On one line. *value: what is behind the = if there is one. */
+static const char *before_dot(const BareSource *s, const char **member, bool assigned, const char **value, int line) {
+    for (const char *p = line_at(s, line); p && *p && *p != '\n'; p++) {
+        const char *close = *p == '.' ? before(s, p) : NULL;
+        if (!close || *close != ')') continue;
+        const char *word = skip(p + 1), *end = word, *open = opening(s, close);
+        while (bare_is_word(*end)) end++;
+        const char *after = skip(end), *last = open ? before(s, open) : NULL, *name = last ? name_until(s, last + 1) : NULL;
+        if (!name || strncmp(name, "bare_", 5) || end == word) continue;
+        if (**member && (strlen(*member) != (size_t)(end - word) || strncmp(*member, word, (size_t)(end - word)))) continue;
+        if (assigned && (*after != '=' || after[1] == '=')) continue;
+        *member = bare_piece(word, end);
+        *value = *after == '=' ? skip(after + 1) : after;
+        return bare_piece(name, last + 1);
+    }
+    return NULL;
+}
+
 const char *bare_source_before_dot(const BareSource *s, const char **member, bool assigned, int *line) {
     static const int order[] = { 0, 1, -1, 2, -2, 3, -3 };
     for (int i = 0; i < (int)(sizeof order / sizeof order[0]); i++) {
-        const char *from = line_at(s, *line + order[i]);
-        for (const char *p = from; p && *p && *p != '\n'; p++) {
-            const char *close = *p == '.' ? before(s, p) : NULL;
-            if (!close || *close != ')') continue;
-            const char *word = skip(p + 1), *end = word, *open = opening(s, close);
-            while (bare_is_word(*end)) end++;
-            const char *after = skip(end), *last = open ? before(s, open) : NULL, *name = last ? name_until(s, last + 1) : NULL;
-            if (!name || strncmp(name, "bare_", 5) || end == word) continue;
-            if (**member && (strlen(*member) != (size_t)(end - word) || strncmp(*member, word, (size_t)(end - word)))) continue;
-            if (assigned && (*after != '=' || after[1] == '=')) continue;
-            *member = bare_piece(word, end);
-            *line += order[i];
-            return bare_piece(name, last + 1);
+        const char *value, *call = before_dot(s, member, assigned, &value, *line + order[i]);
+        if (!call) continue;
+        *line += order[i];
+        return call;
+    }
+    return NULL;
+}
+
+const char *bare_source_put(const BareSource *s, const char **member, const char **value, int line) {
+    *member = "";
+    return before_dot(s, member, true, value, line);
+}
+
+const char *bare_source_number(const BareSource *s, const char *call, int line) {
+    const char *at = in_line(s, call, line), *open = at ? skip(at + strlen(call)) : NULL;
+    if (!open || *open != '(') return NULL;
+    const char *name = skip(open + 1), *end = name;
+    while (bare_is_word(*end)) end++;
+    if (end == name || isdigit((unsigned char)*name) || *skip(end) != ',') return NULL;
+    name = bare_piece(name, end);
+    for (const char *p = s->text; (p = bare_find_word(p, name)) != NULL; p += strlen(name)) {
+        const char *last = before(s, p), *type = last ? name_until(s, last + 1) : NULL;
+        if ((last && *last == '*') || *skip(p + strlen(name)) == '[' || (type && last + 1 - type == 4 && !strncmp(type, "char", 4))) return NULL;
+    }
+    return name;
+}
+
+const char *bare_source_field(const BareSource *s, int line, int *at, const char **field, int *index, const char **outer) {
+    const char *from = line_at(s, line);
+    for (const char *p = from ? from + *at : NULL; p && *p && *p != '\n'; p++) {
+        const char *last = *p == '.' ? before(s, p) : NULL, *word = last ? skip(p + 1) : NULL, *end = word;
+        if (!last || !strchr(",(", *last)) continue;
+        while (bare_is_word(*end)) end++;
+        if (end == word || *skip(end) != '=') continue;
+        int depth = 0;
+        const char *q = last;
+        for (*index = 0; q > s->text; q--) {
+            if (strchr(")}]", *q)) depth++;
+            else if (*q == ',' && !depth) ++*index;
+            else if (strchr("({[", *q) && depth-- == 0) break;
         }
+        last = *q == '(' ? before(s, q) : NULL;
+        const char *name = last ? name_until(s, last + 1) : NULL;
+        if (!name || strncmp(name, "bare_", 5)) continue;
+        *field = bare_piece(word, end), *outer = call_around(s, name), *at = (int)(end - from);
+        return bare_piece(name, last + 1);
     }
     return NULL;
 }
@@ -156,11 +211,6 @@ const char *bare_source_whole(const BareSource *s, int line, bool assigned, int 
         return bare_piece(p, end);
     }
     return NULL;
-}
-
-static const char *in_line(const BareSource *s, const char *word, int line) {
-    const char *from = line_at(s, line), *at = from ? bare_find_word(from, word) : NULL;
-    return at && at < from + strcspn(from, "\n") ? at : NULL;
 }
 
 bool bare_source_value(const BareSource *s, int line, int *at, BareValue *v) {

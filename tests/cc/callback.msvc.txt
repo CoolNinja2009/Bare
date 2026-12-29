@@ -1,0 +1,9 @@
+callback.c
+callback.c(7): error C2102: '&' requires l-value
+callback.c(7): error C2106: '=': left operand must be l-value
+callback.c(8): error C2065: 'on_enter': undeclared identifier
+callback.c(8): error C2106: '=': left operand must be l-value
+callback.c(9): error C2059: syntax error: '['
+callback.c(11): error C2371: 'bare_quit': redefinition; different basic types
+..\..\include\bare.h(1637): note: see declaration of 'bare_quit'
+callback.c(12): error C2059: syntax error: '}'

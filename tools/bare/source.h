@@ -17,6 +17,11 @@ const char *bare_source_around(const BareSource *s, const char *member, const ch
 /* The call before a dot: "bare_slider" for bare_slider(&x, 0, 1).changed. *member is that word; if it is "" before, any is right.
  * assigned: only where a value is put into it. */
 const char *bare_source_before_dot(const BareSource *s, const char **member, bool assigned, int *line);
+/* The same on this very line, with what is put there in *value: "clicked" and "on_start;..." for bare_button("Start").clicked = on_start; */
+const char *bare_source_put(const BareSource *s, const char **member, const char **value, int line);
+/* The number that is the first argument of this call on the line: "celsius" for bare_input(celsius, 20). NULL too for a name that is declared
+ * with char, * or [ ] somewhere, and for all that isn't just a name. */
+const char *bare_source_number(const BareSource *s, const char *call, int line);
 /* The next bare_ call on this line with nothing behind its ), and its result is a condition or meets ! && || ?, or, with assigned, is
  * put into a variable. *at: 0 at first. */
 const char *bare_source_whole(const BareSource *s, int line, bool assigned, int *at);
@@ -26,6 +31,9 @@ typedef struct BareValue {
     const char *call;            /* what it stands in, NULL: no bare_ call */
     bool address;                /* it has an & */
 } BareValue;
+/* A .field = right in the brackets of a bare_ call, the next one on this line. *index: how many arguments are before it. *outer: the call around
+ * that call, NULL: none. *at: 0 at first. */
+const char *bare_source_field(const BareSource *s, int line, int *at, const char **field, int *index, const char **outer);
 /* The next one on this line whose value is a plain name: card, t->card, bare_theme()->card. *at: 0 at first. */
 bool bare_source_value(const BareSource *s, int line, int *at, BareValue *v);
 /* What a .style is set to without an & before it, if it can have one: "card" or "bare_theme()->card". */

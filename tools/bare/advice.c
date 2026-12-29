@@ -234,8 +234,50 @@ static bool advise_assign(Advice *a, Hint *h, int *line) {
     return true;
 }
 
+/* .clicked = on_start, = [&]() { ... } or = (bool)&n++: what must be repaired is that it is set, not what is on the right. */
+static bool advise_put(Advice *a, const char *name, const char *start, Hint *h, int line) {
+    const char *member = "", *value = "", *call = a->has_source ? bare_source_put(&a->source, &member, &value, line) : NULL;
+    size_t n = name ? strlen(name) : 0;
+    if (!call || (name && (strncmp(value, name, n) || bare_is_word(value[n]))) || (start && strncmp(value, start, strlen(start)))) return false;
+    return advise_assign(a, h, &line);
+}
+
+/* .field = where no field can stand. The compiler says only that it expected an expression. */
+static bool advise_syntax(Advice *a, const BareError *e, Hint *h) {
+    if (!a->has_source) return false;
+    const char *call, *field, *outer;
+    for (int at = 0, index; (call = bare_source_field(&a->source, e->line, &at, &field, &index, &outer)) != NULL;) {
+        const BareName *form = bare_names_find(&a->names, call);
+        if (form && !strcmp(call, "bare_textf")) {
+            add(h, "bare_textf(...) takes no fields. Write bare_text(bare_fmt(...), .%s = ...)", field);
+            return true;
+        }
+        if (form && !strcmp(call, "bare_fmt") && outer && strcmp(outer, "bare_fmt") && strcmp(outer, "bare_textf")) {
+            add(h, ".%s is for %s(...): it goes behind the ) of bare_fmt(...)", field, outer);
+            return true;
+        }
+        /* bare_list_item(label, bool selected, ...): .id = can't be the second */
+        const char *p = form ? strchr(form->form, '(') : NULL, *fields = p ? strstr(p, ", ...") : NULL, *first = NULL;
+        for (int i = 0; fields && p < fields; i++, p += strcspn(p, ",")) if (++p, i == index) first = p;
+        if (!first) continue;
+        const char *missing = bare_piece(first, fields);
+        add(h, "\"%s\" is missing before .%s: %s", missing, field, form->form);
+        return true;
+    }
+    return advise_put(a, NULL, "[", h, e->line);
+}
+
+static bool advise_text(Advice *a, const BareError *e, Hint *h) {
+    const char *name = a->has_source ? bare_source_number(&a->source, "bare_input", e->line) : NULL;
+    if (!name) return false;
+    add(h, "bare_input edits a text, and \"%s\" is none. Before the loop: char %s_text[64] = \"\"; Then: bare_input(%s_text, sizeof %s_text, ...). "
+           "Its number is atof(%s_text)", name, name, name, name, name);
+    return true;
+}
+
 static bool advise_unknown(Advice *a, const BareError *e, Hint *h) {
     const char *name = e->a, *note, *imgui = !strcmp(name, "ImGui") && a->has_source ? bare_source_after_colons(&a->source, name, e->line) : NULL;
+    if (advise_put(a, name, NULL, h, e->line)) return true;
     if (a->has_source && bare_source_makes(&a->source, name)) return false;
     bool unsure = false;
     if ((note = bare_alike_foreign(&a->names, imgui ? imgui : name, imgui != NULL, &unsure)) != NULL) {
@@ -289,11 +331,13 @@ void bare_advise(FILE *out, const char *output, const char *header, char *const 
         bool again = false;
         for (int i = 0; i < a->count; i++)
             again = again || (*e.a && e.kind == a->about[i].kind && !strcmp(e.a, a->about[i].a) && !strcmp(e.b, a->about[i].b));
-        if (again && e.kind != BARE_ERR_NOT_STRUCT && e.kind != BARE_ERR_CONVERT) continue;   /* .clicked behind two calls, two colours as styles */
+        if (again && e.kind != BARE_ERR_NOT_STRUCT && e.kind != BARE_ERR_CONVERT && e.kind != BARE_ERR_TEXT) continue;   /* behind two calls */
         int line = e.line;
         if (strcmp(file, e.file)) a->has_source = bare_source_open(&a->source, file = e.file, args);
         bool sure = e.kind == BARE_ERR_MEMBER ? advise_member(a, &e, &h, &line) : e.kind == BARE_ERR_CONVERT ? advise_convert(a, &e, &h, &line) :
                     e.kind == BARE_ERR_NOT_STRUCT ? advise_no_struct(a, &e, &h, &line) : e.kind == BARE_ERR_UNKNOWN ? advise_unknown(a, &e, &h) :
+                    e.kind == BARE_ERR_SYNTAX ? advise_syntax(a, &e, &h) : e.kind == BARE_ERR_TEXT ? advise_text(a, &e, &h) :
+                    e.kind == BARE_ERR_ADDRESS ? advise_put(a, NULL, NULL, &h, line) :
                     e.kind == BARE_ERR_CONDITION ? advise_condition(a, false, &h, &line) : advise_assign(a, &h, &line);
         for (int i = 0; i < a->count; i++) sure = sure && strcmp(a->said[i].text, h.text);
         if (!sure) continue;

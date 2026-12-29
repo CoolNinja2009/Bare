@@ -1,0 +1,11 @@
+callback.c: In function 'main':
+callback.c:7:45: error: lvalue required as unary '&' operand
+    7 |         bare_button("Add").clicked = (bool)(&n++);
+      |                                             ^
+callback.c:8:51: error: 'on_enter' undeclared (first use in this function)
+    8 |         bare_input((char[8]){ 0 }, 8).submitted = on_enter;
+      |                                                   ^~~~~~~~
+callback.c:8:51: note: each undeclared identifier is reported only once for each function it appears in
+callback.c:9:46: error: expected expression before '[' token
+    9 |         bare_button("Reset").right_clicked = [&]() { n = 0; };
+      |                                              ^

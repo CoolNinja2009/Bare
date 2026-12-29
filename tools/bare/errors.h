@@ -7,7 +7,10 @@ typedef enum BareErrorKind {
     BARE_ERR_NOT_STRUCT,   /* .a behind what is no struct; a is "" when the compiler doesn't say it */
     BARE_ERR_UNKNOWN,      /* nothing has the name `a` */
     BARE_ERR_CONDITION,    /* a struct as a condition, or with ! && || */
-    BARE_ERR_ASSIGN        /* a value for what can't have one */
+    BARE_ERR_ASSIGN,       /* a value for what can't have one */
+    BARE_ERR_ADDRESS,      /* & before what has no address */
+    BARE_ERR_SYNTAX,       /* something else than an expression. What it was, only some compilers say */
+    BARE_ERR_TEXT          /* the first argument of bare_input is a number, `a` if the compiler says it */
 } BareErrorKind;
 
 typedef struct BareError {

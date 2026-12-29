@@ -1,0 +1,29 @@
+In file included from brackets.c:1:
+brackets.c: In function 'main':
+brackets.c:7:48: error: expected expression before '.' token
+    7 |         bare_list_item(bare_fmt("Note %d", n), .id = BARE_IDI("note", n));
+      |                                                ^
+../../include/bare.h:1816:38: note: in definition of macro 'BARE__X'
+ 1816 | #define BARE__X(x)                   x
+      |                                      ^
+../../include/bare.h:1819:46: note: in expansion of macro 'BARE__ARG2_'
+ 1819 | #define BARE__ARG2(...)              BARE__X(BARE__ARG2_(__VA_ARGS__, 0, 0))
+      |                                              ^~~~~~~~~~~
+../../include/bare.h:1430:74: note: in expansion of macro 'BARE__ARG2'
+ 1430 | #define bare_list_item(...)     bare_list_item_(BARE__ARG1(__VA_ARGS__), BARE__ARG2(__VA_ARGS__), &(BareBox){ BARE__AFTER2(__VA_ARGS__) .dir = 0 },                     __FILE__, __LINE__)
+      |                                                                          ^~~~~~~~~~
+brackets.c:7:9: note: in expansion of macro 'bare_list_item'
+    7 |         bare_list_item(bare_fmt("Note %d", n), .id = BARE_IDI("note", n));
+      |         ^~~~~~~~~~~~~~
+brackets.c:8:45: error: expected expression before '.' token
+    8 |         bare_text(bare_fmt("Are you sure?", .size = 18), .weight = 700);
+      |                                             ^
+../../include/bare.h:1004:42: note: in definition of macro 'bare_text'
+ 1004 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                          ^~~
+brackets.c:9:35: error: expected expression before '.' token
+    9 |         bare_textf("%d notes", n, .size = 30);
+      |                                   ^
+../../include/bare.h:1005:62: note: in definition of macro 'bare_textf'
+ 1005 | #define bare_textf(...)      bare_textf_(__FILE__, __LINE__, __VA_ARGS__)   /* printf-style, default style */
+      |                                                              ^~~~~~~~~~~

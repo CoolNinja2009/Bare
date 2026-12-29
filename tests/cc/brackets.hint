@@ -1,0 +1,3 @@
+hint     brackets.c:7: "bool selected" is missing before .id: bare_list_item(label, bool selected, ...)
+hint     brackets.c:8: .size is for bare_text(...): it goes behind the ) of bare_fmt(...)
+hint     brackets.c:9: bare_textf(...) takes no fields. Write bare_text(bare_fmt(...), .size = ...)

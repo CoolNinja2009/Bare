@@ -1,7 +1,7 @@
 TC& | bare_text("a", .style = &bare_theme()->muted); | "muted" is a colour, not a style. Write .color = bare_theme()->muted
 TC& | bare_text("a", .style = & t->muted); | "muted" is a colour, not a style. Write .color = t->muted
 TC | bare_text("a", .style = t->text); | "text" is a colour, not a style. Write .color = t->text
-TC& | bare_textf("%d", n, .style = &t->text); | "text" is a colour, not a style. Write .color = t->text
+TC& | bare_span("x", .style = &t->text); | "text" is a colour, not a style. Write .color = t->text
 TC& | bare_text("a", .style = &colours.warm); | "warm" is a colour, not a style. Write .color = colours.warm
 TC& | bare_text("a", .style = &warm); | "warm" is a colour, not a style. Write .color = warm
 TC& | bare_row(.style = &t->card) { bare_text("a", .style = &t->muted); } | "muted" is a colour, not a style. Write .color = t->muted

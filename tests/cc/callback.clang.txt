@@ -1,0 +1,4 @@
+callback.c:7:45: error: cannot take the address of an rvalue of type 'int'
+callback.c:7:36: error: expression is not assignable
+callback.c:8:51: error: use of undeclared identifier 'on_enter'
+callback.c:9:46: error: expected expression

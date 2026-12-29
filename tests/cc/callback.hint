@@ -1,0 +1,3 @@
+hint     callback.c:7: .clicked is an answer, and nobody can set it. Ask for it: if (bare_button(...).clicked) { ... }
+hint     callback.c:8: .submitted is an answer, and nobody can set it. Ask for it: if (bare_input(...).submitted) { ... }
+hint     callback.c:9: .right_clicked is an answer, and nobody can set it. Ask for it: if (bare_button(...).right_clicked) { ... }
