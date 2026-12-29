@@ -1091,6 +1091,9 @@ expect #rows contains "Row 3"
     else()
         list(APPEND options -std=gnu11)
     endif()
+    if(APPLE AND CMAKE_OSX_SYSROOT)   # else its compiler finds no <stdlib.h>: CMake adds this by itself for a target only
+        list(APPEND options -isysroot "${CMAKE_OSX_SYSROOT}")
+    endif()
     string(REPLACE ";" "\\;" options "${options}")
     set(cc ${CMAKE_COMMAND} -DBARE=$<TARGET_FILE:bare_cli> -DFAKE=$<TARGET_FILE:fake_cc> -DHEADER=${PROJECT_SOURCE_DIR}/include/bare.h
         -DCOMPILER=${CMAKE_C_COMPILER} -DID=${CMAKE_C_COMPILER_ID} "-DOPTIONS=${options}")
