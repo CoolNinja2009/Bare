@@ -20,6 +20,14 @@ const char *bare_source_before_dot(const BareSource *s, const char **member, boo
 /* The next bare_ call on this line with nothing behind its ), and its result is a condition or meets ! && || ?, or, with assigned, is
  * put into a variable. *at: 0 at first. */
 const char *bare_source_whole(const BareSource *s, int line, bool assigned, int *at);
+/* .field = value or .field = &value in a call. */
+typedef struct BareValue {
+    const char *field, *value;   /* the value without its & */
+    const char *call;            /* what it stands in, NULL: no bare_ call */
+    bool address;                /* it has an & */
+} BareValue;
+/* The next one on this line whose value is a plain name: card, t->card, bare_theme()->card. *at: 0 at first. */
+bool bare_source_value(const BareSource *s, int line, int *at, BareValue *v);
 /* What a .style is set to without an & before it, if it can have one: "card" or "bare_theme()->card". */
 const char *bare_source_style(const BareSource *s, int *line);
 /* What follows a word and "::", as Button in ImGui::Button. */

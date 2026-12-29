@@ -1,0 +1,31 @@
+TC& | bare_text("a", .style = &bare_theme()->muted); | "muted" is a colour, not a style. Write .color = bare_theme()->muted
+TC& | bare_text("a", .style = & t->muted); | "muted" is a colour, not a style. Write .color = t->muted
+TC | bare_text("a", .style = t->text); | "text" is a colour, not a style. Write .color = t->text
+TC& | bare_textf("%d", n, .style = &t->text); | "text" is a colour, not a style. Write .color = t->text
+TC& | bare_text("a", .style = &colours.warm); | "warm" is a colour, not a style. Write .color = colours.warm
+TC& | bare_text("a", .style = &warm); | "warm" is a colour, not a style. Write .color = warm
+TC& | bare_row(.style = &t->card) { bare_text("a", .style = &t->muted); } | "muted" is a colour, not a style. Write .color = t->muted
+TC& | bare_text("a", .style = &t->title); bare_text("b", .style = &t->muted); | "muted" is a colour, not a style. Write .color = t->muted
+TC& | bare_text("a", .style = &one); bare_text("b", .style = &two); | -
+TC& | bare_text("a", .style = on ? &t->muted : &t->text); | -
+TC& | const BareTextStyle *look = &t->muted; | -
+BC& | bare_row(.style = &t->surface) { bare_text("a"); } | "surface" is a colour, not a style. Write .color = t->surface for the background, or .text_color = t->surface for what is in it
+BC& | bare_input(name, sizeof name, .style = &t->muted); | "muted" is a colour, not a style. Write .color = t->muted for its text
+BC | bare_button("a", .style = t->accent); | "accent" is a colour, not a style. Write .color = t->accent for the background, or .text_color = t->accent for what is in it
+CT | bare_text("a", .color = t->title); | "title" is a text style, not a colour. Write .style = &t->title
+CT& | bare_text("a", .color = &t->title); | "title" is a text style, not a colour. Write .style = &t->title
+CT | bare_row(.color = t->title) { bare_text("a"); } | "title" is a text style, not a colour. The theme's colours: .color = bare_theme()->background (or surface text muted accent border selection)
+CB | bare_row(.color = t->card) { bare_text("a"); } | "card" is a style for a box, not a colour. Write .style = &t->card
+CB | bare_button("a", .width = 90, .color = bare_theme()->primary); | "primary" is a style for a box, not a colour. Write .style = &bare_theme()->primary
+CB | bare_text("a", .color = t->card); | "card" is a style for a box, not a colour. The theme's colours: .color = bare_theme()->background (or surface text muted accent border selection)
+CB | bare_row(.border_color = t->card) { bare_text("a"); } | "card" is a style for a box, not a colour. The theme's colours: .border_color = bare_theme()->background (or surface text muted accent border selection)
+CC& | bare_text("a", .color = &t->muted); | a colour takes no &. Write .color = t->muted
+CC& | bare_row(.hover = { .color = &t->accent }) { bare_text("a"); } | a colour takes no &. Write .color = t->accent
+CC& | bare_row(.border_color = &bare_theme()->accent) { bare_text("a"); } | a colour takes no &. Write .border_color = bare_theme()->accent
+CC& | unsigned char red = &t->accent; | -
+TB& | bare_text("a", .style = &t->card); | this is a style for a box or a button, and bare_text can't have it. For a text: .style = &bare_theme()->title (or heading body caption)
+BT& | bare_button("a", .style = &t->title); | this is a style for bare_text, and a box or a button can't have it. For those: .style = &bare_theme()->panel (or card button primary row input)
+G | bare_text("a", .style = &t->text_style.muted); | BareTheme has no "text_style": "muted" is a colour, not a style. Write .color = t->muted
+G | bare_text("a", .style = &bare_theme()->text_style.heading); | BareTheme has no "text_style": Write .style = &bare_theme()->heading
+G | bare_text("a", .color = t->text_style.accent); | BareTheme has no "text_style": Write .color = t->accent
+G | bare_text("a", .color = t->text_style.heading); | BareTheme has no "text_style": "heading" is a text style, not a colour. Write .style = &t->heading

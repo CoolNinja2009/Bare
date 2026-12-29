@@ -1,6 +1,7 @@
 #include "advice.h"
 #include "alike.h"
 #include "errors.h"
+#include "mixup.h"
 #include "names.h"
 #include "source.h"
 #include <stdarg.h>
@@ -57,7 +58,7 @@ static void add_list(Advice *a, Hint *h, const BareStruct *s, const char *const 
     if (a->listed_count < HINTS) a->listed[a->listed_count++] = s->name;
     add(h, ". It has: ");
     if (!strcmp(s->name, "BareTheme")) {   /* what a name is good for depends on its type */
-        static const char *const kinds[][2] = { { "BareColor", "colours" }, { "BareBox", "box styles: .style of a box or a button" },
+        static const char *const kinds[][2] = { { "BareColor", "colours: .color = bare_theme()->muted" }, { "BareBox", "box styles: .style of a box or a button" },
                                                 { "BareTextStyle", "text styles: .style of bare_text" } };
         for (int k = 0; k < 3; k++) {
             for (int i = 0; i < s->count; i++) if (!strcmp(s->fields[i].type, kinds[k][0])) add(h, "%s ", s->fields[i].name);
@@ -139,7 +140,12 @@ static bool advise_member(Advice *a, const BareError *e, Hint *h, int *line) {
     const BareName *form = call ? bare_names_find(&a->names, call) : NULL;
     bool options = strstr("BareBox BareTextStyle BareInput", s->name) != NULL;
     int count = 0;
+    char group[600];
     add(h, "%s has no \"%s\"", s->name, e->a);
+    if (!strcmp(s->name, "BareTheme") && a->has_source && bare_mixup_group(&a->names, &a->source, e->a, line, group, sizeof group)) {
+        add(h, ": %s", group);
+        return true;
+    }
     if (meant) {
         add(h, ": use .%s", meant);
         first[count++] = meant;
@@ -163,22 +169,12 @@ static bool advise_member(Advice *a, const BareError *e, Hint *h, int *line) {
 
 /* ---- the other mistakes ------------------------------------------------------ */
 
-static void add_styles(const Advice *a, Hint *h, const char *type) {   /* what the theme has of this type */
-    const BareStruct *theme = bare_names_struct(&a->names, "BareTheme");
-    int count = 0;
-    for (int i = 0; theme && i < theme->count; i++) {
-        if (strcmp(theme->fields[i].type, type)) continue;
-        add(h, "%s%s", !count ? ".style = &bare_theme()->" : count == 1 ? " (or " : " ", theme->fields[i].name);
-        count++;
-    }
-    if (count > 1) add(h, ")");
-}
-
 static bool advise_condition(Advice *a, bool assigned, Hint *h, int *line);
 
 static bool advise_convert(Advice *a, const BareError *e, Hint *h, int *line) {
     const char *from = base(e->a), *to = base(e->b);
     if (!strcmp(from, "BareState")) return (!strcmp(to, "bool") || !strcmp(to, "_Bool") || !strcmp(to, "int")) && advise_condition(a, true, h, line);
+    if (a->has_source && bare_mixup(&a->names, &a->source, e->a, e->b, line, h->text, sizeof h->text)) return true;
     bool box = !strcmp(to, "BareBox"), text = !strcmp(to, "BareTextStyle"), pointer = strchr(e->a, '*') != NULL;
     if ((!box && !text) || !strchr(e->b, '*')) return false;
     if (!strcmp(from, to) && !pointer) {
@@ -192,9 +188,9 @@ static bool advise_convert(Advice *a, const BareError *e, Hint *h, int *line) {
     } else {
         return false;
     }
-    size_t n = strlen(h->text);
-    add_styles(a, h, to);
-    return strlen(h->text) > n;
+    const char *choice = bare_mixup_choice(&a->names, to, "style");
+    add(h, "%s", choice);
+    return *choice != 0;
 }
 
 static bool advise_no_struct(Advice *a, const BareError *e, Hint *h, int *line) {
@@ -293,7 +289,7 @@ void bare_advise(FILE *out, const char *output, const char *header, char *const 
         bool again = false;
         for (int i = 0; i < a->count; i++)
             again = again || (*e.a && e.kind == a->about[i].kind && !strcmp(e.a, a->about[i].a) && !strcmp(e.b, a->about[i].b));
-        if (again && e.kind != BARE_ERR_NOT_STRUCT) continue;   /* .clicked can stand behind two calls */
+        if (again && e.kind != BARE_ERR_NOT_STRUCT && e.kind != BARE_ERR_CONVERT) continue;   /* .clicked behind two calls, two colours as styles */
         int line = e.line;
         if (strcmp(file, e.file)) a->has_source = bare_source_open(&a->source, file = e.file, args);
         bool sure = e.kind == BARE_ERR_MEMBER ? advise_member(a, &e, &h, &line) : e.kind == BARE_ERR_CONVERT ? advise_convert(a, &e, &h, &line) :

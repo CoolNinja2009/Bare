@@ -54,6 +54,10 @@ static const struct { const char *kinds, *words, *name; } fields[] = {
 
 /* A field that needs more than its name: another value, another sign, or no field at all. */
 static const struct { const char *kinds, *words, *note; } field_notes[] = {
+    { "BareTheme", "danger error critical destructive red errorcolor dangercolor alert", "the theme has no such colour. Write .color = BARE_RGB(220, 60, 60)" },
+    { "BareTheme", "warning warn caution yellow orange amber warningcolor", "the theme has no such colour. Write .color = BARE_RGB(240, 170, 40)" },
+    { "BareTheme", "success ok green positive successcolor", "the theme has no such colour. Write .color = BARE_RGB(60, 180, 90)" },
+    { "BareTheme", "info blue", "the theme has no such colour. Write .color = BARE_RGB(60, 130, 240)" },
     { "BareBox BareTextStyle BareInput", "margin margintop marginbottom marginleft marginright marginx marginy",
       "use .gap in the box around it, or .padding of that box" },
     { "BareBox", "paddingx paddingy paddingtop paddingright paddingbottom paddingleft paddinghorizontal paddingvertical",

@@ -163,20 +163,36 @@ static const char *in_line(const BareSource *s, const char *word, int line) {
     return at && at < from + strcspn(from, "\n") ? at : NULL;
 }
 
+bool bare_source_value(const BareSource *s, int line, int *at, BareValue *v) {
+    const char *from = line_at(s, line), *stop = from ? from + strcspn(from, "\n") : NULL;
+    for (const char *p = from ? from + *at : NULL; p && p < stop; p++) {
+        const char *field = *p == '.' ? skip(p + 1) : NULL, *end = field;
+        if (!field || (p > s->text && (bare_is_word(p[-1]) || strchr(")]", p[-1])))) continue;   /* t.style = is no field of a call */
+        while (bare_is_word(*end)) end++;
+        const char *value = skip(end), *last;
+        if (end == field || *value != '=' || value[1] == '=') continue;
+        value = skip(value + 1);
+        v->address = *value == '&';
+        if (v->address) value = skip(value + 1);
+        /* card, t->card, bare_theme()->card, styles[i]; not make_style(), which has no address, and not a ? b : c */
+        for (last = value; bare_is_word(*last) || *last == '.' || *last == '[' || *last == ']' || !strncmp(last, "->", 2) || !strncmp(last, "()", 2);)
+            last += *last == '-' || *last == '(' ? 2 : 1;
+        if (last == value || last[-1] == ')' || !strchr(",)}", *skip(last))) continue;
+        v->field = bare_piece(field, end), v->value = bare_piece(value, last), v->call = call_around(s, p);
+        *at = (int)(end - from);
+        return true;
+    }
+    return false;
+}
+
 const char *bare_source_style(const BareSource *s, int *line) {
     static const int order[] = { 0, 1, -1, 2, -2, 3, -3 };
     for (int i = 0; i < 7; i++) {
-        const char *from = line_at(s, *line + order[i]), *stop = from ? from + strcspn(from, "\n") : NULL;
-        for (const char *at = from; from && (at = bare_find_word(at, "style")) != NULL && at < stop; at++) {
-            const char *dot = before(s, at), *value = skip(at + 5), *end;
-            if (!dot || *dot != '.' || *value != '=' || value[1] == '=') continue;
-            end = value = skip(value + 1);
-            /* card, t->card, bare_theme()->card, styles[i]; not make_style(), which has no address, and not a ? b : c */
-            while (bare_is_word(*end) || *end == '.' || *end == '[' || *end == ']' || !strncmp(end, "->", 2) || !strncmp(end, "()", 2))
-                end += *end == '-' || *end == '(' ? 2 : 1;
-            if (end == value || end[-1] == ')' || !strchr(",)}", *skip(end))) continue;
+        BareValue v;
+        for (int at = 0; bare_source_value(s, *line + order[i], &at, &v);) {
+            if (v.address || strcmp(v.field, "style")) continue;
             *line += order[i];
-            return bare_piece(value, end);
+            return v.value;
         }
     }
     return NULL;

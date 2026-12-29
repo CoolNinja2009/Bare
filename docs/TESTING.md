@@ -176,6 +176,7 @@ with the names that `bare.h` really has:
 ```
 hint     main.c:10: BareTextStyle has no "font_size": use .size. It has: size id style font weight ...
 hint     main.c:12: Bare has no "bare_label": use bare_text(str, ...)
+hint     main.c:29: "muted" is a colour, not a style. Write .color = bare_theme()->muted
 ```
 
 They know mistakes with Bare's names, styles and answers, in the English messages of GCC, Clang and Visual Studio's compiler. No hint

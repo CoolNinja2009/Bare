@@ -14,7 +14,7 @@ static const char *scratch;   /* a file to write to */
 #define HEADER "../../include/bare.h"
 
 static const char *const cases[] = { "theme", "fields", "other_kind", "input", "style", "no_address", "no_struct", "unknown", "constants", "events",
-                                     "raylib", "imgui", "condition", "to_bool", "assign", "own" };
+                                     "raylib", "imgui", "condition", "to_bool", "assign", "own", "mixed", "mixed_color" };
 static const char *const compilers[] = { "gcc", "clang", "msvc" };
 enum { CASES = sizeof cases / sizeof cases[0] };
 
@@ -174,6 +174,50 @@ TEST(guesses) {
     CHECK(!wrong);
 }
 
+/* The theme's colours, box styles and text styles in each other's place. A line: what stands where (T, B: a .style of a text, of a box; C: a colour;
+ * then what was given, and & if a pointer; G: t->text_style.muted, a group that the theme hasn't) | the app's line | what is said about it, "-": nothing. */
+TEST(mixed_up) {
+    static const char *const forms[] = {   /* as GCC, Clang and Visual Studio say it: place, wanted type, given type */
+        "%s:3:9: error: %s '%s' %s '%s%s' [-Wx]\n",
+        "%s:3:9: error: %s '%s' (aka 'x') %s '%s%s' (aka 'const struct x')\n",
+        "%s(3): error C2440: 'initializing': %s '%s%s' to '%s'\n" };
+    char *all = read_file("mixed_table", "txt"), path[600];
+    snprintf(path, sizeof path, "%s.c", scratch);
+    int count = 0, wrong = 0;
+    CHECK(all);
+    for (char *line = all ? strtok(all, "\n") : NULL; line; line = strtok(NULL, "\n"), count++) {
+        char *code = strstr(line, " | "), *want = code ? strstr(code + 3, " | ") : NULL;
+        if (!want) { wrong++; continue; }
+        *want = 0, want += 3, code += 3;
+        FILE *f = bare_open(path, "wb");
+        if (!f) { wrong++; break; }
+        fprintf(f, "#include \"bare.h\"\n\n    %s\n", code);
+        fclose(f);
+        bool pointer = line[2] == '&';
+        const char *star = pointer ? " *" : "", *given = line[1] == 'C' ? "const BareColor" : line[1] == 'B' ? "const BareBox" : "const BareTextStyle";
+        for (int k = 0; k < (*line == 'G' ? 1 : 3); k++) {
+            if (k == 2 && pointer && *line == 'C') continue;   /* there it is only a warning */
+            const char *to = *line == 'T' ? "const struct BareTextStyle *" : *line == 'B' ? "const struct BareBox *" : k ? "uint8_t" : "unsigned char";
+            char output[1200];
+            if (*line == 'G') snprintf(output, sizeof output, "%s:3:9: error: 'BareTheme' has no member named 'text_style'\n", path);
+            else if (k == 2) snprintf(output, sizeof output, forms[2], path, pointer && *line != 'C' ? "incompatible types - from" : "cannot convert from", given, star, to);
+            else if (pointer && *line == 'C') snprintf(output, sizeof output, k ? "%s:3:9: error: incompatible pointer to integer conversion initializing '%s' (aka 'x') with an "
+                                                       "expression of type '%s%s' (aka 'const struct x')\n" : "%s:3:9: error: initialization of '%s' from '%s%s' makes integer from "
+                                                       "pointer without a cast [-Wint-conversion]\n", path, to, given, star);
+            else if (pointer) snprintf(output, sizeof output, forms[k], path, k ? "incompatible pointer types initializing" : "initialization of", to,
+                                       k ? "with an expression of type" : "from incompatible pointer type", given, star);
+            else snprintf(output, sizeof output, forms[k], path, k ? "initializing" : "incompatible types when initializing type", to,
+                          k ? "with an expression of incompatible type" : "using type", given, star);
+            char *got = hints(output, HEADER), *is = strstr(got, ":3: ");
+            got[strcspn(got, "\n")] = 0;
+            is = !*got ? "-" : is ? is + 4 : got;
+            if (strcmp(is, want)) wrong++, printf("    %s\n%s      %s\n      and not: %s\n", code, output, is, want);
+        }
+    }
+    CHECK(count > 20);
+    CHECK(!wrong);
+}
+
 /* `card` may be the app's own style, whatever the theme has. */
 TEST(own_style) {
     const char *output = "own_style.c:%d:9: error: incompatible types when initializing type 'const struct BareBox *' using type 'BareBox'\n";
@@ -238,6 +282,7 @@ int main(int argc, char **argv) {
     RUN(other_words_for_a_field);
     RUN(other_names_for_a_call);
     RUN(guesses);
+    RUN(mixed_up);
     RUN(own_style);
     RUN(which_call);
     RUN(names_of_windows);

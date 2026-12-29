@@ -14,9 +14,11 @@ static const struct { BareErrorKind kind; bool swapped; const char *text; } know
     { BARE_ERR_MEMBER, false, "'@': is not a member of '@'" },
 
     { BARE_ERR_CONVERT, true, "initialization of '@' from incompatible pointer type '@'" },
+    { BARE_ERR_CONVERT, true, "initialization of '@' from '@' makes integer from pointer" },
     { BARE_ERR_CONVERT, true, "incompatible types when initializing type '@' using type '@'" },
     { BARE_ERR_CONVERT, true, "incompatible types when assigning to type '@' from type '@'" },
     { BARE_ERR_CONVERT, true, "incompatible pointer types initializing '@'~ with an expression of type '@'" },
+    { BARE_ERR_CONVERT, true, "incompatible pointer to integer conversion initializing '@'~ with an expression of type '@'" },
     { BARE_ERR_CONVERT, true, "initializing '@'~ with an expression of incompatible type '@'" },
     { BARE_ERR_CONVERT, true, "assigning to '@'~ from incompatible type '@'" },
     { BARE_ERR_CONVERT, false, "'initializing': incompatible types - from '@' to '@'" },

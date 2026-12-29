@@ -1,0 +1,3 @@
+hint     mixed.c:7: "muted" is a colour, not a style. Write .color = bare_theme()->muted
+hint     mixed.c:9: "accent" is a colour, not a style. Write .color = t->accent
+hint     mixed.c:10: "accent" is a colour, not a style. Write .color = bare_theme()->accent for the background, or .text_color = bare_theme()->accent for what is in it
