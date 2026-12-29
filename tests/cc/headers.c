@@ -7,7 +7,9 @@ int main(void) {
         double number = atof(text);
         int whole = atoi(text);
         if (strlen(text) > 3) number = 0;
-        bare_text(bare_fmt("%f %d %ld", number, whole, (long)time(NULL)));
+        bare_text(bare_fmt("%f %d %ld", number, whole, (long)time(NULL)), .font_size = 20);
+        bare_row(.background = BARE_WHITE) {}
+        bare_label("three hints about Bare, and the headers");
     }
     bare_quit();
 }

@@ -375,6 +375,7 @@ TEST(headers) {
         { "n = strlen(s);", "call to undeclared library function 'strlen' with type 'unsigned long (const char *)'", "#include <string.h>\n" },
         { "n = isdigit(*s);", "call to undeclared function 'isdigit'", "#include <ctype.h>\n" },
         { "n = floor(x);", "implicit declaration of function 'floor'", "#include <math.h>\n" },
+        { "n = strcmp(a, b);", "implicit declaration of function 'atof'\ncc.c:1:2: error: implicit declaration of function 'strcmp'", "atof is C's own. Put this line" },
         { "n = RAND_MAX;", "'RAND_MAX' undeclared", "#include <stdlib.h>\n" },
         { "time = 3;", "'time' undeclared", NULL },                                     /* a variable is missing */
         { "n = round(x); } static int round(int x) {", "implicit declaration of function 'round'", NULL },

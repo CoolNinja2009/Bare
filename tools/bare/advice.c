@@ -9,6 +9,7 @@
 #include <string.h>
 
 #define HINTS 3
+#define HEADERS 8   /* as many as alike.c knows */
 #define MOST 25      /* names in a list that isn't the whole struct */
 #define WHOLE 30     /* a struct with no more than this is said whole */
 
@@ -24,6 +25,8 @@ typedef struct Advice {
     const char *listed[HINTS];   /* the structs whose names stand in an earlier hint */
     int listed_count;
     const char *noted;           /* the last answer about a name: once is enough for all of BARE_EVENT_... */
+    const char *headers[HEADERS], *header_users[HEADERS], *header_file;   /* the headers of C that are missing, and a name out of each */
+    int header_count, header_line;
 } Advice;
 
 static void add(Hint *h, const char *format, ...) {
@@ -304,20 +307,33 @@ static bool advise_text(Advice *a, const BareError *e, Hint *h) {
     return true;
 }
 
-/* A header of C is missing. Each is said once, for the first name out of it. */
-static bool advise_header(Advice *a, const BareError *e, Hint *h) {
+/* A header of C is missing. They share one line at the end, and never take the place of a hint about Bare. */
+static bool note_header(Advice *a, const BareError *e) {
     const char *header = bare_alike_header(e->a, e->kind == BARE_ERR_CALL);
-    if (!header || (a->has_source && bare_source_includes(&a->source, header))) return false;
-    for (int i = 0; i < a->count; i++) if (strstr(a->said[i].text, header)) return false;
-    add(h, "%s is C's own. Put this line at the top of %s: #include <%s>", e->a, bare_file_name(e->file), header);
+    if (!header || (a->has_source && (bare_source_includes(&a->source, header) || bare_source_makes(&a->source, e->a)))) return false;
+    for (int i = 0; i < a->header_count; i++) if (!strcmp(a->headers[i], header)) return true;
+    if (a->header_count == HEADERS || (a->header_count && strcmp(a->header_file, e->file))) return true;
+    if (!a->header_count) a->header_file = e->file, a->header_line = e->line;
+    a->header_users[a->header_count] = e->a;
+    a->headers[a->header_count++] = header;
     return true;
+}
+
+static void say_headers(const Advice *a, FILE *out) {
+    int n = a->header_count;
+    if (!n) return;
+    const char *file = bare_file_name(a->header_file);
+    fprintf(out, "hint     %s:%d: ", file, a->header_line);
+    for (int i = 0; i < n; i++) fprintf(out, "%s%s", !i ? "" : i == n - 1 ? " and " : ", ", a->header_users[i]);
+    fprintf(out, n > 1 ? " are C's own. Put these lines at the top of %s: " : " is C's own. Put this line at the top of %s: ", file);
+    for (int i = 0; i < n; i++) fprintf(out, "%s#include <%s>", i ? " and " : "", a->headers[i]);
+    fprintf(out, "\n");
 }
 
 static bool advise_unknown(Advice *a, const BareError *e, Hint *h) {
     const char *name = e->a, *note, *imgui = !strcmp(name, "ImGui") && a->has_source ? bare_source_after_colons(&a->source, name, e->line) : NULL;
     if (advise_put(a, name, NULL, h, e->line)) return true;
     if (a->has_source && bare_source_makes(&a->source, name)) return false;
-    if (advise_header(a, e, h)) return true;
     bool unsure = false;
     if ((note = bare_alike_foreign(&a->names, imgui ? imgui : name, imgui != NULL, &unsure)) != NULL) {
         if (unsure) add(h, "if you mean raylib's %s, it isn't in Bare: %s", name, note);
@@ -365,7 +381,7 @@ void bare_advise(FILE *out, const char *output, const char *header, char *const 
     char *text = bare_plain_output(output);
     if (!a || !text || !bare_names_load(&a->names, header)) return;
     const char *at = text, *file = "";
-    for (BareError e; a->count < HINTS && bare_next_error(&at, header, &e);) {
+    for (BareError e; bare_next_error(&at, header, &e);) {
         Hint h = { "" };
         bool again = false;
         for (int i = 0; i < a->count; i++)
@@ -373,6 +389,7 @@ void bare_advise(FILE *out, const char *output, const char *header, char *const 
         if (again && e.kind != BARE_ERR_NOT_STRUCT && e.kind != BARE_ERR_CONVERT && e.kind != BARE_ERR_TEXT) continue;   /* behind two calls */
         int line = e.line;
         if (strcmp(file, e.file)) a->has_source = bare_source_open(&a->source, file = e.file, args);
+        if (((e.kind == BARE_ERR_CALL || e.kind == BARE_ERR_UNKNOWN) && note_header(a, &e)) || a->count == HINTS) continue;
         bool sure = e.kind == BARE_ERR_MEMBER ? advise_member(a, &e, &h, &line) : e.kind == BARE_ERR_CONVERT ? advise_convert(a, &e, &h, &line) :
                     e.kind == BARE_ERR_NOT_STRUCT ? advise_no_struct(a, &e, &h, &line) : e.kind == BARE_ERR_UNKNOWN || e.kind == BARE_ERR_CALL ? advise_unknown(a, &e, &h) :
                     e.kind == BARE_ERR_SYNTAX ? advise_syntax(a, &e, &h) : e.kind == BARE_ERR_TEXT ? advise_text(a, &e, &h) :
@@ -384,4 +401,5 @@ void bare_advise(FILE *out, const char *output, const char *header, char *const 
         a->said[a->count++] = h;
         fprintf(out, "hint     %s:%d: %s\n", bare_file_name(e.file), line, h.text);
     }
+    say_headers(a, out);
 }

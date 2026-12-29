@@ -1,3 +1,4 @@
-hint     headers.c:7: atof is C's own. Put this line at the top of headers.c: #include <stdlib.h>
-hint     headers.c:9: strlen is C's own. Put this line at the top of headers.c: #include <string.h>
-hint     headers.c:10: time is C's own. Put this line at the top of headers.c: #include <time.h>
+hint     headers.c:10: BareTextStyle has no "font_size": use .size. It has: size id style font weight italic color background line_height align nowrap max_lines ellipsis word_ellipsis underline strike letter_spacing transform shadow tab_size opacity position anchor x y animate
+hint     headers.c:11: BareBox has no "background": use .color. It has: color style width height gap padding pad align justify scroll text_color border border_color radius shadow opacity image hover press disabled label id max_width position cursor ...
+hint     headers.c:12: Bare has no "bare_label": use bare_text(str, ...)
+hint     headers.c:7: atof, strlen and time are C's own. Put these lines at the top of headers.c: #include <stdlib.h> and #include <string.h> and #include <time.h>
