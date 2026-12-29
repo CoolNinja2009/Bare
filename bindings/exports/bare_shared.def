@@ -26,6 +26,7 @@ EXPORTS
     bare_doc_crlf
     bare_doc_find
     bare_doc_fold
+    bare_doc_fold_many
     bare_doc_folded
     bare_doc_free
     bare_doc_insert

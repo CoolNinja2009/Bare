@@ -942,6 +942,11 @@ TEST(folds_hide_lines_and_open_for_edits_and_carets) {
     CHECK(bare_doc_caret(d).line == 14);
     bare_doc_unfold_all(d);
     CHECK(!d->fold_count && !bare_doc_line_hidden(d, 19));
+    bare_doc_select(d, P(7, 1), P(7, 1));
+    BareFold many[] = { { 2, 8 }, { 5, 3 }, { 14, 100 }, { -1, 2 }, { 99, 1 } };
+    bare_doc_fold_many(d, many, 5);
+    CHECK(d->fold_count == 3 && bare_doc_folded(d, 14) == 5 && bare_doc_folded(d, 5) == 3 && bare_doc_caret(d).line == 2);
+    bare_doc_unfold_all(d);
     bare_doc_fold(d, 1, 3);
     bare_doc_select(d, P(1, 0), P(1, 2));
     bare_doc_insert(d, "a\nb");                        /* a new line between the head and its lines */

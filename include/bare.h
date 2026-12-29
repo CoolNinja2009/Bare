@@ -1265,6 +1265,7 @@ typedef struct BareLineMark {
 
 /* A range of lines that can fold: `count` lines after `line`. */
 typedef struct BareFold { int line, count; } BareFold;
+void bare_doc_fold_many(BareDoc *doc, const BareFold *folds, int n);    /* all of them in one step */
 
 /* A note on a piece of text, such as an error of a compiler: a line under the
  * bytes start..end of `line`, a tint of the line number and a point in the

@@ -25,6 +25,7 @@ _bare_doc_create
 _bare_doc_crlf
 _bare_doc_find
 _bare_doc_fold
+_bare_doc_fold_many
 _bare_doc_folded
 _bare_doc_free
 _bare_doc_insert

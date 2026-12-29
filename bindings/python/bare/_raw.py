@@ -1401,6 +1401,7 @@ FUNCTIONS = {
     "bare_doc_undo": (c_bool, (POINTER(BareDoc),)),
     "bare_doc_redo": (c_bool, (POINTER(BareDoc),)),
     "bare_doc_find": (c_bool, (POINTER(BareDoc), c_char_p, c_int, BareTextPos, POINTER(BareTextPos), POINTER(BareTextPos),)),
+    "bare_doc_fold_many": (None, (POINTER(BareDoc), POINTER(BareFold), c_int,)),
     "bare_editor_open": (None, (POINTER(BareDoc), c_int,)),
     "bare_editor_caret": (c_bool, (POINTER(BareDoc), POINTER(BareRect),)),
     "bare_editor_hover": (c_bool, (POINTER(BareDoc), POINTER(BareTextPos), POINTER(BareRect),)),

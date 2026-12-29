@@ -148,6 +148,23 @@ void bare_doc_fold(BareDoc *d, int line, int count) {
 int bare_doc_folded(const BareDoc *d, int line) { return d && line >= 0 && line < d->count ? d->lines[line].fold : 0; }
 bool bare_doc_line_hidden(const BareDoc *d, int line) { return d && line >= 0 && line < d->count && d->lines[line].hidden; }
 
+void bare_doc_fold_many(BareDoc *d, const BareFold *f, int n) {
+    if (!d || !f || n <= 0) return;
+    for (int i = 0; i < n; i++)
+        if (f[i].line >= 0 && f[i].line < d->count && f[i].count > 0) d->lines[f[i].line].fold = f[i].count;
+    folds_apply(d);
+    for (int i = 0; i < d->sel_count; i++) {
+        BareSel *s = &d->sels[i];
+        int line = s->caret.line;
+        while (line > 0 && d->lines[line].hidden) line--;
+        if (line != s->caret.line) s->caret = s->anchor = (BareTextPos){ line, d->lines[line].len };
+        else if (d->lines[s->anchor.line].hidden) s->anchor = s->caret;
+        else continue;
+        s->has_goal = s->upstream = false;
+    }
+    bare__doc_sels_normalize(d);
+}
+
 void bare_doc_unfold_all(BareDoc *d) {
     if (!d || !d->fold_count) return;
     for (int i = 0; i < d->count; i++) d->lines[i].fold = 0;
