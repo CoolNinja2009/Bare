@@ -343,3 +343,9 @@ const char *bare_alike_answer(const BareNames *n, const char *word) {
     }
     return NULL;
 }
+
+const char *bare_alike_header(const char *name, bool call) {
+    for (size_t i = 0; i < sizeof standard / sizeof standard[0]; i++)
+        if (in_list(call ? standard[i].functions : standard[i].values, name)) return standard[i].header;
+    return NULL;
+}

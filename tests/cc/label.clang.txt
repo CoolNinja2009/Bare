@@ -1,0 +1,9 @@
+label.c:7:9: error: field designator 'label' does not refer to any field in type 'BareTextStyle' (aka 'struct BareTextStyle')
+../../include/bare.h:1004:66: note: expanded from macro 'bare_text'
+label.c:8:9: error: field designator 'width' does not refer to any field in type 'BareTextStyle' (aka 'struct BareTextStyle')
+../../include/bare.h:1004:66: note: expanded from macro 'bare_text'
+label.c:10:9: error: field designator 'font_size' does not refer to any field in type 'BareBox' (aka 'struct BareBox')
+../../include/bare.h:1415:93: note: expanded from macro 'bare_button'
+../../include/bare.h:1823:60: note: expanded from macro 'BARE__AFTER1'
+../../include/bare.h:1824:38: note: expanded from macro 'BARE__AFTER1_'
+../../include/bare.h:1816:38: note: expanded from macro 'BARE__X'

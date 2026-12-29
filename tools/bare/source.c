@@ -391,3 +391,8 @@ bool bare_source_makes(const BareSource *s, const char *name) {
     }
     return false;
 }
+
+bool bare_source_includes(const BareSource *s, const char *header) {
+    for (const char *p = s->text; (p = strstr(p, header)) != NULL; p++) if (p > s->text && p[-1] == '<' && p[strlen(header)] == '>') return true;
+    return false;
+}

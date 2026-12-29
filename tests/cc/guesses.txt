@@ -531,8 +531,8 @@ BareBox.scroll_y | use .scroll = BARE_SCROLL_Y, or .clip = true to cut off what 
 BareBox.scrollY | use .scroll = BARE_SCROLL_Y, or .clip = true to cut off what sticks out
 BareBox.alpha | use .opacity, from 0 to 1
 BareBox.transparency | .opacity is the opposite: 1 is solid, near 0 can hardly be seen
-BareBox.visible | leave the call out while it isn't shown: if (shown) { ... }
-BareBox.hidden | leave the call out while it isn't shown: if (shown) { ... }
+BareBox.visible | take it out, and put the whole call in an if: if (shown) { ... }
+BareBox.hidden | take it out, and put the whole call in an if: if (shown) { ... }
 BareBox.display | -
 BareBox.enabled | .disabled is the opposite
 BareBox.is_disabled | use .disabled
@@ -560,15 +560,15 @@ BareBox.translate | nothing turns. .offset moves it and .scale makes it larger
 BareBox.transition | use .animate, as in .animate = BARE_EASE(0.2f, BARE_EASE_OUT)
 BareBox.animation | use .animate, as in .animate = BARE_EASE(0.2f, BARE_EASE_OUT)
 BareBox.duration | -
-BareBox.font_size | only bare_text has .size
-BareBox.font | only bare_text has .font
-BareBox.fontWeight | that is for bare_text: use .weight, as in .weight = BARE_BOLD
-BareBox.bold | that is for bare_text: use .weight = BARE_BOLD
-BareBox.italic | only bare_text has .italic
+BareBox.font_size | leave it out: only bare_text has .size
+BareBox.font | leave it out: only bare_text has .font
+BareBox.fontWeight | leave it out: only bare_text has that
+BareBox.bold | leave it out: only bare_text has that
+BareBox.italic | leave it out: only bare_text has .italic
 BareBox.size_px | -
-BareBox.underline | only bare_text has .underline
-BareBox.placeholder | only bare_input has .placeholder
-BareBox.password | only bare_input has .password
+BareBox.underline | leave it out: only bare_text has .underline
+BareBox.placeholder | leave it out: only bare_input has .placeholder
+BareBox.password | leave it out: only bare_input has .password
 BareBox.on_click | it is no field, but an answer that the call gives back: if (bare_button(...).clicked) { ... }
 BareBox.onClick | it is no field, but an answer that the call gives back: if (bare_button(...).clicked) { ... }
 BareBox.onPress | it is no field, but an answer that the call gives back: if (bare_button(...).clicked) { ... }
@@ -579,7 +579,7 @@ BareBox.action | it is no field, but an answer that the call gives back: if (bar
 BareBox.clicked | it is no field, but an answer that the call gives back: if (bare_button(...).clicked) { ... }
 BareBox.hovered | it is no field, but an answer that the call gives back: if (bare_button(...).hovered) { ... }
 BareBox.click | it is no field, but an answer that the call gives back: if (bare_button(...).clicked) { ... }
-BareBox.text | put a text in it: bare_row(...) { bare_text(...); }
+BareBox.text | take it out, and put a bare_text(...) with it in the { }. Nothing else changes
 BareBox.title | -
 BareBox.label_text | -
 BareBox.content | -
@@ -657,16 +657,16 @@ BareTextStyle.text_decoration | use .underline = true or .strike = true
 BareTextStyle.strikethrough | use .strike
 BareTextStyle.uppercase | use .transform = BARE_UPPERCASE
 BareTextStyle.text_transform | use .transform = BARE_UPPERCASE or BARE_LOWERCASE
-BareTextStyle.padding | put a row around the text: bare_row(.padding = ...) { bare_text(...); }
+BareTextStyle.padding | take it out, and put bare_row(.padding = ...) { } around this bare_text. Nothing else changes
 BareTextStyle.margin | use .gap in the box around it, or .padding of that box
-BareTextStyle.width | put a row around the text: bare_row(.width = ...) { bare_text(...); }
-BareTextStyle.height | put a row around the text: bare_row(.height = ...) { bare_text(...); }
-BareTextStyle.max_width | put a row around the text: bare_row(.max_width = ...) { bare_text(...); }
-BareTextStyle.border | put a row around the text: bare_row(.border = ...) { bare_text(...); }
-BareTextStyle.radius | put a row around the text: bare_row(.radius = ...) { bare_text(...); }
-BareTextStyle.gap | put a row around the text: bare_row(.gap = ...) { bare_text(...); }
-BareTextStyle.visible | leave the call out while it isn't shown: if (shown) { ... }
-BareTextStyle.hidden | leave the call out while it isn't shown: if (shown) { ... }
+BareTextStyle.width | take it out, and put bare_row(.width = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.height | take it out, and put bare_row(.height = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.max_width | take it out, and put bare_row(.max_width = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.border | take it out, and put bare_row(.border = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.radius | take it out, and put bare_row(.radius = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.gap | take it out, and put bare_row(.gap = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.visible | take it out, and put the whole call in an if: if (shown) { ... }
+BareTextStyle.hidden | take it out, and put the whole call in an if: if (shown) { ... }
 BareTextStyle.z_index | what comes later lies on top
 BareTextStyle.alpha | use .opacity, from 0 to 1
 BareTextStyle.transparency | .opacity is the opposite: 1 is solid, near 0 can hardly be seen
@@ -681,10 +681,10 @@ BareTextStyle.selectable | -
 BareTextStyle.shadow_color | -
 BareTextStyle.ellipsize | use .ellipsis = true, with .nowrap = true or .max_lines
 BareTextStyle.truncate | use .ellipsis = true, with .nowrap = true or .max_lines
-BareTextStyle.grow | put a row around the text: bare_row(.grow = ...) { bare_text(...); }
-BareTextStyle.min_height | put a row around the text: bare_row(.min_height = ...) { bare_text(...); }
-BareTextStyle.justify | put a row around the text: bare_row(.justify = ...) { bare_text(...); }
-BareTextStyle.hover | it is no field, but an answer that the call gives back: if (bare_button(...).hovered) { ... }
+BareTextStyle.grow | take it out, and put bare_row(.grow = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.min_height | take it out, and put bare_row(.min_height = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.justify | take it out, and put bare_row(.justify = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.hover | take it out, and put bare_row(.hover = ...) { } around this bare_text. Nothing else changes
 BareInput.hint | use .placeholder
 BareInput.placeholder_text | use .placeholder
 BareInput.placeholderText | use .placeholder
@@ -841,3 +841,7 @@ BareTheme.info | the theme has no such colour. Write BARE_RGB(60, 130, 240)
 BareTheme.blue | the theme has no such colour. Write BARE_RGB(60, 130, 240)
 BareTheme.shadow | -
 BareTheme.link | -
+BareTextStyle.label | leave it out: a text is its own name. It belongs to the bare_input, bare_slider or bare_checkbox that the text describes
+BareTextStyle.aria_label | leave it out: a text is its own name. It belongs to the bare_input, bare_slider or bare_checkbox that the text describes
+BareTextStyle.placeholder | leave it out: it belongs to the bare_input that the text describes
+BareTextStyle.press | take it out, and put bare_row(.press = ...) { } around this bare_text. Nothing else changes

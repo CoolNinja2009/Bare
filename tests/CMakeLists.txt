@@ -1098,7 +1098,7 @@ expect #rows contains "Row 3"
         set_tests_properties(cc_variables PROPERTIES FIXTURES_SETUP cc_variables)
         list(APPEND cc -DVARIABLES=${variables})
     endif()
-    foreach(name fine theme fields other_kind input style no_address no_struct unknown constants events raylib imgui condition to_bool assign own mixed mixed_color callback number brackets)
+    foreach(name fine theme fields other_kind input style no_address no_struct unknown constants events raylib imgui condition to_bool assign own mixed mixed_color callback number brackets label headers)
         add_test(NAME cc_${name} COMMAND ${cc} -DCASE=${name} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cc/${name} -P ${CMAKE_CURRENT_SOURCE_DIR}/cc.cmake)
         set_tests_properties(cc_${name} PROPERTIES FIXTURES_REQUIRED cc_variables TIMEOUT 120)
     endforeach()

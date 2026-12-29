@@ -29,11 +29,12 @@ static const struct { BareErrorKind kind; bool swapped; const char *text; } know
     { BARE_ERR_NOT_STRUCT, false, "left of '.@' must have struct/union type" },
     { BARE_ERR_NOT_STRUCT, false, "member reference base type ~ is not a structure or union" },
 
-    { BARE_ERR_UNKNOWN, false, "implicit declaration of function '@'" },
+    { BARE_ERR_CALL, false, "implicit declaration of function '@'" },
     { BARE_ERR_UNKNOWN, false, "'@' undeclared" },
-    { BARE_ERR_UNKNOWN, false, "call to undeclared function '@'" },
+    { BARE_ERR_CALL, false, "call to undeclared function '@'" },
     { BARE_ERR_UNKNOWN, false, "use of undeclared identifier '@'" },
-    { BARE_ERR_UNKNOWN, false, "'@' undefined; assuming extern" },
+    { BARE_ERR_CALL, false, "'@' undefined; assuming extern" },
+    { BARE_ERR_CALL, false, "call to undeclared library function '@'" },
     { BARE_ERR_UNKNOWN, false, "'@': undeclared identifier" },
 
     { BARE_ERR_CONDITION, false, "used struct type value where scalar is required" },

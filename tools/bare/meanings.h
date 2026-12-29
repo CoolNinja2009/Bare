@@ -3,7 +3,10 @@
  *
  * "Use X" is an order, and a model obeys it. So a pair is in here only when the meaning, the type, the axis and the sign are the same. Where
  * one of them differs, the text says how. The left side is without _ and capitals. Every name on the right is looked for in bare.h before it
- * is said, so a change there makes a line silent and not wrong. tests/cc/guesses.txt has the answer to each. */
+ * is said, so a change there makes a line silent and not wrong. tests/cc/guesses.txt has the answer to each.
+ *
+ * And it obeys to the letter: a line that shows only the new call, as bare_row(...) { bare_text(...); }, costs it what stood in the old one. So
+ * a hint says what to take out or to put around, and that the rest stays. */
 #pragma once
 #include <stdbool.h>
 
@@ -58,6 +61,9 @@ static const struct { const char *kinds, *words, *note; } field_notes[] = {
     { "BareTheme", "warning warn caution yellow orange amber warningcolor", "the theme has no such colour. Write BARE_RGB(240, 170, 40)" },
     { "BareTheme", "success ok green positive successcolor", "the theme has no such colour. Write BARE_RGB(60, 180, 90)" },
     { "BareTheme", "info blue", "the theme has no such colour. Write BARE_RGB(60, 130, 240)" },
+    { "BareTextStyle", "label arialabel accessibilitylabel",
+      "leave it out: a text is its own name. It belongs to the bare_input, bare_slider or bare_checkbox that the text describes" },
+    { "BareTextStyle", "placeholder placeholdertext", "leave it out: it belongs to the bare_input that the text describes" },
     { "BareBox BareTextStyle BareInput", "margin margintop marginbottom marginleft marginright marginx marginy",
       "use .gap in the box around it, or .padding of that box" },
     { "BareBox", "paddingx paddingy paddingtop paddingright paddingbottom paddingleft paddinghorizontal paddingvertical",
@@ -99,7 +105,7 @@ static const struct { const char *kinds, *words, *note; } field_notes[] = {
     { "BareBox", "pressedcolor presscolor activecolor", "use .press, as in .press = { .color = ... }" },
     { "BareBox BareTextStyle", "transition animation", "use .animate, as in .animate = BARE_EASE(0.2f, BARE_EASE_OUT)" },
     { "BareBox BareTextStyle BareInput", "visible isvisible hidden ishidden show",
-      "leave the call out while it isn't shown: if (shown) { ... }" },
+      "take it out, and put the whole call in an if: if (shown) { ... }" },
     { "BareBox", "left top right bottom", "use .position = BARE_ABSOLUTE with .anchor, .x and .y" },
     { "BareBox BareTextStyle", "zindex zorder", "what comes later lies on top" },
     { "BareBox", "transform translate rotate rotation", "nothing turns. .offset moves it and .scale makes it larger" },
@@ -278,6 +284,18 @@ static const char answer_words[] = "is was button item element box widget on";  
 static const char colours[] = "gray red green blue yellow orange purple pink brown cyan magenta violet teal navy gold lime lightgray lightgrey darkgray darkgrey";
 static const char colour_words[] = "color light dark bright deep sky";
 static const char colour_note[] = "use BARE_HEX(rgb) or BARE_RGB(r, g, b)";
+
+/* C's own, by the header that has them. Not every compiler says which. */
+static const struct { const char *header, *functions, *values; } standard[] = {
+    { "stdlib.h", "atof atoi atol strtol strtod strtof strtoul abs malloc calloc realloc free exit qsort bsearch rand srand getenv", "RAND_MAX EXIT_SUCCESS EXIT_FAILURE" },
+    { "string.h", "strlen strcmp strncmp strcpy strncpy strcat strncat strstr strchr strrchr strtok strdup memcpy memmove memset memcmp", "" },
+    { "stdio.h", "snprintf sprintf printf fprintf sscanf puts fopen fclose fgets fputs fread fwrite fscanf remove rename", "EOF" },
+    { "ctype.h", "tolower toupper isdigit isalpha isalnum isspace isupper islower ispunct", "" },
+    { "math.h", "fabs fabsf sin sinf cos cosf tan tanf atan2 atan2f exp log log10 floor floorf ceil ceilf round roundf lround pow powf sqrt sqrtf fmod fmodf fmin fmax", "" },
+    { "time.h", "time clock localtime gmtime strftime mktime difftime", "CLOCKS_PER_SEC" },
+    { "limits.h", "", "INT_MAX INT_MIN UINT_MAX LONG_MAX" },
+    { "float.h", "", "FLT_MAX DBL_MAX FLT_EPSILON" },
+};
 
 /* raylib's and raygui's names, and Dear ImGui's behind "ImGui::" (or ig, in C). Without a note: nothing here is close. */
 typedef enum { RAYLIB, WINDOWS_TOO, IMGUI } Library;   /* WINDOWS_TOO: windows.h has a function of this name, which the app may mean */

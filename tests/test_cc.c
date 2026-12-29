@@ -14,7 +14,7 @@ static const char *scratch;   /* a file to write to */
 #define HEADER "../../include/bare.h"
 
 static const char *const cases[] = { "theme", "fields", "other_kind", "input", "style", "no_address", "no_struct", "unknown", "constants", "events",
-                                     "raylib", "imgui", "condition", "to_bool", "assign", "own", "mixed", "mixed_color", "callback", "number", "brackets" };
+                                     "raylib", "imgui", "condition", "to_bool", "assign", "own", "mixed", "mixed_color", "callback", "number", "brackets", "label", "headers" };
 static const char *const compilers[] = { "gcc", "clang", "msvc" };
 enum { CASES = sizeof cases / sizeof cases[0] };
 
@@ -123,11 +123,11 @@ TEST(other_words_for_a_field) {
     CHECK(says("BareBox", "colour", ": use .color."));
     CHECK(says("BareBox", "heigth", ": use .height."));
     CHECK(says("BareBox", "margin", "use .gap in the box around it"));
-    CHECK(says("BareBox", "font_size", ": only bare_text has .size."));
-    CHECK(says("BareBox", "placeholder", ": only bare_input has .placeholder."));
-    CHECK(says("BareTextStyle", "width", "bare_row(.width = ...) { bare_text(...); }"));
+    CHECK(says("BareBox", "font_size", ": leave it out: only bare_text has .size."));
+    CHECK(says("BareBox", "placeholder", ": leave it out: only bare_input has .placeholder."));
+    CHECK(says("BareTextStyle", "width", "put bare_row(.width = ...) { } around this bare_text. Nothing else changes."));
     CHECK(says("BareTextStyle", "onClick", "if (bare_button(...).clicked) { ... }"));
-    CHECK(says("BareBox", "text", ": put a text in it: bare_row(...) { bare_text(...); } It has:"));
+    CHECK(says("BareBox", "text", ": take it out, and put a bare_text(...) with it in the { }. Nothing else changes. It has:"));
     CHECK(says("BareInput", "background", ".style = &bare_theme()->input, .color = ..."));   /* its own .color is the text's */
     CHECK(says("BareColor", "red", ": use .r. It has: r g b a"));
 }
@@ -338,6 +338,63 @@ TEST(syntax) {
     CHECK(!wrong);
 }
 
+/* What the hint makes of the line itself. A model that obeys it to the letter must not lose a part of its program. */
+TEST(nothing_is_lost) {
+    static const char *const lines[][3] = {
+        { "bare_text(\"a\", .padding = n * 2, .size = 9);", "BareTextStyle padding", ": take it out, and put bare_row(.padding = n * 2) { } around this bare_text. N" },
+        { "bare_text(\"a\", .maxWidth = 90);", "BareTextStyle maxWidth", "put bare_row(.max_width = 90) { } around this bare_text. N" },
+        { "bare_span(\"a\", .label = \"b\");", "BareTextStyle label", ": leave it out: a text is its own name." },
+        { "bare_text(\"a\", .width = 90); bare_text(\"b\", .width = 80);", "BareTextStyle width", "put bare_row(.width = ...) { } around" },
+        { "bare_text(\"a\", .image = load(\"b\"));", "BareTextStyle image", "put bare_row(.image = ...) { } around" },
+        { "bare_row(.width = 90, .text = \"a\") {}", "BareBox text", "put a bare_text(...) with it in the { } of this bare_row. N" },
+        { "bare_box(.width = 90, .text = \"a\");", "BareBox text", ": bare_box has no { }. Make it a bare_row(...) { } with all its other fields, and put its text in a bare_text(...) in the { } It" },
+        { "bare_row(.font_size = 20) {}", "BareBox font_size", ": take it out, and give the bare_text in its { } .size. It" },
+        { "bare_row(.bold = true) {}", "BareBox bold", ": that is for the bare_text in its { }: use .weight = BARE_BOLD. It" },
+        { "bare_button(\"a\", .bold = true);", "BareBox bold", ": leave it out: only bare_text has that. It" } };
+    char path[600], output[900];
+    snprintf(path, sizeof path, "%s.c", scratch);
+    for (int i = 0; i < (int)(sizeof lines / sizeof lines[0]); i++) {
+        FILE *f = bare_open(path, "wb");
+        CHECK(f);
+        if (!f) return;
+        fprintf(f, "    %s\n", lines[i][0]);
+        fclose(f);
+        const char *member = strchr(lines[i][1], ' ');
+        snprintf(output, sizeof output, "%s:1:5: error: '%.*s' has no member named '%s'\n", path, (int)(member - lines[i][1]), lines[i][1], member + 1);
+        const char *got = hints(output, HEADER);
+        bool right = strstr(got, lines[i][2]) != NULL;
+        if (!right) printf("    %s\n      %s\n", lines[i][0], got);
+        CHECK(right);
+    }
+}
+
+/* A function of C whose header isn't there. */
+TEST(headers) {
+    static const char *const lines[][3] = {
+        { "n = atoi(s);", "implicit declaration of function 'atoi'", ": atoi is C's own. Put this line at the top of cc_messages.txt.c: #include <stdlib.h>\n" },
+        { "n = strlen(s);", "call to undeclared library function 'strlen' with type 'unsigned long (const char *)'", "#include <string.h>\n" },
+        { "n = isdigit(*s);", "call to undeclared function 'isdigit'", "#include <ctype.h>\n" },
+        { "n = floor(x);", "implicit declaration of function 'floor'", "#include <math.h>\n" },
+        { "n = RAND_MAX;", "'RAND_MAX' undeclared", "#include <stdlib.h>\n" },
+        { "time = 3;", "'time' undeclared", NULL },                                     /* a variable is missing */
+        { "n = round(x); } static int round(int x) {", "implicit declaration of function 'round'", NULL },
+        { "\n#include <math.h>\n floor(x);", "implicit declaration of function 'floor'", NULL } };
+    char path[600], output[900];
+    snprintf(path, sizeof path, "%s.c", scratch);
+    for (int i = 0; i < (int)(sizeof lines / sizeof lines[0]); i++) {
+        FILE *f = bare_open(path, "wb");
+        CHECK(f);
+        if (!f) return;
+        fprintf(f, "    %s\n", lines[i][0]);
+        fclose(f);
+        snprintf(output, sizeof output, "%s:1:9: error: %s\n", path, lines[i][1]);
+        const char *got = hints(output, HEADER);
+        bool right = lines[i][2] ? strstr(got, lines[i][2]) != NULL : !*got;
+        if (!right) printf("    %s\n      %s\n", lines[i][0], got);
+        CHECK(right);
+    }
+}
+
 /* t->danger: with the field that it was for, and without one if that isn't clear. */
 TEST(missing_colours) {
     static const char *const lines[][2] = {
@@ -360,8 +417,9 @@ TEST(missing_colours) {
         fclose(f);
         snprintf(output, sizeof output, "%s:3:9: error: 'BareTheme' has no member named 'danger'\n", path);
         const char *got = hints(output, HEADER);
-        CHECK(strstr(got, lines[i][1]));
-        if (!strstr(got, lines[i][1])) printf("    %s\n      %s\n", lines[i][0], got);
+        bool right = strstr(got, lines[i][1]) != NULL;
+        if (!right) printf("    %s\n      %s\n", lines[i][0], got);
+        CHECK(right);
     }
 }
 
@@ -432,6 +490,8 @@ int main(int argc, char **argv) {
     RUN(mixed_up);
     RUN(right_beside_wrong);
     RUN(missing_colours);
+    RUN(nothing_is_lost);
+    RUN(headers);
     RUN(syntax);
     RUN(own_style);
     RUN(which_call);

@@ -6,6 +6,7 @@ typedef enum BareErrorKind {
     BARE_ERR_CONVERT,      /* a value of type `a` where a `b` must stand. Both as the compiler has them */
     BARE_ERR_NOT_STRUCT,   /* .a behind what is no struct; a is "" when the compiler doesn't say it */
     BARE_ERR_UNKNOWN,      /* nothing has the name `a` */
+    BARE_ERR_CALL,         /* the same, and it is called */
     BARE_ERR_CONDITION,    /* a struct as a condition, or with ! && || */
     BARE_ERR_ASSIGN,       /* a value for what can't have one */
     BARE_ERR_ADDRESS,      /* & before what has no address */

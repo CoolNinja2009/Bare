@@ -1,0 +1,3 @@
+hint     headers.c:7: atof is C's own. Put this line at the top of headers.c: #include <stdlib.h>
+hint     headers.c:9: strlen is C's own. Put this line at the top of headers.c: #include <string.h>
+hint     headers.c:10: time is C's own. Put this line at the top of headers.c: #include <time.h>

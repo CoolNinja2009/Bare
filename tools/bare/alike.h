@@ -15,6 +15,8 @@ const char *bare_alike_name(const BareNames *n, const char *name);
 /* A choice: the functions and macros (for bare_...) or the constants (for BARE_...) that are like it, the best first. */
 int bare_alike_names(const BareNames *n, const char *name, const BareName *to[], int cap);
 
+/* The header of C that has this function (call), or this value. NULL: none. */
+const char *bare_alike_header(const char *name, bool call);
 /* raylib's, or ImGui's behind ImGui::. "": it is theirs, and nothing is close. *unsure: windows.h has it too. NULL: neither's. */
 const char *bare_alike_foreign(const BareNames *n, const char *name, bool imgui, bool *unsure);
 

@@ -49,4 +49,5 @@ int bare_source_line(const BareSource *s, const char *at);
 const char *bare_source_declared(const BareSource *s, const char *name, int *stars);
 /* What follows a word and "::", as Button in ImGui::Button. */
 const char *bare_source_after_colons(const BareSource *s, const char *word, int line);
+bool bare_source_includes(const BareSource *s, const char *header);
 bool bare_source_makes(const BareSource *s, const char *name);   /* it has a function of this name */
