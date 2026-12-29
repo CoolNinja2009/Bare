@@ -32,6 +32,7 @@ ANSWER = 2500        # tokens of an answer
 SAID = 2500          # characters of an error that a model gets to read
 WARNED = 1000        # of them for the warnings of a program that built
 LONGEST = 1800       # seconds for one answer
+WARMTH = 0.4         # the temperature when there are several runs, so that they differ; one run is at 0
 BUILD, RUN = 180, 90 # seconds for one main.c and for one script; `bare test` stops the app itself after 30
 
 SYSTEM = """You write small desktop apps in C11 with the UI framework Bare. This is what you have to read about it:
@@ -353,12 +354,12 @@ def judge(app, source, script, folder):
     return how, "The program was built. The test of it printed this:", said
 
 
-def try_model(model, app, page, tasks, folder):
-    """All tasks with one model. False: Ollama stopped answering, and the numbers are those until then."""
+def try_model(model, app, page, tasks, folder, seed=1, warmth=0):
+    """All tasks with one model: how many it solved within 1, 2 and 3 tries. None: Ollama stopped answering, and what is printed counts until then."""
     thinks = "thinking" in ask("/api/show", {"model": model}).get("capabilities", [])
     def chat(messages, answer=ANSWER):
         body = {"model": model, "messages": messages, "stream": False, "keep_alive": "5m",
-                "options": {"temperature": 0, "seed": 1, "num_ctx": CONTEXT, "num_predict": answer}}
+                "options": {"temperature": warmth, "seed": seed, "num_ctx": CONTEXT, "num_predict": answer}}
         return ask("/api/chat", {**body, "think": False} if thinks else body, LONGEST)
     system = {"role": "system", "content": SYSTEM.format(page=page)}
     size = chat([system], 1)["prompt_eval_count"]       # loads it, before the clock starts
@@ -395,7 +396,7 @@ def try_model(model, app, page, tasks, folder):
             break
     print(f"  solved within {' / '.join(str(i + 1) for i in range(TRIES))} tries: {', '.join(map(str, solved))} of {len(tasks)}{broken_off}")
     print(f"  {time.time() - began:.0f} s, {wrote / max(spent, 1e-9):.0f} tokens a second, at most {most} of {CONTEXT} tokens", flush=True)
-    return not broken_off
+    return None if broken_off else solved
 
 
 # ---- --check ----
@@ -566,6 +567,8 @@ def main():
     p.add_argument("--deps", type=Path, help="a folder with sdl3-src and stb-src (default: those of this copy's build/, if it has them)")
     p.add_argument("--cmake", action="append", default=[], metavar="ARG", help="one more argument for CMake, such as --cmake=-GNinja")
     p.add_argument("--wait", type=float, default=5, help="minutes to wait for a GPU that others use")
+    p.add_argument("--runs", type=int, default=1, metavar="N", help=f"N runs, each with a seed of its own, at a temperature of {WARMTH}, and their average "
+                   "(default: one run at 0). One run says little: a changed sentence on the page can move it by two tasks")
     p.add_argument("--room", type=float, default=ROOM, metavar="GB",
                    help=f"graphics memory that has to be free beside the model's own size (default: {ROOM}). With less, also below 0, a part "
                    "of it may run on the processor, slowly")
@@ -596,8 +599,18 @@ def main():
             continue
         folder = out / f"{a.page}{what}-{re.sub(r'[^A-Za-z0-9.]+', '-', model)}"
         try:
-            if not try_model(model, app, page, tasks, folder):
-                left_out = 2
+            if a.runs <= 1:
+                if try_model(model, app, page, tasks, folder) is None:
+                    left_out = 2
+            else:
+                runs = [try_model(model, app, page, tasks, folder / f"run{i + 1}", i + 1, WARMTH) for i in range(a.runs)]
+                whole = [solved for solved in runs if solved is not None]
+                if len(whole) < a.runs:
+                    left_out = 2
+                if whole:
+                    average = ", ".join(f"{sum(n) / len(whole):.1f}" for n in zip(*whole))
+                    print(f"\n{model}: {average} of {len(tasks)} solved within {' / '.join(str(i + 1) for i in range(TRIES))} tries, "
+                          f"on average over {len(whole)} runs", flush=True)
         except OSError as e:
             print(f"{model}: no answer: run broken off ({e})")
             left_out = 2
