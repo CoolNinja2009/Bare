@@ -1469,6 +1469,10 @@ void  bare_window_close(void);          /* as the close button: bare_frame retur
  * and only on Windows: elsewhere it does nothing. */
 void  bare_window_cpu(bool on);
 bool  bare_window_cpu_on(void);
+/* On a PC with two GPUs, draw on the one that saves power (the integrated one), so the discrete GPU can sleep. Without this call,
+ * Bare takes the fast one, which is right for a game. Before bare_prepare and the first window: a device that exists stays.
+ * BARE_GPU=low or BARE_GPU=high in the environment decides in place of the app. */
+void  bare_window_low_power(bool on);
 /* A close guard, for an app with work that is not saved: while it is on, the
  * close button (and Alt+F4) does not close the window. bare_window_close_asked
  * is true once for each such ask; the app asks the user, then calls

@@ -21,7 +21,7 @@
 #include "soft.h"
 #include <string.h>
 
-void bare__d3d12_warm_start(void);     /* d3d12_warm.c */
+void bare__d3d12_warm_start(bool low_power);     /* d3d12_warm.c */
 void bare__d3d12_warm_wait(void);
 void bare__d3d12_warm_release(void);
 
@@ -320,6 +320,18 @@ static struct {
     bool   stuck;       /* the way back to the CPU failed: not again */
 } cpu;
 
+/* bare_window_low_power: the GPU that saves power, on a PC with two. */
+static bool low_power;
+
+void bare__sdl3gpu_low_power(bool on) { low_power = on; }
+
+static bool wants_low_power(void) {
+    const char *gpu_env = SDL_getenv("BARE_GPU");
+    if (gpu_env && !SDL_strcasecmp(gpu_env, "low")) return true;
+    if (gpu_env && !SDL_strcasecmp(gpu_env, "high")) return false;
+    return low_power;
+}
+
 static bool resting(void) { return early.soft && !early.never && !early.thread; }
 
 static void early_change(void);
@@ -330,7 +342,7 @@ static void start_device(void) {
     bare__soft_rest(early.soft, false);
     SDL_SetAtomicInt(&early.done, 0);
     early.ok = false;
-    bare__d3d12_warm_start();
+    bare__d3d12_warm_start(wants_low_power());
     early.thread = SDL_CreateThread(early_thread, "bare gpu", NULL);
     if (!early.thread) early_thread(NULL);
 }
@@ -418,11 +430,18 @@ static void *add_window(const BarePlatform *platform) {
 static bool init_device(void) {
     bool debug = SDL_getenv("BARE_GPU_DEBUG") != NULL;
     bare__d3d12_warm_wait();   /* the device SDL is about to create is alive already (d3d12_warm.c) */
-    gpu.device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL | SDL_GPU_SHADERFORMAT_DXBC |
-                                     SDL_GPU_SHADERFORMAT_MSL, debug, NULL);
+    SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXBC_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, debug);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_PREFERLOWPOWER_BOOLEAN, wants_low_power());
+    gpu.device = SDL_CreateGPUDeviceWithProperties(props);
+    SDL_DestroyProperties(props);
     bare__d3d12_warm_release();
     if (!gpu.device) {
-        SDL_Log("bare: SDL_CreateGPUDevice failed: %s", SDL_GetError());
+        SDL_Log("bare: SDL_CreateGPUDeviceWithProperties failed: %s", SDL_GetError());
         return false;
     }
     return true;
@@ -1979,7 +1998,7 @@ bool bare__sdl3gpu_has_device(void) { return gpu.device != NULL; }
 
 /* Called before the platform opens the window, so the D3D12 device is being made while SDL starts. */
 BareRenderer bare__sdl3gpu_renderer(void) {
-    if (!cpu.want) bare__d3d12_warm_start();
+    if (!cpu.want) bare__d3d12_warm_start(wants_low_power());
     BareRenderer r = { .init = init, .render = render, .shutdown = shutdown_renderer, .read_frames = read_frames,
                        .last_frame = last_frame, .add_window = add_window, .remove_window = remove_window,
                        .capture = capture_window, .set_desktop = set_desktop,

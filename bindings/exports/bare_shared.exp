@@ -162,6 +162,7 @@ _bare_window_focused
 _bare_window_frames
 _bare_window_free
 _bare_window_guard_close
+_bare_window_low_power
 _bare_window_maximize
 _bare_window_maximized
 _bare_window_minimize
