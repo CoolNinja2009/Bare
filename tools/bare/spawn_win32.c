@@ -13,6 +13,7 @@
 #define END_S  5.0          /* the app's time to end once the script is done */
 #define DESKTOP L"bare-test"   /* tests/test_unseen_win32.c, test_desktop_win32.c and apps/rude.c know this name */
 #define KEEP_S  300         /* how long the hidden desktop stays, from when it was made */
+#define HELD_S  2.0         /* a killed app goes within milliseconds, whatever its threads wait for, unless Windows itself holds one of them */
 #define KILLED 0x62617265u  /* the exit code of what we kill, to tell it from an app that ended at that very moment */
 
 /* ---- text ------------------------------------------------------------------- */
@@ -352,9 +353,14 @@ BareSpawnResult bare_spawn(const BareSpawn *s) {
     close(in), close(out), close(p.hThread);
     if (r.started) {
         watch(s, p.hProcess, &r);
+        double killed_at = bare__clock();
         kill_all(job);
         DWORD code = 0;
         bool gone = WaitForSingleObject(p.hProcess, 5000) == WAIT_OBJECT_0;
+        double held = bare__clock() - killed_at;
+        if (r.timed_out && held > HELD_S && !*r.note)
+            snprintf(r.note, sizeof r.note, "the app took %.1f s to go after it was killed, so Windows was holding it (a disk that didn't answer?), and it "
+                     "may not be the app's fault. Run it again", held);
         GetExitCodeProcess(p.hProcess, &code);
         if (gone && code != KILLED) r.timed_out = false;   /* it ended by itself just before */
         r.perhaps_abort = !r.timed_out && !r.interrupted && code == 3;
