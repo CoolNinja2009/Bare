@@ -163,6 +163,7 @@ EXPORTS
     bare_window_frames
     bare_window_free
     bare_window_guard_close
+    bare_window_low_power
     bare_window_maximize
     bare_window_maximized
     bare_window_minimize
