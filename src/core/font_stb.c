@@ -2,8 +2,9 @@
  *
  * "Shaping" here is a code point -> glyph map plus pair kerning (GPOS or
  * kern table), and for Arabic and Hebrew the joined letters, lam-alef and the
- * place of marks. Scripts that reorder letters (Devanagari, Thai...) aren't
- * shaped; HarfBuzz can do that behind the same interface. */
+ * place of marks. The scripts of India have their conjuncts and the order of
+ * their vowels, without the finer rules of a font; Khmer, Burmese and Tibetan
+ * aren't shaped. HarfBuzz can do that behind the same interface. */
 #include "internal.h"
 #include <string.h>
 
@@ -38,10 +39,21 @@ typedef struct StbScript {
     uint32_t mark[MARK_LOOKUPS]; int marks;
 } StbScript;
 
+/* The same for the scripts of India: the ligatures of a syllable, and its marks. */
+enum { NUKT, AKHN, RPHF, RKRF, PREF, BLWF, HALF, PSTF, VATU, CJCT, HALN, ABVS, BLWS, PSTS, INDIC_FORMS };
+#define INDIC_SCRIPTS 10
+#define INDIC_LOOKUPS 8
+#define INDIC_LONGEST 24       /* characters of a syllable */
+typedef struct StbIndic { bool ready; uint32_t form[INDIC_FORMS][INDIC_LOOKUPS]; StbScript marks; } StbIndic;
+/* BEFORE: a vowel that is written before the letter; LAST: a sign at the end of the syllable */
+typedef enum IndicKind { IND_NONE, IND_LETTER, IND_NUKTA, IND_VIRAMA, IND_BEFORE, IND_SIGN, IND_LAST, IND_JOINER, IND_REPH } IndicKind;
+typedef struct IndicSlot { uint32_t glyph, first; IndicKind kind; bool before, blank, ra; float x; } IndicSlot;
+
 typedef struct StbFont {
     stbtt_fontinfo info;
     uint32_t       size;                /* of the file: no read goes past it */
     StbScript      script[2];           /* Arabic, Hebrew */
+    StbIndic      *indic;               /* INDIC_SCRIPTS, NULL until a text needs them */
     BareAllocator  alloc;
     int            ascii[128];          /* glyph per ASCII code point, -1 = not looked up */
     unsigned char *bitmap;  int bitmap_cap;
@@ -293,21 +305,185 @@ static void shape_rtl(StbFont *f, float s, const char *utf8, int len, BareShaped
     }
 }
 
+/* ---- the scripts of India ------------------------------------------------------------
+ *
+ * One syllable at a time: consonants that a virama binds become conjuncts and half letters (GSUB ligatures), a vowel that
+ * is written before its consonant goes there, and so does the reph to the end. Each character keeps its own glyph slot, as
+ * above: what a ligature takes in is blank, and only x_offset moves. Left out, for HarfBuzz: contextual lookups and vowels
+ * with a part on both sides (U+0BCA), which are one glyph here. */
+
+static bool ligate(const StbFont *f, uint32_t lookup, IndicSlot *v, int n, int p) {
+    for (uint32_t i = 0, subs = u16(f, lookup + 4); i < subs; i++) {
+        uint32_t type, s = subtable(f, lookup, i, 7, &type);
+        int c = type == 4 ? covered(f, s + u16(f, s + 2), v[p].glyph) : -1;
+        if (c < 0) continue;
+        uint32_t set = s + u16(f, s + 6 + 2 * (uint32_t)c);
+        for (uint32_t k = 0, m = u16(f, set); k < m; k++) {
+            uint32_t lig = set + u16(f, set + 2 + 2 * k), parts = u16(f, lig + 2), have = 1;
+            int q = p + 1, last = p;
+            for (; have < parts && q < n; q++) {
+                if (v[q].blank) continue;
+                if (v[q].before || v[q].glyph != u16(f, lig + 2 + 2 * have)) break;
+                have++;
+                last = q;
+            }
+            if (parts < 2 || have != parts) continue;
+            v[p].glyph = u16(f, lig);
+            for (q = p + 1; q <= last; q++) v[q].blank = true;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void ligate_all(const StbFont *f, const StbIndic *sc, int feature, IndicSlot *v, int from, int n, bool before_letter) {
+    for (int l = 0; l < INDIC_LOOKUPS && sc->form[feature][l]; l++)
+        for (int p = from; p < n; p++) {
+            if (v[p].blank || v[p].before || v[p].kind == IND_REPH) continue;
+            if (before_letter) {                      /* a half letter only stands before another letter */
+                int q = p + 1;
+                while (q < n && v[q].kind != IND_LETTER) q++;
+                if (q == n) break;
+            }
+            ligate(f, sc->form[feature][l], v, n, p);
+        }
+}
+
+static StbIndic *indic_of(StbFont *f, int block) {
+    if (!f->indic) {
+        f->indic = bare__alloc(&f->alloc, sizeof *f->indic * INDIC_SCRIPTS);
+        if (!f->indic) return NULL;
+        memset(f->indic, 0, sizeof *f->indic * INDIC_SCRIPTS);
+    }
+    StbIndic *s = &f->indic[block];
+    if (s->ready) return s;
+    s->ready = true;
+    static const char *const tags[INDIC_SCRIPTS] = { "dev2", "bng2", "gur2", "gjr2", "ory2", "tml2", "tel2", "knd2", "mlm2", "sinh" };
+    static const char *const names[INDIC_FORMS] = { "nukt", "akhn", "rphf", "rkrf", "pref", "blwf", "half", "pstf", "vatu", "cjct", "haln", "abvs", "blws", "psts" };
+    uint32_t gsub = find_table(f, "GSUB"), gpos = find_table(f, "GPOS");
+    for (int i = 0; i < INDIC_FORMS; i++) feature_lookups(f, gsub, tags[block], names[i], s->form[i], INDIC_LOOKUPS);
+    s->marks.marks = feature_lookups(f, gpos, tags[block], "abvm", s->marks.mark, MARK_LOOKUPS);
+    s->marks.marks += feature_lookups(f, gpos, tags[block], "blwm", s->marks.mark + s->marks.marks, MARK_LOOKUPS - s->marks.marks);
+    return s;
+}
+
+static IndicKind indic_kind(uint32_t cp) {
+    if (cp == 0x200C || cp == 0x200D) return IND_JOINER;
+    if (!bare__indic(cp)) return IND_NONE;
+    uint32_t o = cp & 0x7F;
+    if (cp >= 0x0D80) {                               /* Sinhala has an order of its own */
+        if (o == 0x4A) return IND_VIRAMA;
+        return o >= 0x1A && o <= 0x46 ? IND_LETTER : o == 0x59 || o == 0x5B ? IND_BEFORE : (o >= 0x4F && o <= 0x5F) || o == 0x72 || o == 0x73 ? IND_SIGN :
+               o >= 0x01 && o <= 0x03 ? IND_LAST : IND_NONE;
+    }
+    static const uint8_t before[9][3] = { { 0x3F, 0x4E }, { 0x3F, 0x47, 0x48 }, { 0x3F }, { 0x3F }, { 0x47 }, { 0x46, 0x47, 0x48 }, { 0 }, { 0 }, { 0x46, 0x47, 0x48 } };
+    const uint8_t *b = before[(cp - 0x0900) >> 7];
+    if (o == b[0] || o == b[1] || o == b[2]) return o ? IND_BEFORE : IND_LAST;
+    if (o == 0x4D) return IND_VIRAMA;
+    if (o == 0x3C) return IND_NUKTA;
+    if ((o >= 0x15 && o <= 0x39) || (o >= 0x58 && o <= 0x5F)) return IND_LETTER;
+    if (cp >= 0x0980 && cp < 0x0A00 && (o == 0x70 || o == 0x71)) return IND_LETTER;     /* the ra and va of Assamese */
+    if (o <= 0x03) return IND_LAST;
+    return (o >= 0x3E && o <= 0x4C) || (o >= 0x55 && o <= 0x57) || o == 0x62 || o == 0x63 || (o >= 0x51 && o <= 0x54) ? IND_SIGN : IND_NONE;
+}
+
+static void indic_syllable(StbFont *f, const StbIndic *sc, float s, BareShapedGlyph *out, IndicSlot *v, int n) {
+    bool reph = n > 2 && v[0].ra && v[1].kind == IND_VIRAMA && (v[2].kind == IND_LETTER || (v[2].kind == IND_JOINER && sc == f->indic + 9));
+    if (reph) {
+        uint32_t was = v[0].glyph;
+        for (int l = 0; l < INDIC_LOOKUPS && sc->form[RPHF][l] && v[0].glyph == was; l++) ligate(f, sc->form[RPHF][l], v, n, 0);
+        if (v[0].glyph != was) v[0].kind = IND_REPH;
+    }
+    ligate_all(f, sc, NUKT, v, 0, n, false);
+    ligate_all(f, sc, AKHN, v, 0, n, false);
+    ligate_all(f, sc, RKRF, v, 0, n, false);
+    for (int p = 1; p < n; p++)                       /* the ra of Malayalam goes before its letter */
+        if (v[p].kind == IND_VIRAMA && !v[p].blank)
+            for (int l = 0; l < INDIC_LOOKUPS && sc->form[PREF][l]; l++) if (ligate(f, sc->form[PREF][l], v, n, p)) { v[p].before = true; break; }
+    ligate_all(f, sc, BLWF, v, 1, n, false);
+    ligate_all(f, sc, PSTF, v, 1, n, false);
+    ligate_all(f, sc, HALF, v, 0, n, true);
+    ligate_all(f, sc, VATU, v, 0, n, false);
+    ligate_all(f, sc, CJCT, v, 0, n, false);
+    ligate_all(f, sc, HALN, v, 0, n, false);
+    ligate_all(f, sc, ABVS, v, 0, n, false);
+    ligate_all(f, sc, BLWS, v, 0, n, false);
+    ligate_all(f, sc, PSTS, v, 0, n, false);
+
+    int cut = 0;                                      /* a virama that still shows ends what the vowel can't go before */
+    for (int i = 0; i + 1 < n; i++) {
+        if (v[i].kind != IND_VIRAMA || v[i].blank || v[i].before || v[i].glyph != v[i].first) continue;
+        for (int k = i + 1; k < n; k++) if (v[k].kind == IND_LETTER) { cut = i + 1; break; }
+    }
+    float at = 0, base_x = 0, x = 0;
+    int base = -1;
+    for (int i = 0; i < n; i++) {
+        if (v[i].blank) { out[i].glyph = (uint32_t)glyph_of(f, ' '); out[i].advance = 0; }
+        else if (v[i].glyph != v[i].first) { out[i].glyph = v[i].glyph; out[i].advance = advance_of(f, v[i].glyph, s); }
+    }
+    for (int part = 0; part < 5; part++)              /* before the cut, the vowel, the letters, the reph, the last signs */
+        for (int i = 0; i < n; i++) {
+            int mine = v[i].kind == IND_REPH ? 3 : i < cut ? 0 : v[i].before ? 1 : v[i].kind == IND_LAST ? 4 : 2;
+            if (mine != part || v[i].blank) continue;
+            v[i].x = at;
+            int dx, dy;
+            if (base >= 0 && mark_place(f, &sc->marks, out[base].glyph, out[i].glyph, false, 99, &dx, &dy)) {
+                v[i].x = base_x + (float)dx * s;
+                out[i].y_offset = -(float)dy * s;
+                out[i].advance = 0;
+            } else if (part != 1 && out[i].advance > 0) { base = i; base_x = at; }
+            at += out[i].advance;
+        }
+    for (int i = 0; i < n; i++) {
+        out[i].x_offset = v[i].blank ? 0 : v[i].x - x;
+        x += out[i].advance;
+    }
+}
+
+static void shape_indic(StbFont *f, float s, const char *utf8, int len, BareShapedGlyph *out, int n) {
+    IndicSlot v[INDIC_LONGEST];
+    for (int i = 0; i < n;) {
+        uint32_t cp = code_at(utf8, len, &out[i]);
+        if (indic_kind(cp) != IND_LETTER || !out[i].glyph) { i++; continue; }
+        int block = (int)((cp - 0x0900) >> 7), k = 0;
+        bool bound = true, vowel = false;             /* bound: a letter can follow */
+        for (; i + k < n && k < INDIC_LONGEST; k++) {
+            uint32_t c = code_at(utf8, len, &out[i + k]);
+            IndicKind kind = indic_kind(c);
+            if (kind == IND_NONE || !out[i + k].glyph || (kind != IND_JOINER && (int)((c - 0x0900) >> 7) != block)) break;
+            if (kind == IND_LETTER && !bound) break;
+            if (kind == IND_JOINER && !bound) break;
+            bound = kind == IND_VIRAMA ? !vowel : kind == IND_JOINER ? bound : false;
+            vowel = vowel || kind == IND_SIGN || kind == IND_BEFORE || kind == IND_LAST;
+            uint32_t g = out[i + k].glyph;
+            v[k] = (IndicSlot){ .glyph = g, .first = g, .kind = kind, .before = kind == IND_BEFORE, .blank = kind == IND_JOINER,
+                                .ra = kind == IND_LETTER && (c & 0x7F) == (block == 9 ? 0x3Bu : 0x30u) };
+        }
+        const StbIndic *sc = k > 1 ? indic_of(f, block) : NULL;
+        if (sc) indic_syllable(f, sc, s, out + i, v, k);
+        i += k;
+    }
+}
+
+/* Characters that only change the look of others: without them a font would show a gap or a box. */
+static bool invisible(uint32_t cp) { return cp >= 0x200B && ((cp <= 0x200F) || cp == 0x2060 || (cp >= 0xFE00 && cp <= 0xFE0F) || cp == 0xFEFF); }
+
 static int stb_shape(void *font, float px, const char *utf8, int len, BareShapedGlyph *out, int cap) {
     StbFont *f = font;
     float s = stbtt_ScaleForMappingEmToPixels(&f->info, px);
     bool kerns = f->info.gpos || f->info.kern;
     int n = 0, i = 0;
-    bool rtl = false, was_rtl = false;
+    bool rtl = false, was_rtl = false, indic = false;
     while (i < len && n < cap) {
         int at = i;
         uint32_t cp = bare__utf8_decode(utf8, len, &i);
-        int g = glyph_of(f, cp == '\t' ? ' ' : cp);
+        int g = glyph_of(f, cp == '\t' || invisible(cp) ? ' ' : cp);
         int adv, lsb;
         stbtt_GetGlyphHMetrics(&f->info, g, &adv, &lsb);
-        if (cp == '\n' || cp == '\r') adv = 0;
+        if (cp == '\n' || cp == '\r' || invisible(cp)) adv = 0;
         bool is_rtl = cp >= 0x0590 && bare__rtl_letter(cp);
         rtl = rtl || is_rtl;
+        indic = indic || bare__indic(cp);
         if (n > 0 && kerns && !is_rtl && !was_rtl && out[n - 1].advance > 0)
             out[n - 1].advance += (float)stbtt_GetGlyphKernAdvance(&f->info, (int)out[n - 1].glyph, g) * s;
         out[n].glyph = (uint32_t)g;
@@ -318,6 +494,7 @@ static int stb_shape(void *font, float px, const char *utf8, int len, BareShaped
         n++;
     }
     if (rtl) shape_rtl(f, s, utf8, len, out, n);
+    if (indic) shape_indic(f, s, utf8, len, out, n);
     return n;
 }
 
@@ -350,6 +527,7 @@ static void stb_unload(void *font) {
     if (!f) return;
     BareAllocator a = f->alloc;
     bare__free(&a, f->bitmap, (size_t)f->bitmap_cap);
+    bare__free(&a, f->indic, f->indic ? sizeof *f->indic * INDIC_SCRIPTS : 0);
     bare__free(&a, f, sizeof *f);
 }
 

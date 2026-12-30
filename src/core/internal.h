@@ -217,6 +217,7 @@ typedef enum BareJoin { BARE__JOIN_NONE, BARE__JOIN_RIGHT, BARE__JOIN_BOTH, BARE
 BareJoin bare__joining(uint32_t c);
 bool     bare__rtl_mark(uint32_t c);
 bool     bare__rtl_letter(uint32_t c);
+static inline bool bare__indic(uint32_t c) { return c >= 0x0900 && c <= 0x0DFF; }   /* the scripts of India (font_stb.c) */
 bool     bare__has_rtl(const char *s, int len);
 uint8_t *bare__bidi_levels(BareContext *ctx, const char *s, int len, const char **mirrored);
 float    bare__bidi_place(BareContext *ctx, BareText *t, int first, int end, float gap);

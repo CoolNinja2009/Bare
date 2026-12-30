@@ -129,11 +129,12 @@ static BareTextStyle span_style(const BareTextStyle *base, const BareTextStyle *
 
 /* Whether two runs meet inside a word of joined letters: they are shaped together, so a colour doesn't cut the word. */
 static bool same_word(const BareText *t, const BareTextRun *a, const BareTextRun *b) {
-    if (!t->level || a->font != b->font || a->size != b->size || a->spacing != b->spacing) return false;
+    if (a->font != b->font || a->size != b->size || a->spacing != b->spacing) return false;
     int p = b->start - 1, q = b->start;
     if (p < 0 || q >= t->len) return false;
     while (p > 0 && ((unsigned char)t->str[p] & 0xC0) == 0x80) p--;
-    return bare__rtl_letter(bare__utf8_decode(t->str, t->len, &p)) && bare__rtl_letter(bare__utf8_decode(t->str, t->len, &q));
+    uint32_t x = bare__utf8_decode(t->str, t->len, &p), y = bare__utf8_decode(t->str, t->len, &q);
+    return (bare__indic(x) && bare__indic(y)) || (t->level && bare__rtl_letter(x) && bare__rtl_letter(y));
 }
 
 static void set_run(BareContext *ctx, BareTextRun *r, int start, const BareTextStyle *st, float lh_mult) {
@@ -174,10 +175,14 @@ static void tab_stops(BareContext *ctx, BareText *t, int tab_size) {
 /* Glyph g is missing in `face`: from a fallback, if one has it. `end`: where its run ends. */
 static uint32_t char_at(const char *s, int len, int at) { return bare__utf8_decode(s, len, &at); }
 
-/* Right-to-left letters take their shape from their neighbours: the missing ones after g go to the same fallback, together. */
+/* Letters that take their shape from their neighbours: Arabic, India. The missing ones after g go to the same fallback, together. */
+static bool shaped(uint32_t c) { return bare__rtl_letter(c) || bare__indic(c); }
 static void other_face_run(BareContext *ctx, BareText *t, const char *shown, int g, int count, BareFont from, float size) {
     int first = (int)t->glyphs[g].cluster, e = g + 1, end;
-    while (e < count && t->glyphs[e].glyph == 0 && bare__rtl_letter(char_at(t->str, t->len, (int)t->glyphs[e].cluster))) e++;
+    for (; e < count; e++) {
+        uint32_t c = char_at(t->str, t->len, (int)t->glyphs[e].cluster);
+        if (c != 0x200C && c != 0x200D && (t->glyphs[e].glyph != 0 || !shaped(c))) break;   /* a joiner is part of the word */
+    }
     end = (int)t->glyphs[e - 1].cluster;
     bare__utf8_decode(t->str, t->len, &end);
     BareFont f = from - 1;
@@ -275,7 +280,7 @@ BareText *bare__text_runs(BareContext *ctx, const char *str, int len, const Bare
                     int at = (int)t->glyphs[g].cluster;
                     if (t->glyphs[g].glyph == 0 && ctx->shared->fallback_count) {
                         other_face(ctx, t, g, f, runs[i].size, b);
-                        if (t->level && t->gface && t->gface[g] && bare__rtl_letter(char_at(copy, len, at)))
+                        if (t->gface && t->gface[g] && shaped(char_at(copy, len, at)))
                             other_face_run(ctx, t, shown, g, t->glyph_count + n, t->gface[g], runs[i].size);
                     }
                     if (runs[i].spacing != 0 && copy[at] != '\n' && !(t->level && t->level[at] == 1))   /* joined letters stay joined */

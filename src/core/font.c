@@ -298,18 +298,16 @@ unsigned char *bare_text_pixels(const char *text, BareFont font, float size, int
     void *h = bare__font_handle(ctx, &font);
     if (!h) return NULL;
     const BareFontBackend *fb = bare__font_backend(ctx);
-    int len = (int)strlen(text);
-    if (!len) return NULL;
-    BareShapedGlyph *g = malloc((size_t)len * sizeof *g);
-    if (!g) return NULL;
-    int n = fb->shape(h, size, text, len, g, len);
-    BareFont *from = NULL;                          /* as BareText.gface */
-    for (int i = 0; i < n && ctx->shared->fallback_count; i++) {
-        if (g[i].glyph) continue;
-        BareFont got = bare__font_fallback(ctx, font, size, text + g[i].cluster, len - (int)g[i].cluster, &g[i]);
-        if (got && !from) from = calloc((size_t)n, sizeof *from);
-        if (from) from[i] = got;
-        else if (got) g[i].glyph = 0;
+    /* The text as a window shows it: fallbacks, joined letters and right-to-left order. */
+    BareText *t = text[0] ? bare__text_new(ctx, text, (int)strlen(text), &(BareTextStyle){ .size = size, .font = font, .nowrap = true }) : NULL;
+    if (!t || t->glyph_count <= 0) return NULL;
+    const BareShapedGlyph *g = t->glyphs;
+    const BareFont *from = t->gface;
+    int n = t->glyph_count;
+    if (t->level) {
+        t->vx = bare__arena_alloc(&ctx->frame, sizeof *t->vx * (size_t)n, 16);
+        if (!t->vx) return NULL;
+        bare__bidi_place(ctx, t, 0, n, 0);
     }
     int x0 = 1 << 30, y0 = 1 << 30, x1 = -(1 << 30), y1 = -(1 << 30);
     float pen = 0;
@@ -323,11 +321,11 @@ unsigned char *bare_text_pixels(const char *text, BareFont font, float size, int
         }
         pen = 0;
         for (int i = 0; i < n; i++) {
-            float fx = floorf(pen);
+            float at = t->level ? t->vx[i] : pen, fx = floorf(at);
             BareGlyphBitmap bm;
             BareFont own = from && from[i] ? from[i] - 1 : font;
             void *gh = own == font ? h : bare__font_handle(ctx, &own);
-            if (fb->rasterize(gh, g[i].glyph, size, pen - fx, &bm) && bm.width > 0) {
+            if (fb->rasterize(gh, g[i].glyph, size, at - fx, &bm) && bm.width > 0) {
                 int gx = (int)fx + bm.left + (int)lroundf(g[i].x_offset), gy = bm.top + (int)lroundf(g[i].y_offset);
                 if (pass == 0) {
                     if (gx < x0) x0 = gx;
@@ -348,8 +346,6 @@ unsigned char *bare_text_pixels(const char *text, BareFont font, float size, int
             pen += g[i].advance;
         }
         if (pass == 1) {
-            free(g);
-            free(from);
             if (width) *width = w;
             if (height) *height = hh;
             if (x) *x = x0;
@@ -358,8 +354,6 @@ unsigned char *bare_text_pixels(const char *text, BareFont font, float size, int
             return out;
         }
     }
-    free(g);
-    free(from);
     if (advance) *advance = pen;
     return NULL;
 }

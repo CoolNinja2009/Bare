@@ -688,7 +688,9 @@ typedef struct BareFontBackend {
 
   The stb version "shapes" by mapping code points to glyphs, with pair kerning from GPOS or `kern`. Sizes are em
   sizes, as in CSS. Arabic letters get their joined forms (GSUB `init`, `medi`, `fina`, `isol`), lam-alef its ligature,
-  and marks their anchors (GPOS `mark`, `mkmk`). Contextual lookups, Nastaliq and Indic scripts would need HarfBuzz.
+  and marks their anchors (GPOS `mark`, `mkmk`). The scripts of India get
+  their conjuncts (GSUB ligatures), the vowels before the letter and the reph, one syllable at a time. Contextual lookups,
+  Nastaliq, vowels with a part on both sides, Khmer, Burmese and Tibetan would need HarfBuzz.
 - **Right-to-left text** (`bidi.c`): UAX #9 with a left-to-right paragraph, without explicit embeddings (a file name
   can't use them to disguise itself). Glyphs stay in logical order, one for each character, so wrapping, clusters and
   runs don't change; `BareText.level` has the direction at each byte and `BareText.vx` each glyph's x in its line, and

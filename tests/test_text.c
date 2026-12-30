@@ -977,8 +977,72 @@ TEST(arabic_letters_join) {
     bare_ctx_end(ctx, NULL);
 }
 
+TEST(indian_syllables) {
+    fresh(true);
+    BareFont f = bare_font_load("C:/Windows/Fonts/Nirmala.ttc");
+    if (!f) f = bare_font_load("C:/Windows/Fonts/Nirmala.ttf");
+    if (!f) { printf("    (no Indian font here)\n"); return; }
+    begin(1);
+    BareTextStyle st = { .size = 20, .font = f, .nowrap = true };
+    BareText *t = bare__text_new(ctx, "\xE0\xA4\xB9\xE0\xA4\xBF", 6, &st);        /* hi: the vowel is written before the letter */
+    CHECK(t->glyph_count == 2);
+    CHECK_NEAR(t->glyphs[0].x_offset, t->glyphs[1].advance, 1e-3);
+    CHECK_NEAR(t->glyphs[1].x_offset, -t->glyphs[0].advance, 1e-3);
+    t = bare__text_new(ctx, "\xE0\xA4\xA8\xE0\xA5\x8D\xE0\xA4\xA6\xE0\xA4\xBF\xE0\xA4\x95", 15, &st);   /* ndi: half na, i before both */
+    CHECK(t->glyph_count == 5 && t->glyphs[0].glyph != one_glyph(f, "\xE0\xA4\xA8") && t->glyphs[1].advance == 0);
+    CHECK(t->glyphs[0].x_offset > 0 && t->glyphs[2].x_offset > 0 && t->glyphs[3].x_offset < 0);
+    CHECK_NEAR(t->glyphs[4].x_offset, 0, 1e-3);
+    t = bare__text_new(ctx, "\xE0\xA4\x95\xE0\xA4\xA8\xE0\xA5\x8D", 9, &st);                /* na and a virama at the end: it stays */
+    CHECK(t->glyphs[2].glyph == one_glyph(f, "\xE0\xA5\x8D"));
+    float wide = bare__text_new(ctx, "\xE0\xA4\x95\xE0\xA4\xB0\xE0\xA5\x8D\xE0\xA4\xAE", 12, &st)->max_line;   /* rma: the reph is over the letter, not next to it */
+    CHECK_NEAR(wide, bare__text_new(ctx, "\xE0\xA4\x95\xE0\xA4\xAE", 6, &st)->max_line, 1.5);
+
+    bare_font_add_fallback(f);                       /* from a fallback: the same */
+    float x = bare__text_new(ctx, "\xE0\xA4\xA8\xE0\xA5\x8D\xE0\xA4\xA6\xE0\xA4\xBF\xE0\xA4\x95", 15, &st)->max_line;
+    st.font = 0;
+    t = bare__text_new(ctx, "\xE0\xA4\xA8\xE0\xA5\x8D\xE0\xA4\xA6\xE0\xA4\xBF\xE0\xA4\x95", 15, &st);
+    CHECK(t->gface && t->gface[0] == f + 1 && t->gface[3] == f + 1 && t->glyphs[3].x_offset < 0);
+    CHECK_NEAR(t->max_line, x, 1e-3);
+    bare_ctx_end(ctx, NULL);
+}
+
+TEST(invisible_characters_take_no_room) {
+    fresh(true);
+    begin(1);
+    BareTextStyle st = { .size = 20, .nowrap = true };
+    BareText *t = bare__text_new(ctx, "a\xEF\xB8\x8F" "b\xE2\x80\x8E", 8, &st);   /* VS16 and a left-to-right mark */
+    CHECK(t->glyph_count == 4 && t->glyphs[1].advance == 0 && t->glyphs[3].advance == 0);
+    bare_ctx_end(ctx, NULL);
+}
+
+TEST(text_pixels_as_a_window_shows_it) {
+    fresh(true);
+    BareFont f = bare_font_load("C:/Windows/Fonts/segoeui.ttf");
+    if (!f) { printf("    (no Arabic font here)\n"); return; }
+    bare_font_add_fallback(f);
+    begin(1);
+    int w1, w2, h;
+    float a1, a2;
+    unsigned char *joined = bare_text_pixels(BEH BEH BEH, 0, 40, &w1, &h, NULL, NULL, &a1);
+    unsigned char *apart = bare_text_pixels(BEH, 0, 40, &w2, &h, NULL, NULL, &a2);
+    CHECK(joined && apart && a1 < a2 * 2.5f);
+    bare_free(joined);
+    bare_free(apart);
+    /* alef stands up; beh lies down. Alef comes first, so it is at the right */
+    unsigned char *p = bare_text_pixels("\xD8\xA7" BEH, 0, 40, &w1, &h, NULL, NULL, NULL);
+    CHECK(p != NULL);
+    int left = 0, right = 0;
+    for (int y = 0; p && y < h / 3; y++) for (int i = 0; i < w1; i++) *(i < w1 / 2 ? &left : &right) += p[y * w1 + i];
+    CHECK(right > left * 4 && right > 0);
+    bare_free(p);
+    bare_ctx_end(ctx, NULL);
+}
+
 int main(void) {
     RUN(utf8_valid_sequences);
+    RUN(indian_syllables);
+    RUN(invisible_characters_take_no_room);
+    RUN(text_pixels_as_a_window_shows_it);
     RUN(utf8_invalid_bytes_become_replacement_characters);
     RUN(wrap_at_spaces);
     RUN(wrap_exact_width_fits);
