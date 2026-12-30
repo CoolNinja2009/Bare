@@ -516,7 +516,8 @@ static bool init_rest(void) {
     SDL_SubmitGPUCommandBuffer(cmd);
 
     const char *capture = SDL_getenv("BARE_CAPTURE");
-    gpu.capture_path = capture && *capture ? capture : NULL;
+    /* a copy: the text moves when the app changes its environment */
+    gpu.capture_path = capture && *capture ? SDL_strdup(capture) : NULL;
     return true;
 }
 
@@ -547,7 +548,8 @@ static void *init_early(const BarePlatform *platform) {
     const char *soft = SDL_getenv("BARE_SOFT");
     memset(&early, 0, sizeof early);
     early.never = soft && !SDL_strcmp(soft, "only");
-    if (cpu.want) gpu.capture_path = SDL_getenv("BARE_CAPTURE");
+    const char *capture = cpu.want ? SDL_getenv("BARE_CAPTURE") : NULL;
+    if (capture) gpu.capture_path = SDL_strdup(capture);
     early.platform = *platform;
     early.target = new_target(platform);
     early.soft = early.target ? bare__soft_new() : NULL;

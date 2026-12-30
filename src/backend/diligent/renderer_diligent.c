@@ -442,7 +442,8 @@ static void *init(const BarePlatform *platform) {
     IDeviceContext_UpdateTexture(dg.ctx, dg.white.tex, 0, 0, &box, &sub, TRANSITION, TRANSITION);
 
     const char *capture = SDL_getenv("BARE_CAPTURE");
-    dg.capture_path = capture && *capture ? capture : NULL;
+    /* a copy: the text moves when the app changes its environment */
+    dg.capture_path = capture && *capture ? SDL_strdup(capture) : NULL;
     return &dg;
 }
 
