@@ -22,6 +22,7 @@
 #define BAR_THIN        6.0f
 #define BAR_WIDE        10.0f   /* while hovered or dragged */
 #define BAR_MIN         24.0f   /* shortest thumb */
+#define PAN_DEAD        10.0f   /* the middle button: closer than this to where it went down is still */
 
 bool bare__scrolls(uint8_t scroll, int axis) {
     return axis == 0 ? (scroll == BARE_SCROLL_X || scroll == BARE_SCROLL_BOTH)
@@ -105,12 +106,14 @@ void bare_scroll_to(BareId id, float x, float y, bool instant) {
     bare__want_frame_at(ctx, ctx->time);
 }
 
+static bool pan_step(BareContext *ctx, float dt);
+
 void bare__scroll_begin(BareContext *ctx) {
     ctx->wake_at = -1;
     float dt = step_dt(ctx);
     if (ctx->scroll_req_id) apply_request(ctx);
+    bool any = ctx->pan_id && pan_step(ctx, dt);
     if (!ctx->scroll_active) return;
-    bool any = false;
     for (int i = 0; i < ctx->store.node_count; i++) {
         BareNode *n = &ctx->store.nodes[i];
         if (!n->id || !n->scroll_flags) continue;
@@ -244,6 +247,121 @@ void bare__scroll_drag(BareContext *ctx, BareVec2 p) {
     poke(ctx, n);
 }
 
+/* ---- the middle button ---------------------------------------------------- */
+
+/* Browsers' autoscroll: the content moves at a speed that grows with the
+ * distance between the mouse and where the button went down. The button is
+ * held, or a click started it and it lasts until the next press. */
+
+void bare_set_middle_scroll(bool on) {
+    BareContext *ctx = bare_ctx_current();
+    if (!ctx) return;
+    ctx->shared->no_middle_scroll = !on;
+    if (!on) bare__pan_end(ctx);
+}
+
+void bare__pan_end(BareContext *ctx) {
+    if (ctx->pan_id) ctx->acted = true;   /* a frame without the mark */
+    ctx->pan_id = 0;
+}
+
+/* The innermost scroll box there with something to scroll takes it. */
+void bare__pan_press(BareContext *ctx, int hit, BareVec2 p) {
+    if (ctx->shared->no_middle_scroll) return;
+    bool reacts = false;
+    for (int i = hit; i >= 0; i = ctx->hits[i].parent) {
+        const BareHit *h = &ctx->hits[i];
+        uint8_t axes = 0;
+        for (int a = 0; a < 2; a++)
+            if (h->node >= 0 && !(h->focus & BARE__FOCUS_LINE) && bare__scrolls(h->scroll, a) &&
+                max_scroll(&ctx->store.nodes[h->node], a) > 0.5f) axes |= (uint8_t)(1u << a);
+        if (axes) {
+            ctx->pan_id = h->id;
+            ctx->pan_from = p;
+            ctx->pan_axes = axes;
+            ctx->pan_held = true;
+            ctx->pan_sticks = !reacts;
+            ctx->pan_left = ctx->pan_scrolled = false;
+            return;
+        }
+        reacts |= h->reacts;
+    }
+}
+
+/* Logical pixels a second, + toward the end. Chromium's curve: slow enough to
+ * read near the start, thousands across a window. */
+static float pan_speed(const BareContext *ctx, int a) {
+    if (!(ctx->pan_axes & (1u << a))) return 0;
+    float d = get(ctx->mouse, a) - get(ctx->pan_from, a);
+    if (fabsf(d) <= PAN_DEAD) return 0;
+    return copysignf(0.008f * powf(fabsf(d), 2.2f), d);
+}
+
+void bare__pan_move(BareContext *ctx) {
+    if (pan_speed(ctx, 0) != 0 || pan_speed(ctx, 1) != 0) ctx->pan_left = true;
+    ctx->acted = true;
+}
+
+void bare__pan_release(BareContext *ctx) {
+    if (!ctx->pan_id || !ctx->pan_held) return;
+    ctx->pan_held = false;
+    if (ctx->pan_scrolled) ctx->press[BARE__PRESS_MIDDLE].count = 0;   /* a drag, not a click */
+    if (ctx->pan_left || !ctx->pan_sticks) bare__pan_end(ctx);
+}
+
+/* True while it moves; at an end of the content it rests, and so does the app. */
+static bool pan_step(BareContext *ctx, float dt) {
+    int ni = bare__store_find(ctx, ctx->pan_id);
+    if (ni < 0) { bare__pan_end(ctx); return false; }
+    BareNode *n = &ctx->store.nodes[ni];
+    bool moving = false;
+    for (int a = 0; a < 2; a++) {
+        float speed = pan_speed(ctx, a);
+        if (speed == 0) continue;
+        float *v = axis_of(&n->scroll, a), max = max_scroll(n, a);
+        float to = fminf(fmaxf(*v + speed * dt, 0.0f), max);
+        if (to != *v) ctx->pan_scrolled = true;
+        *v = to;
+        *axis_of(&n->scroll_to, a) = to;
+        *axis_of(&n->scroll_v, a) = 0;
+        if (speed > 0 ? to < max : to > 0) moving = true;
+    }
+    if (moving) poke(ctx, n);
+    return moving;
+}
+
+static bool pan_shows(const BareContext *ctx) { return ctx->pan_id && (!ctx->pan_held || ctx->pan_left); }
+
+BareCursor bare__pan_cursor(const BareContext *ctx) {
+    if (!pan_shows(ctx)) return BARE_CURSOR_DEFAULT;
+    return ctx->pan_axes == 3 ? BARE_CURSOR_MOVE : ctx->pan_axes == 2 ? BARE_CURSOR_RESIZE_NS : BARE_CURSOR_RESIZE_EW;
+}
+
+/* A disc where it started, with a dot in the middle and one toward each way it can go. */
+void bare__pan_mark(BareContext *ctx) {
+    if (!pan_shows(ctx) || ctx->depth != 1) return;
+    BareId id = bare__hash_str(ctx->elems[0].id, "bare.middle_scroll");
+    const float size = 28;
+    BareBox disc = { .id = id, .position = BARE_ABSOLUTE, .x = ctx->pan_from.x - size / 2, .y = ctx->pan_from.y - size / 2,
+                     .width = size, .height = size, .radius = size / 2, .color = BARE_RGBA(250, 250, 252, 235),
+                     .border = 1, .border_color = BARE_RGBA(0, 0, 0, 70), .shadow = BARE_SHADOW_SOFT, .passthrough = true };
+    int i = bare__tree_push(ctx, &disc, "bare.middle_scroll", 0);
+    if (i < 0) return;
+    ctx->elems[i].own = true;
+    ctx->stack[ctx->depth++] = i;
+    static const float at[5][2] = { { 0, 0 }, { -8, 0 }, { 8, 0 }, { 0, -8 }, { 0, 8 } };
+    for (int k = 0; k < 5; k++) {
+        if (k && !(ctx->pan_axes & (k < 3 ? 1 : 2))) continue;
+        float d = k ? 3.0f : 5.0f;
+        BareBox dot = { .id = bare__hash_u64(id, (uint64_t)k), .position = BARE_ABSOLUTE, .anchor = BARE_MIDDLE,
+                        .x = at[k][0], .y = at[k][1], .width = d, .height = d, .radius = d / 2,
+                        .color = BARE_RGBA(60, 60, 68, 255), .passthrough = true };
+        int b = bare__tree_push(ctx, &dot, "bare.middle_scroll", 0);
+        if (b >= 0) ctx->elems[b].own = true;
+    }
+    ctx->depth--;
+}
+
 /* ---- the tree ------------------------------------------------------------- */
 
 /* Pushes an element under `parent` (the innermost open container) without
@@ -314,6 +432,8 @@ void bare__scroll_fit(BareContext *ctx, int index) {
     BareElem *e = &ctx->elems[index];
     if (e->node < 0) return;
     BareNode *n = &ctx->store.nodes[e->node];
+    if (ctx->pan_id == e->id && (n->content.x != e->content[0] || n->content.y != e->content[1]))
+        ctx->scroll_active = true;   /* it may have rested at an end that isn't one any more */
     n->content = (BareVec2){ e->content[0], e->content[1] };
     n->view = (BareVec2){ e->rect.w, e->rect.h };
     n->bars = (uint8_t)((e->bar[0] ? 1 : 0) | (e->bar[1] ? 2 : 0));

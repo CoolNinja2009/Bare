@@ -180,6 +180,11 @@ then update `bench/README.md` and the **Optimizations** list below. Keep `docs/G
 
 ## Current status
 
+**2026-12-30 (later): scrolling with the middle button (`src/core/scroll.c`, `pan_*`).** On by default in every scroll box, as in browsers:
+hold and move, or click and move until the next press, the wheel or Escape. `bare_set_middle_scroll(false)` turns it off in every window. A click
+on something that reacts to the mouse (`bare__reacts`) starts nothing, so `.middle_clicked` stays usable; so rows with a hover look scroll
+only by holding. `BARE_EVENTS` has `mdown` / `mup`; `bare test` has no middle button. Not checked with a real mouse.
+
 **2026-12-30: the guide for agents (branch `agent-guide`, ROADMAP).** One page teaches a model to write a Bare app; eight topic pages in
 `docs/agents/`, `starter/` to copy. `ctest -R guide` builds and tests every program on them, so run it after changing a page (a change to a
 page alone doesn't start CI). New beside the old API: `bare_fmt`, `bare_every`, `int` sliders, `.label` on any box, `bare_add_app()`. `bare cc`

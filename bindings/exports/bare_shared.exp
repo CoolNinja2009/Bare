@@ -110,6 +110,7 @@ _bare_scroll_to
 _bare_set_clipboard
 _bare_set_corner_limit
 _bare_set_focus_ring
+_bare_set_middle_scroll
 _bare_set_theme
 _bare_shader
 _bare_shader_free

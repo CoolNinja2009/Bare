@@ -1322,6 +1322,7 @@ FUNCTIONS = {
     "bare_glass_layer_": (c_int, (c_int, POINTER(BareBox), c_char_p, c_int,)),
     "bare_this": (BareState, ()),
     "bare_scroll_to": (None, (c_uint64, c_float, c_float, c_bool,)),
+    "bare_set_middle_scroll": (None, (c_bool,)),
     "bare_edit": (None, (c_uint64, c_int,)),
     "bare_edit_select": (None, (c_uint64, c_int, c_int,)),
     "bare_edit_bind": (None, (c_int, c_int, c_int,)),

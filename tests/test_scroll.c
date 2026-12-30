@@ -518,6 +518,149 @@ TEST(scrollbars_stay_out_of_the_layout) {
     reset();
 }
 
+/* ---- the middle button ------------------------------------------------------ */
+
+static void middle(bool down, float x, float y) {
+    BareEvent e = { .kind = BARE_EVENT_MOUSE_BUTTON };
+    e.as.button.button = BARE_MOUSE_MIDDLE; e.as.button.down = down; e.as.button.x = x; e.as.button.y = y;
+    bare_ctx_event(ctx, &e);
+}
+/* n frames of 1/60 s; the list's offset in the last one. */
+static float frames(int n) {
+    float y = 0;
+    for (int i = 0; i < n; i++) { now += 1.0 / 60.0; y = list_ui(60).box.scroll.y; }
+    return y;
+}
+
+TEST(holding_the_middle_button_scrolls_faster_the_farther_it_is) {
+    frames(2);
+    middle(true, 50, 50);
+    CHECK_NEAR(frames(5), 0, 0.001);
+    CHECK(!ctx->pan_scrolled && bare_ctx_cursor(ctx) == BARE_CURSOR_DEFAULT);
+    move(50, 58);                                   /* the dead zone */
+    CHECK_NEAR(frames(5), 0, 0.001);
+    frames(20);                                     /* the scrollbar has faded in */
+    CHECK(!again);                                  /* nothing moves: idle */
+    move(50, 110);                                  /* outside the box: still scrolls */
+    frames(1);
+    CHECK(again);
+    CHECK(bare_ctx_cursor(ctx) == BARE_CURSOR_RESIZE_NS);
+    float a = frames(30), b = frames(30);
+    CHECK(a > 5 && b > a);
+    move(50, 250);
+    float c = frames(30);
+    CHECK(c - b > 3 * (b - a));
+    move(50, -50);
+    CHECK(frames(30) < c);                          /* back up */
+    middle(false, 50, -50);
+    float d = frames(1);
+    CHECK_NEAR(frames(30), d, 0.001);
+    CHECK(!again && bare_ctx_cursor(ctx) == BARE_CURSOR_DEFAULT);
+    reset();
+}
+
+TEST(a_middle_click_scrolls_until_the_next_press_which_clicks_nothing) {
+    frames(2);
+    middle(true, 50, 50);
+    middle(false, 50, 50);
+    List l = list_ui(60);
+    CHECK(l.items[1].middle_clicked);               /* the app still gets it */
+    CHECK(bare_ctx_cursor(ctx) == BARE_CURSOR_RESIZE_NS);
+    move(50, 90);
+    float a = frames(30);
+    CHECK(a > 1);
+    button(true, 50, 90);
+    button(false, 50, 90);
+    l = list_ui(60);
+    for (int i = 0; i < 60; i++) CHECK(!l.items[i].clicked);
+    a = l.box.scroll.y;
+    CHECK_NEAR(frames(10), a, 0.001);
+    button(true, 50, 90);                           /* and the one after it clicks again */
+    button(false, 50, 90);
+    l = list_ui(60);
+    int clicks = 0;
+    for (int i = 0; i < 60; i++) clicks += l.items[i].clicked;
+    CHECK(clicks == 1);
+    reset();
+}
+
+TEST(escape_the_wheel_and_a_lost_window_end_a_middle_click_scroll) {
+    for (int how = 0; how < 3; how++) {
+        frames(2);
+        middle(true, 50, 50);
+        middle(false, 50, 50);
+        move(50, 90);
+        frames(5);
+        CHECK(ctx->pan_id != 0);
+        if (how == 0) { key(BARE_KEY_ESCAPE, true); CHECK(!bare_key_pressed(BARE_KEY_ESCAPE)); }
+        if (how == 1) wheel(0, -1, false);
+        if (how == 2) { BareEvent e = { .kind = BARE_EVENT_FOCUS }; bare_ctx_event(ctx, &e); }
+        CHECK(ctx->pan_id == 0);
+        reset();
+    }
+}
+
+TEST(a_middle_scroll_rests_at_the_end_and_goes_on_when_content_is_added) {
+    list_ui(10);
+    middle(true, 50, 50);
+    middle(false, 50, 50);
+    move(50, 400);
+    for (int i = 0; i < 60; i++) { now += 1.0 / 60.0; list_ui(10); }
+    CHECK_NEAR(list_ui(10).box.scroll.y, 200, 0.01);
+    CHECK(!again);
+    list_ui(60);
+    CHECK(again);
+    CHECK(frames(5) > 200);
+    reset();
+}
+
+/* A closable tab in a list, with or without a hover look. */
+static BareState tab_ui(bool reacts) {
+    BareState tab = { 0 };
+    now += 1.0 / 60.0;
+    begin();
+    bare_column(.id = BARE_ID("list"), .width = 100, .height = 100, .scroll = BARE_SCROLL_Y) {
+        tab = bare_box(.id = BARE_ID("tab"), .width = 100, .height = 100,
+                       .hover = { .color = reacts ? BARE_WHITE : (BareColor){ 0 } });
+        bare_box(.width = 100, .height = 900);
+    }
+    end();
+    return tab;
+}
+
+TEST(a_middle_click_on_what_reacts_to_the_mouse_is_only_a_click) {
+    tab_ui(true);
+    middle(true, 50, 50);
+    middle(false, 50, 50);
+    CHECK(ctx->pan_id == 0);
+    CHECK(tab_ui(true).middle_clicked);
+    middle(true, 50, 20);                           /* holding and moving scrolls, and isn't a click */
+    move(50, 70);
+    for (int i = 0; i < 20; i++) tab_ui(true);
+    CHECK(ctx->pan_scrolled);
+    middle(false, 50, 70);
+    CHECK(ctx->pan_id == 0 && !tab_ui(true).middle_clicked);
+    reset();
+}
+
+TEST(the_middle_button_leaves_boxes_that_dont_scroll_and_can_be_turned_off) {
+    list_ui(2);                                     /* fits */
+    middle(true, 50, 20);
+    CHECK(ctx->pan_id == 0);
+    middle(false, 50, 20);
+    frames(2);
+    bare_set_middle_scroll(false);
+    middle(true, 50, 50);
+    CHECK(ctx->pan_id == 0);
+    middle(false, 50, 50);
+    List l = list_ui(60);
+    CHECK(l.items[1].middle_clicked);
+    bare_set_middle_scroll(true);
+    middle(true, 50, 50);
+    CHECK(ctx->pan_id == BARE_ID("list"));
+    reset();
+}
+
 int main(void) {
     RUN(touchpad_pixels_scroll_at_once_and_clamp_to_the_content);
     RUN(scroll_to_jumps_or_glides_from_the_next_frame_and_stays_in_the_content);
@@ -542,5 +685,11 @@ int main(void) {
     RUN(dragging_the_thumb_scrolls_and_blocks_whats_under_it);
     RUN(scrollbars_stay_out_of_the_layout);
     RUN(ctrl_and_the_wheel_leave_the_scroll_to_the_app);
+    RUN(holding_the_middle_button_scrolls_faster_the_farther_it_is);
+    RUN(a_middle_click_scrolls_until_the_next_press_which_clicks_nothing);
+    RUN(escape_the_wheel_and_a_lost_window_end_a_middle_click_scroll);
+    RUN(a_middle_scroll_rests_at_the_end_and_goes_on_when_content_is_added);
+    RUN(a_middle_click_on_what_reacts_to_the_mouse_is_only_a_click);
+    RUN(the_middle_button_leaves_boxes_that_dont_scroll_and_can_be_turned_off);
     return test_report();
 }

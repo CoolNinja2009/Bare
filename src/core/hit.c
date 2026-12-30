@@ -53,6 +53,7 @@ void bare__hits_build(BareContext *ctx) {
         h->radius = BARE__MIN(e->box.radius * e->vscale, BARE__MIN(h->rect.w, h->rect.h) * 0.5f);
         h->passthrough = e->box.passthrough;
         h->disabled = e->disabled;
+        h->reacts = bare__reacts(e);
         h->scroll = (uint8_t)e->box.scroll;
         h->bar = e->overlay;
         h->focus = e->focus;

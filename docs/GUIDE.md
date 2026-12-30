@@ -447,6 +447,10 @@ bare_column(.height = BARE_GROW, .gap = 8, .scroll = BARE_SCROLL_Y) {   /* or BA
   scrolls sideways.
 - A thin scrollbar appears while scrolling or when the mouse moves over the box, fades a second later, widens under
   the mouse and can be dragged.
+- The middle button scrolls as in browsers: hold it and move, or click it and move until the next click, the wheel or
+  Escape; the farther from where it started, the faster. A middle click on something that reacts to the mouse (a hover
+  or press look, a cursor, `.focusable`) starts nothing, so `.middle_clicked` still works there; holding and moving
+  scrolls from anywhere. `bare_set_middle_scroll(false)` turns it off.
 - A box that clips or scrolls is happy to be smaller than its content, as in CSS: give it `BARE_GROW` (or let a column
   squeeze it) and it takes the space there is and scrolls the rest. Children of a scroll box keep their size along the
   scroll direction instead of shrinking.
