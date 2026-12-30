@@ -956,7 +956,8 @@ static int script_key(const char *s, size_t n, int *mods) {
 
 /* BARE_EVENTS="2:move:640:360; 3:down:640:360; 4:up:640:360; 5:wheel:-100":
  * input played at the start of frame N (logical pixels; wheel in the DOM's
- * deltaY), so tests and captures can hover, click and scroll ("rdown"/"rup": the right button).
+ * deltaY), so tests and captures can hover, click and scroll ("rdown"/"rup": the right button,
+ * "mdown"/"mup": the middle one).
  * "6:drop:C:/clips/a.mp4" drops a file on the window (the path runs to the ';').
  * "7:key:ctrl+l" presses a key (released the next frame); "8:text:hello" types
  * text (it runs to the ';'; a backslash before a ';' types the ';'). */
@@ -1043,9 +1044,10 @@ static void play_script(void) {
         if (!strcmp(kind, "move")) {
             e.kind = BARE_EVENT_MOUSE_MOVE;
             e.as.mouse.x = x, e.as.mouse.y = y;
-        } else if (!strcmp(kind, "down") || !strcmp(kind, "up") || !strcmp(kind, "rdown") || !strcmp(kind, "rup")) {
+        } else if (!strcmp(kind, "down") || !strcmp(kind, "up") || !strcmp(kind, "rdown") || !strcmp(kind, "rup") ||
+                   !strcmp(kind, "mdown") || !strcmp(kind, "mup")) {
             e.kind = BARE_EVENT_MOUSE_BUTTON;
-            e.as.button.button = kind[0] == 'r' ? BARE_MOUSE_RIGHT : BARE_MOUSE_LEFT;
+            e.as.button.button = kind[0] == 'r' ? BARE_MOUSE_RIGHT : kind[0] == 'm' ? BARE_MOUSE_MIDDLE : BARE_MOUSE_LEFT;
             e.as.button.down = kind[0] == 'd' || kind[1] == 'd';
             e.as.button.x = x, e.as.button.y = y;
         } else if (!strcmp(kind, "wheel")) {

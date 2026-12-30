@@ -29,6 +29,7 @@ static void release_all(BareContext *ctx) {
         ctx->press[s].count = 0;
     }
     ctx->drag_id = 0;
+    bare__pan_end(ctx);
 }
 
 /* Double and triple clicks: presses close in time and place (Windows' defaults). */
@@ -50,6 +51,12 @@ static void button(BareContext *ctx, int b, bool down, BareVec2 p, double t) {
     ctx->mouse_in = true;
     if (down && (b == BARE_MOUSE_BACK || b == BARE_MOUSE_FORWARD)) ctx->side_pressed |= b == BARE_MOUSE_BACK ? 1 : 2;
     int s = press_slot(b);
+    if (down && ctx->pan_id) {   /* any press ends it; only a middle click may mean something else as well */
+        bare__pan_end(ctx);
+        if (s == BARE__PRESS_LEFT || s == BARE__PRESS_RIGHT) return;
+    } else if (down && s == BARE__PRESS_MIDDLE) {
+        bare__pan_press(ctx, bare__hit_find(ctx, p), p);
+    }
     if (s < 0) return;
     if (down) {
         ctx->held[s] = true;
@@ -66,6 +73,7 @@ static void button(BareContext *ctx, int b, bool down, BareVec2 p, double t) {
     }
     if (s == BARE__PRESS_LEFT) ctx->drag_id = 0;
     if (!ctx->held[s]) return;   /* the press started outside the window */
+    if (s == BARE__PRESS_MIDDLE) bare__pan_release(ctx);
     BareChain now;
     click_chain(ctx, bare__hit_find(ctx, p), &now);
     BareChain *out = &ctx->clicked[s];
@@ -88,6 +96,7 @@ void bare_ctx_event(BareContext *ctx, const BareEvent *e) {
         ctx->mouse_moved = true;
         for (int s = 0; s < BARE__PRESS_COUNT; s++) if (ctx->press[s].count) ctx->acted = true;
         if (ctx->drag_id && ctx->held[BARE__PRESS_LEFT]) bare__scroll_drag(ctx, ctx->mouse);
+        if (ctx->pan_id) bare__pan_move(ctx);
         break;
     case BARE_EVENT_MOUSE_LEAVE:
         ctx->mouse_in = false;
@@ -103,11 +112,16 @@ void bare_ctx_event(BareContext *ctx, const BareEvent *e) {
             ctx->wheel.y -= e->as.wheel.dy * k;   /* the DOM's deltaY is + downward */
         }
         ctx->acted = true;
+        bare__pan_end(ctx);
         bare__scroll_wheel(ctx, e->as.wheel.dx, e->as.wheel.dy, e->as.wheel.precise);   /* scroll.c */
         break;
     case BARE_EVENT_KEY: {
         int k = e->as.key.key;
         if (k <= BARE_KEY_NONE || k >= BARE_KEY_COUNT_) break;
+        if (k == BARE_KEY_ESCAPE && e->as.key.down && ctx->pan_id) {   /* ends only this, not a dialog too */
+            bare__pan_end(ctx);
+            break;
+        }
         if (e->as.key.down) ctx->key_pressed[k] = 1;   /* first press and auto-repeats, like keydown */
         ctx->key_down[k] = e->as.key.down;
         bare__focus_event(ctx, e);                       /* a focused field may take it instead */
@@ -165,6 +179,8 @@ bool bare__input_end(BareContext *ctx) {
 }
 
 BareCursor bare_ctx_cursor(const BareContext *ctx) {
+    BareCursor pan = ctx ? bare__pan_cursor(ctx) : BARE_CURSOR_DEFAULT;
+    if (pan) return pan;
     if (!ctx || ctx->cursor == BARE_CURSOR_ARROW) return BARE_CURSOR_DEFAULT;   /* platforms know the arrow as 0 */
     return ctx->cursor;
 }

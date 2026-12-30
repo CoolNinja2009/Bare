@@ -415,6 +415,7 @@ typedef struct BareHit {
     BareRect clip;              /* intersection of clipping ancestors */
     bool     passthrough;
     bool     disabled;          /* it or an ancestor: takes the hit and does nothing with it */
+    bool     reacts;            /* bare__reacts */
     uint8_t  scroll;            /* BareScroll */
     uint8_t  bar;               /* 1 / 2: the x / y scrollbar rail of its parent */
     uint8_t  focus;             /* BARE__FOCUS_* */
@@ -496,6 +497,7 @@ typedef struct BareShared {
     BareTheme     theme;            /* the current theme (style.c) */
     BareKeyBinding *binds; int bind_count, bind_cap;   /* NULL until first used: the defaults */
     bool          mac_keys;
+    bool          no_middle_scroll; /* bare_set_middle_scroll(false) */
     BareLoad      loads[BARE__LOADS]; int load_count;   /* the latest first */
     struct BareIdNames *id_names;   /* inspect.c: the names behind the IDs, for a test to print. NULL: no test looks */
 } BareShared;
@@ -549,6 +551,13 @@ struct BareContext {
     BareId        drag_id;           /* scroll container whose scrollbar thumb is held (0 = none) */
     int           drag_axis;
     float         drag_grab;         /* where along the thumb it was grabbed, logical pixels */
+    BareId        pan_id;            /* scroll box the middle button scrolls (0 = none) */
+    BareVec2      pan_from;          /*   where it went down: the distance from here is the speed */
+    uint8_t       pan_axes;          /*   bit 0 = x, bit 1 = y: those with something to scroll */
+    bool          pan_held;          /*   the button is still down; false: a click started it, and it lasts */
+    bool          pan_sticks;        /*   a click may start it: nothing that reacts to the mouse is there */
+    bool          pan_left;          /*   the mouse has been outside the dead zone */
+    bool          pan_scrolled;      /*   it moved the content, so letting go isn't a click */
 
     bool          scroll_active;     /* some scroll offset is still moving toward its target */
     bool          scroll_started;    /* scroll_time is valid */
@@ -781,6 +790,12 @@ float bare__scroll_drawn(const BareContext *ctx, const BareElem *e, int axis);  
 void  bare__scroll_wheel(BareContext *ctx, float dx, float dy, bool precise);
 void  bare__scroll_press(BareContext *ctx, int hit, BareVec2 p);    /* left button down on a hit */
 void  bare__scroll_drag(BareContext *ctx, BareVec2 p);
+void  bare__pan_press(BareContext *ctx, int hit, BareVec2 p);       /* middle button down on a hit */
+void  bare__pan_move(BareContext *ctx);
+void  bare__pan_release(BareContext *ctx);
+void  bare__pan_end(BareContext *ctx);
+BareCursor bare__pan_cursor(const BareContext *ctx);                /* BARE_CURSOR_DEFAULT: not scrolling that way */
+void  bare__pan_mark(BareContext *ctx);                             /* the mark where it started, over everything */
 void  bare__want_frame_at(BareContext *ctx, double time);
 
 #endif /* BARE_INTERNAL_H */

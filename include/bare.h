@@ -162,7 +162,8 @@ typedef enum BareAnchor {
  * auto). The wheel scrolls the innermost scroll box under the mouse that can
  * still move that way (Shift turns the wheel sideways); a mouse wheel glides,
  * a touchpad follows the fingers. A thin scrollbar shows while scrolling or
- * while the mouse moves over the box, and can be dragged. */
+ * while the mouse moves over the box, and can be dragged. The middle button
+ * scrolls too, as in browsers (see bare_set_middle_scroll). */
 typedef enum BareScroll {
     BARE_SCROLL_NONE = 0,
     BARE_SCROLL_X,
@@ -1070,6 +1071,13 @@ const char *bare_fmt(const char *fmt, ...);
  * Kept within the content.
  *     bare_scroll_to(BARE_ID("files"), -1, row * 28, true); */
 void bare_scroll_to(BareId id, float x, float y, bool instant);
+
+/* Scrolling with the middle button, on in every scroll box: hold it and move
+ * away from where it went down, or click it and move; farther is faster. After
+ * a click any button, the wheel or Escape ends it. A click on something that
+ * reacts to the mouse (a hover or press look, a cursor, .focusable) starts
+ * nothing, so .middle_clicked can close a tab. false turns it off in every window. */
+void bare_set_middle_scroll(bool on);
 
 /* ------------------------------------------------------------------------ */
 /* Keyboard focus and text fields                                           */

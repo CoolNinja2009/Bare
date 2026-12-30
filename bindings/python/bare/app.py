@@ -563,3 +563,8 @@ def set_focus_ring(**o: Unpack[FocusRingOptions]) -> None:
 @_window_thread
 def set_corner_limit(radius: float) -> None:
     lib.bare_set_corner_limit(radius)
+
+
+@_window_thread
+def set_middle_scroll(on: bool) -> None:
+    lib.bare_set_middle_scroll(on)

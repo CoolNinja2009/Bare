@@ -169,6 +169,7 @@ void bare__tree_end(BareContext *ctx) {
         bare__scroll_close(ctx, ctx->stack[ctx->depth - 1]);
         ctx->depth--;
     }
+    bare__pan_mark(ctx);
     ctx->depth = 0;
 }
 

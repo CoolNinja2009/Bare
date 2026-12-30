@@ -121,6 +121,7 @@ global:
     bare_set_clipboard;
     bare_set_corner_limit;
     bare_set_focus_ring;
+    bare_set_middle_scroll;
     bare_set_theme;
     bare_shader;
     bare_shader_free;
