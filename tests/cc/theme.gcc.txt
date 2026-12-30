@@ -1,0 +1,20 @@
+In file included from theme.c:1:
+theme.c: In function 'main':
+theme.c:6:51: error: 'BareTheme' has no member named 'warning'
+    6 |         bare_text("Careful", .color = bare_theme()->warning);
+      |                                                   ^~
+../../include/bare.h:1001:66: note: in definition of macro 'bare_text'
+ 1001 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~
+theme.c:7:49: error: 'BareTheme' has no member named 'subtitle'; did you mean 'title'?
+    7 |         bare_text("Hi", .style = &bare_theme()->subtitle);
+      |                                                 ^~~~~~~~
+../../include/bare.h:1001:66: note: in definition of macro 'bare_text'
+ 1001 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~
+theme.c:8:57: error: 'BareTheme' has no member named 'warning'
+    8 |         bare_text("Careful again", .color = bare_theme()->warning);
+      |                                                         ^~
+../../include/bare.h:1001:66: note: in definition of macro 'bare_text'
+ 1001 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~

@@ -1,0 +1,13 @@
+In file included from number.c:1:
+number.c: In function 'main':
+../../include/bare.h:1113:48: error: incompatible type for argument 1 of 'bare_input_'
+ 1113 | #define bare_input(buf, cap, ...)  bare_input_((buf), (int)(cap), &(BareInput){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                ^~~~~
+      |                                                |
+      |                                                float
+number.c:7:9: note: in expansion of macro 'bare_input'
+    7 |         bare_input(celsius, sizeof celsius, .placeholder = "Celsius");
+      |         ^~~~~~~~~~
+../../include/bare.h:1845:29: note: expected 'char *' but argument is of type 'float'
+ 1845 | BareState bare_input_(char *buf, int cap, const BareInput *input, const char *file, int line);
+      |                       ~~~~~~^~~

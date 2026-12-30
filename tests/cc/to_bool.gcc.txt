@@ -1,0 +1,8 @@
+In file included from to_bool.c:1:
+to_bool.c: In function 'main':
+../../include/bare.h:1412:30: error: incompatible types when initializing type '_Bool' using type 'BareState'
+ 1412 | #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+      |                              ^~~~~~~~~~~~
+to_bool.c:7:21: note: in expansion of macro 'bare_button'
+    7 |         bool save = bare_button("Save");
+      |                     ^~~~~~~~~~~

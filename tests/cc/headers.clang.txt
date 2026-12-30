@@ -1,0 +1,12 @@
+headers.c:7:25: error: call to undeclared function 'atof'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+headers.c:8:21: error: call to undeclared function 'atoi'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+headers.c:9:13: error: call to undeclared library function 'strlen' with type 'unsigned long long (const char *)'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+headers.c:9:13: note: include the header <string.h> or explicitly provide a declaration for 'strlen'
+headers.c:10:9: error: call to undeclared function 'time'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+headers.c:10:9: error: field designator 'font_size' does not refer to any field in type 'BareTextStyle' (aka 'struct BareTextStyle')
+../../include/bare.h:1004:66: note: expanded from macro 'bare_text'
+headers.c:11:9: error: field designator 'background' does not refer to any field in type 'BareBox' (aka 'struct BareBox')
+../../include/bare.h:979:60: note: expanded from macro 'bare_row'
+../../include/bare.h:1807:85: note: expanded from macro 'BARE__CONTAINER'
+../../include/bare.h:1809:41: note: expanded from macro 'BARE__CONTAINER_'
+headers.c:12:9: error: call to undeclared function 'bare_label'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]

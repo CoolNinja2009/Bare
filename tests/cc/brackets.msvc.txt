@@ -1,0 +1,4 @@
+brackets.c
+brackets.c(7): error C2059: syntax error: '.'
+brackets.c(8): error C2059: syntax error: '.'
+brackets.c(9): error C2059: syntax error: '.'

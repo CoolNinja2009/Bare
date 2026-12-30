@@ -10,7 +10,7 @@ from ctypes import byref
 from typing import TYPE_CHECKING, Callable
 
 from . import _call, _raw
-from ._call import callback, check, check_thread, color, options, utf8
+from ._call import callback, check, check_thread, color, options, site, utf8
 from ._raw import BareBlurBox, BareContrast, BareMonitor, BareRect, BareTheme, BareVec2, lib
 from .doc import decode
 
@@ -23,8 +23,8 @@ __all__ = ["window", "window_early", "window_start", "prepare", "frame", "run", 
            "window_free", "window_open", "window_show", "window_shown", "window_focus", "window_focused", "window_resize",
            "window_anchor", "window_place", "window_rect", "window_click_through", "window_native", "window_minimize",
            "window_maximize", "window_maximized", "window_set_size", "window_close", "window_cpu", "window_cpu_on",
-           "window_guard_close", "window_close_asked", "window_frames", "window_backdrop", "window_backdrop_mode",
-           "window_blur", "window_size", "background", "title", "pixel_scale", "continuous", "wake", "wake_in", "time", "dt",
+           "window_low_power", "window_guard_close", "window_close_asked", "window_frames", "window_backdrop", "window_backdrop_mode",
+           "window_blur", "window_size", "background", "title", "pixel_scale", "continuous", "wake", "wake_in", "every", "time", "dt",
            "monitors", "monitors_changed", "theme", "set_theme", "theme_dark", "theme_light", "mouse", "wheel", "mouse_back",
            "mouse_forward", "key_down", "key_pressed", "clipboard", "set_clipboard", "file_dialog", "file_chosen",
            "file_dropped", "files_over", "text_width", "announce", "a11y_value", "system_contrast", "set_focus_ring",
@@ -312,6 +312,12 @@ def window_cpu_on() -> bool:
 
 
 @_window_thread
+def window_low_power(on: bool) -> None:
+    """With two GPUs, draw on the one that saves power. Before prepare() and the first window."""
+    lib.bare_window_low_power(on)
+
+
+@_window_thread
 def window_guard_close(on: bool) -> None:
     """The close button only makes window_close_asked() True, for "Save changes?"."""
     lib.bare_window_guard_close(on)
@@ -386,6 +392,14 @@ def wake() -> None:
 @_window_thread
 def wake_in(seconds: float) -> None:
     lib.bare_wake_in(seconds)
+
+
+def every(seconds: float) -> bool:          # no @_window_thread: site() counts functions, and checks the thread itself
+    """if bare.every(1): count += 1
+
+    True once every `seconds`, and the app wakes for it. Call it in every frame: a frame without the call starts it over. In a loop,
+    give each row a container with an id, so that each has its own timer."""
+    return lib.bare_every_(seconds, *site(1))
 
 
 @_window_thread

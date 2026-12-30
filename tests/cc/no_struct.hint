@@ -1,0 +1,2 @@
+hint     no_struct.c:8: bare_slider(...) is itself true or false, without any fields: leave out .changed
+hint     no_struct.c:9: bare_checkbox(...) is itself true or false, without any fields: leave out .clicked

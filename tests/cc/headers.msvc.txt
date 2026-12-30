@@ -1,0 +1,11 @@
+headers.c
+headers.c(7): error C4013: 'atof' undefined; assuming extern returning int
+headers.c(8): error C4013: 'atoi' undefined; assuming extern returning int
+headers.c(9): error C4013: 'strlen' undefined; assuming extern returning int
+headers.c(10): error C4013: 'time' undefined; assuming extern returning int
+headers.c(10): error C2039: 'font_size': is not a member of 'BareTextStyle'
+..\..\include\bare.h(930): note: see declaration of 'BareTextStyle'
+headers.c(11): error C2039: 'background': is not a member of 'BareBox'
+..\..\include\bare.h(864): note: see declaration of 'BareBox'
+headers.c(11): error C2440: 'initializing': cannot convert from 'BareColor' to 'BareAlign'
+headers.c(12): error C4013: 'bare_label' undefined; assuming extern returning int

@@ -249,8 +249,17 @@ typedef enum BareCursor {
  * Bare's widgets set this themselves; boxes an app builds into a control say
  * what they are:
  *
+ *     bare_row(.label = "Back", .hover = { .scale = 1.1f }) { icon }   // a name is often all it needs
  *     bare_row(.id = BARE_ID("back"), .a11y = { .role = BARE_ROLE_BUTTON, .label = "Back" }) { icon }
  *     bare_row(.a11y = { .role = BARE_ROLE_LIST_ITEM, .selected = sel, .index = i + 1, .count = n }) { name }
+ *
+ * .label on any box or widget is its name, for tests (docs/TESTING.md) too; a
+ * bare_text has none, its name is what it says. A box
+ * with a .label and no role is a button when it reacts to the mouse (a hover
+ * or press look, a cursor, .focusable), and a group otherwise. What .a11y says
+ * wins, and .a11y.label without a role does nothing. .label goes on the
+ * control itself, not on something inside it: what has a name of its own is
+ * left out of the name of the control around it.
  *
  * With no .label the name is the text inside it (a dialog's: its first
  * text, as a title names a window). Text that isn't inside a
@@ -912,6 +921,9 @@ typedef struct BareBox {
     BareAnim animate_layout;    /* overrides .animate for position and size */
 
     BareA11y a11y;              /* what a screen reader sees (see BareA11y); not taken from .style */
+    const char *label;          /* its name for tests and screen readers, where the text in it doesn't say it: a slider, an
+                                   icon button. A box without a role becomes a button or a group (see BareA11y). Not
+                                   taken from .style */
 } BareBox;
 
 typedef enum BareTransform { BARE_TRANSFORM_NONE = 0, BARE_UPPERCASE, BARE_LOWERCASE } BareTransform;
@@ -992,6 +1004,32 @@ BareState bare_this(void);
  * The default font is Inter (Latin); pass .font = bare_font_load(...) for others. */
 #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
 #define bare_textf(...)      bare_textf_(__FILE__, __LINE__, __VA_ARGS__)   /* printf-style, default style */
+
+/* The compiler checks the formats. In MinGW's GCC "printf" means Microsoft's old one, which has %I64d and no %zu. Bare prints %zu
+ * everywhere, so bare_fmt is checked as gnu_printf. bare_textf stays as it was, so that no older app gets a new warning, except in
+ * apps made with bare_add_app (CMake), which defines BARE__GNU_FORMATS. */
+#if defined(__MINGW32__) && !defined(__clang__)
+#define BARE__FORMAT(fmt, first) __attribute__((format(gnu_printf, fmt, first)))
+#elif defined(__GNUC__)
+#define BARE__FORMAT(fmt, first) __attribute__((format(printf, fmt, first)))
+#else
+#define BARE__FORMAT(fmt, first)
+#endif
+#if defined(__GNUC__) && !defined(BARE__GNU_FORMATS)
+#define BARE__FORMAT_TEXTF __attribute__((format(printf, 3, 4)))
+#else
+#define BARE__FORMAT_TEXTF BARE__FORMAT(3, 4)
+#endif
+
+/* printf into a string, for any call that takes one: a size, a colour, a button's
+ * label. No buffer and nothing to free: it lives until the next frame begins.
+ * It is for use in a frame: what is made while bare_use has refused a window
+ * stays until that window draws again.
+ * Call it from the thread that runs the windows, never from another one.
+ *
+ *     bare_text(bare_fmt("Total: %d", n), .size = 20); */
+BARE__FORMAT(1, 2)
+const char *bare_fmt(const char *fmt, ...);
 
 /* Rich text: spans with their own font, size, weight, colour, background,
  * underline ... flowing and wrapping together as one text element. The
@@ -1122,7 +1160,8 @@ void   bare_edit_bind(int key, int mods, BareEditAction action);
 /* Keyboard focus: clicking a .focusable element (or a field) focuses it,
  * clicking anything else or Escape blurs it, Tab / Shift+Tab walk the
  * focusable elements in the order they're declared. While a field has focus
- * the keys it uses don't reach bare_key_pressed / bare_key_down. */
+ * the keys it uses don't reach bare_key_pressed, and those that type don't
+ * reach bare_key_down either (Enter and the arrows do). */
 void   bare_focus(BareId id);                  /* 0 blurs */
 BareId bare_focused(void);                     /* 0 = nothing */
 
@@ -1370,7 +1409,7 @@ const BareTheme *bare_theme_light(void);
  *
  *     if (bare_button("Save", .style = &bare_theme()->primary).clicked) save();
  *     bare_checkbox("Wrap lines", &wrap);                // true when toggled
- *     bare_slider(&volume, 0, 100, .width = 240);        // true when moved; drag, or arrows
+ *     bare_slider(&volume, 0, 100, .label = "Volume");   // true when moved; drag, or arrows
  *     for (int i = 0; i < n; i++)
  *         if (bare_list_item(names[i], i == sel, .id = BARE_IDI("item", i)).clicked) sel = i;
  */
@@ -1378,8 +1417,14 @@ const BareTheme *bare_theme_light(void);
 #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
 /* (label, bool *value, ...) */
 #define bare_checkbox(...)     bare_checkbox_(BARE__ARG1(__VA_ARGS__), BARE__ARG2(__VA_ARGS__), &(BareBox){ BARE__AFTER2(__VA_ARGS__) .dir = 0 },                    __FILE__, __LINE__)
-/* (float *value, lo, hi, ...) */
-#define bare_slider(...)     bare_slider_(BARE__ARG1(__VA_ARGS__), BARE__ARG2(__VA_ARGS__), BARE__ARG3(__VA_ARGS__),                  &(BareBox){ BARE__AFTER3(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+/* (float *value, lo, hi, ...), or (int *value, lo, hi, ...), which moves in whole numbers. The int needs a compiler in C11 mode
+ * (Visual Studio: /std:c11). Without it, sliders take a float. */
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+#  define BARE__SLIDER(v) _Generic((v), int *: bare_slider_int_, default: bare_slider_)
+#else
+#  define BARE__SLIDER(v) bare_slider_
+#endif
+#define bare_slider(...)     BARE__SLIDER(BARE__ARG1(__VA_ARGS__))(BARE__ARG1(__VA_ARGS__), BARE__ARG2(__VA_ARGS__), BARE__ARG3(__VA_ARGS__),                  &(BareBox){ BARE__AFTER3(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
 /* Lists: a bare_column(.scroll = BARE_SCROLL_Y) of items with BARE_IDI ids
  * (bare_visible for long ones); bare_list_item gives the hover and selected
  * looks and fills the list's width. */
@@ -1626,6 +1671,13 @@ void  bare_continuous(bool on);         /* redraw every frame even when idle (ga
 void  bare_wake(void);                  /* thread-safe: ask for a frame (e.g. data arrived) */
 void  bare_wake_in(float seconds);      /* a frame this many seconds from now (a timed fade); idle until then.
                                          * Outside a window's frame: the next bare_frame returns by then */
+/* True once every `seconds`, and the app wakes for it: a clock is
+ * `if (bare_every(1)) seconds++;` with no bare_continuous. Call it every frame:
+ * a frame without the call starts it over. One more frame follows a true one, so
+ * what was declared before the call shows the change too. After a long sleep it
+ * is true once, not once for each period missed. In a loop, give each row a
+ * container with .id = BARE_IDI(...), so that each has its own timer. */
+#define bare_every(seconds)  bare_every_((seconds), __FILE__, __LINE__)
 
 double bare_time(void);                 /* seconds since bare_window */
 float  bare_dt(void);                   /* seconds since the previous frame */
@@ -1789,6 +1841,7 @@ void      bare_compute_(const BareCompute *compute, const char *file, int line);
 BareImage bare_denoise_(const BareDenoise *denoise, const char *file, int line);
 int       bare_open_(const BareBox *box, const char *file, int line);   /* returns 1 */
 int       bare_close_(void);                                            /* returns 0 */
+bool      bare_every_(float seconds, const char *file, int line);
 BareState bare_text_(const char *text, const BareTextStyle *style, const char *file, int line);
 int       bare_paragraph_(const BareTextStyle *style, const char *file, int line);   /* returns 1 */
 int       bare_paragraph_end_(void);                                                 /* returns 0 */
@@ -1797,13 +1850,12 @@ int       bare_visible_(int count, float size, const char *file, int line);   /*
 int       bare_visible_more_(int i);
 BareState bare_input_(char *buf, int cap, const BareInput *input, const char *file, int line);
 BareState bare_editor_(BareDoc *doc, const BareEditor *editor, const char *file, int line);
-#if defined(__GNUC__)
-__attribute__((format(printf, 3, 4)))
-#endif
+BARE__FORMAT_TEXTF
 BareState bare_textf_(const char *file, int line, const char *fmt, ...);
 BareState bare_button_(const char *label, const BareBox *box, const char *file, int line);
 bool      bare_checkbox_(const char *label, bool *value, const BareBox *box, const char *file, int line);
 bool      bare_slider_(float *value, float lo, float hi, const BareBox *box, const char *file, int line);
+bool      bare_slider_int_(int *value, float lo, float hi, const BareBox *box, const char *file, int line);
 BareState bare_list_item_(const char *label, bool selected, const BareBox *box, const char *file, int line);
 
 #ifdef __cplusplus

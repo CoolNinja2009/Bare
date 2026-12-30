@@ -1,0 +1,20 @@
+mixed_color.c:7:9: error: initializing 'uint8_t' (aka 'unsigned char') with an expression of incompatible type 'const BareTextStyle' (aka 'const struct BareTextStyle')
+../../include/bare.h:1004:66: note: expanded from macro 'bare_text'
+mixed_color.c:7:9: warning: suggest braces around initialization of subobject [-Wmissing-braces]
+../../include/bare.h:1004:66: note: expanded from macro 'bare_text'
+mixed_color.c:8:9: error: initializing 'uint8_t' (aka 'unsigned char') with an expression of incompatible type 'const BareBox' (aka 'const struct BareBox')
+../../include/bare.h:979:60: note: expanded from macro 'bare_row'
+../../include/bare.h:1807:85: note: expanded from macro 'BARE__CONTAINER'
+../../include/bare.h:1809:41: note: expanded from macro 'BARE__CONTAINER_'
+mixed_color.c:8:9: warning: suggest braces around initialization of subobject [-Wmissing-braces]
+../../include/bare.h:979:60: note: expanded from macro 'bare_row'
+../../include/bare.h:1807:85: note: expanded from macro 'BARE__CONTAINER'
+../../include/bare.h:1809:41: note: expanded from macro 'BARE__CONTAINER_'
+mixed_color.c:9:9: error: initializing 'uint8_t' (aka 'unsigned char') with an expression of incompatible type 'const BareTextStyle' (aka 'const struct BareTextStyle')
+../../include/bare.h:979:60: note: expanded from macro 'bare_row'
+../../include/bare.h:1807:85: note: expanded from macro 'BARE__CONTAINER'
+../../include/bare.h:1809:41: note: expanded from macro 'BARE__CONTAINER_'
+mixed_color.c:9:9: warning: suggest braces around initialization of subobject [-Wmissing-braces]
+../../include/bare.h:979:60: note: expanded from macro 'bare_row'
+../../include/bare.h:1807:85: note: expanded from macro 'BARE__CONTAINER'
+../../include/bare.h:1809:41: note: expanded from macro 'BARE__CONTAINER_'

@@ -1,0 +1,7 @@
+raylib.c:6:9: error: call to undeclared function 'BeginDrawing'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+    6 |         BeginDrawing();
+      |         ^
+raylib.c:7:9: error: call to undeclared function 'DrawText'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+    7 |         DrawText("Hi", 10, 10, 20, BARE_WHITE);
+      |         ^
+2 errors generated.

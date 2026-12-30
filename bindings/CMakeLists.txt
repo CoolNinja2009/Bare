@@ -63,7 +63,7 @@ bare_python_test(bindings_exports tests/test_exports.py)
 foreach(name abi lib call doc widgets window)
     bare_python_test(python_${name} python/tests/test_${name}.py)
 endforeach()
-foreach(name ids broken repl form editor two_windows run media)
+foreach(name ids broken repl form handy editor two_windows run media)
     bare_python_app(${name})
 endforeach()
 

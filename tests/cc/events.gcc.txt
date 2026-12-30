@@ -1,0 +1,15 @@
+events.c: In function 'main':
+events.c:6:9: error: implicit declaration of function 'bare_event_handler' [-Wimplicit-function-declaration]
+    6 |         bare_event_handler();
+      |         ^~~~~~~~~~~~~~~~~~
+events.c:8:13: error: 'bare_button_clicked' undeclared (first use in this function); did you mean 'bare_button_'?
+    8 |         if (bare_button_clicked == 1) break;
+      |             ^~~~~~~~~~~~~~~~~~~
+      |             bare_button_
+events.c:8:13: note: each undeclared identifier is reported only once for each function it appears in
+events.c:9:13: error: implicit declaration of function 'bare_get_event' [-Wimplicit-function-declaration]
+    9 |         if (bare_get_event() == BARE_EVENT_BUTTON_CLICKED) break;
+      |             ^~~~~~~~~~~~~~
+events.c:9:33: error: 'BARE_EVENT_BUTTON_CLICKED' undeclared (first use in this function)
+    9 |         if (bare_get_event() == BARE_EVENT_BUTTON_CLICKED) break;
+      |                                 ^~~~~~~~~~~~~~~~~~~~~~~~~

@@ -1,0 +1,5 @@
+unknown.c
+unknown.c(6): error C4013: 'bare_label' undefined; assuming extern returning int
+unknown.c(7): error C4013: 'bare_key_press' undefined; assuming extern returning int
+unknown.c(7): error C2065: 'BARE_KEY_RETURN': undeclared identifier
+unknown.c(8): error C2065: 'BARE_GRAY': undeclared identifier

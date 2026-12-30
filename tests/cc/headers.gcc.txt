@@ -1,0 +1,70 @@
+headers.c: In function 'main':
+headers.c:7:25: error: implicit declaration of function 'atof' [-Wimplicit-function-declaration]
+    7 |         double number = atof(text);
+      |                         ^~~~
+headers.c:8:21: error: implicit declaration of function 'atoi' [-Wimplicit-function-declaration]
+    8 |         int whole = atoi(text);
+      |                     ^~~~
+headers.c:9:13: error: implicit declaration of function 'strlen' [-Wimplicit-function-declaration]
+    9 |         if (strlen(text) > 3) number = 0;
+      |             ^~~~~~
+headers.c:2:1: note: include '<string.h>' or provide a declaration of 'strlen'
+    1 | #include "bare.h"
+  +++ |+#include <string.h>
+    2 | 
+headers.c:9:13: error: incompatible implicit declaration of built-in function 'strlen' [-Werror=builtin-declaration-mismatch]
+    9 |         if (strlen(text) > 3) number = 0;
+      |             ^~~~~~
+headers.c:9:13: note: include '<string.h>' or provide a declaration of 'strlen'
+In file included from headers.c:1:
+headers.c:10:62: error: implicit declaration of function 'time' [-Wimplicit-function-declaration]
+   10 |         bare_text(bare_fmt("%f %d %ld", number, whole, (long)time(NULL)), .font_size = 20);
+      |                                                              ^~~~
+../../include/bare.h:1004:42: note: in definition of macro 'bare_text'
+ 1004 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                          ^~~
+headers.c:2:1: note: 'time' is defined in header '<time.h>'; this is probably fixable by adding '#include <time.h>'
+    1 | #include "bare.h"
+  +++ |+#include <time.h>
+    2 | 
+headers.c:10:76: error: 'BareTextStyle' has no member named 'font_size'
+   10 |         bare_text(bare_fmt("%f %d %ld", number, whole, (long)time(NULL)), .font_size = 20);
+      |                                                                            ^~~~~~~~~
+../../include/bare.h:1004:66: note: in definition of macro 'bare_text'
+ 1004 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~
+headers.c:11:19: error: 'BareBox' has no member named 'background'
+   11 |         bare_row(.background = BARE_WHITE) {}
+      |                   ^~~~~~~~~~
+../../include/bare.h:1809:41: note: in definition of macro 'BARE__CONTAINER_'
+ 1809 |     for (int v = bare_open_(&(BareBox){ __VA_ARGS__ }, __FILE__, __LINE__); v; v = bare_close_())
+      |                                         ^~~~~~~~~~~
+../../include/bare.h:979:27: note: in expansion of macro 'BARE__CONTAINER'
+  979 | #define bare_row(...)     BARE__CONTAINER(.dir = BARE_ROW, __VA_ARGS__)
+      |                           ^~~~~~~~~~~~~~~
+headers.c:11:9: note: in expansion of macro 'bare_row'
+   11 |         bare_row(.background = BARE_WHITE) {}
+      |         ^~~~~~~~
+../../include/bare.h:85:32: error: incompatible types when initializing type 'enum BareAlign' using type 'BareColor'
+   85 | #define BARE_RGB(r, g, b)      ((BareColor){ (uint8_t)(r), (uint8_t)(g), (uint8_t)(b), 255 })
+      |                                ^
+../../include/bare.h:1809:41: note: in definition of macro 'BARE__CONTAINER_'
+ 1809 |     for (int v = bare_open_(&(BareBox){ __VA_ARGS__ }, __FILE__, __LINE__); v; v = bare_close_())
+      |                                         ^~~~~~~~~~~
+../../include/bare.h:979:27: note: in expansion of macro 'BARE__CONTAINER'
+  979 | #define bare_row(...)     BARE__CONTAINER(.dir = BARE_ROW, __VA_ARGS__)
+      |                           ^~~~~~~~~~~~~~~
+headers.c:11:9: note: in expansion of macro 'bare_row'
+   11 |         bare_row(.background = BARE_WHITE) {}
+      |         ^~~~~~~~
+../../include/bare.h:88:32: note: in expansion of macro 'BARE_RGB'
+   88 | #define BARE_WHITE             BARE_RGB(255, 255, 255)
+      |                                ^~~~~~~~
+headers.c:11:32: note: in expansion of macro 'BARE_WHITE'
+   11 |         bare_row(.background = BARE_WHITE) {}
+      |                                ^~~~~~~~~~
+headers.c:12:9: error: implicit declaration of function 'bare_label'; did you mean 'bare_wheel'? [-Wimplicit-function-declaration]
+   12 |         bare_label("three hints about Bare, and the headers");
+      |         ^~~~~~~~~~
+      |         bare_wheel
+cc1.exe: all warnings being treated as errors

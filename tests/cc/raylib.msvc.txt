@@ -1,0 +1,3 @@
+raylib.c
+raylib.c(6): error C4013: 'BeginDrawing' undefined; assuming extern returning int
+raylib.c(7): error C4013: 'DrawText' undefined; assuming extern returning int

@@ -1,0 +1,39 @@
+In file included from label.c:1:
+label.c: In function 'main':
+label.c:7:31: error: 'BareTextStyle' has no member named 'label'
+    7 |         bare_text("Celsius", .label = "Celsius");
+      |                               ^~~~~
+../../include/bare.h:1004:66: note: in definition of macro 'bare_text'
+ 1004 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~
+label.c:7:39: error: initialization of 'long long unsigned int' from 'char *' makes integer from pointer without a cast [-Wint-conversion]
+    7 |         bare_text("Celsius", .label = "Celsius");
+      |                                       ^~~~~~~~~
+../../include/bare.h:1004:66: note: in definition of macro 'bare_text'
+ 1004 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~
+label.c:7:39: note: (near initialization for '(anonymous).id')
+../../include/bare.h:1004:66: note: in definition of macro 'bare_text'
+ 1004 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~
+label.c:8:43: error: 'BareTextStyle' has no member named 'width'
+    8 |         bare_text("Celsius", .size = 20, .width = 90);
+      |                                           ^~~~~
+../../include/bare.h:1004:66: note: in definition of macro 'bare_text'
+ 1004 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~
+label.c:10:33: error: 'BareBox' has no member named 'font_size'
+   10 |         bare_button("Convert", .font_size = 20);
+      |                                 ^~~~~~~~~
+../../include/bare.h:1816:38: note: in definition of macro 'BARE__X'
+ 1816 | #define BARE__X(x)                   x
+      |                                      ^
+../../include/bare.h:1823:46: note: in expansion of macro 'BARE__AFTER1_'
+ 1823 | #define BARE__AFTER1(...)            BARE__X(BARE__AFTER1_(__VA_ARGS__, ))
+      |                                              ^~~~~~~~~~~~~
+../../include/bare.h:1415:80: note: in expansion of macro 'BARE__AFTER1'
+ 1415 | #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+      |                                                                                ^~~~~~~~~~~~
+label.c:10:9: note: in expansion of macro 'bare_button'
+   10 |         bare_button("Convert", .font_size = 20);
+      |         ^~~~~~~~~~~

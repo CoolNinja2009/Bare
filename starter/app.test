@@ -1,0 +1,8 @@
+# build/bin/bare test build/bin/myapp app.test
+expect text "My App"
+expect text "Count: 0"
+click button "Add"
+click button "Add"
+expect text "Count: 2"
+click button "Reset"
+expect text "Count: 0"

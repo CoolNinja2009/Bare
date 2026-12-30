@@ -360,6 +360,7 @@ static void part24(void) {
     OFFSET(BareBox, animate);
     OFFSET(BareBox, animate_layout);
     OFFSET(BareBox, a11y);
+    OFFSET(BareBox, label);
 }
 
 static void part25(void) {

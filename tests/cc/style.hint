@@ -1,0 +1,2 @@
+hint     style.c:6: this is a style for a box or a button, and bare_text can't have it. For a text: .style = &bare_theme()->title (or heading body caption)
+hint     style.c:7: this is a style for bare_text, and a box or a button can't have it. For those: .style = &bare_theme()->panel (or card button primary row input)

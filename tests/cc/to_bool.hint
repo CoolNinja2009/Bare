@@ -1,0 +1,1 @@
+hint     to_bool.c:7: bare_button(...) gives back a BareState: add .clicked, as in bare_button(...).clicked

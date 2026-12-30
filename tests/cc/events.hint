@@ -1,0 +1,2 @@
+hint     events.c:6: Bare has no "bare_event_handler": there are no events. In each frame ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+hint     events.c:8: Bare has no "bare_button_clicked": use bare_button(...).clicked

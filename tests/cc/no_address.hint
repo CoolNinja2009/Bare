@@ -1,0 +1,2 @@
+hint     no_address.c:6: a style needs an & before it: .style = &bare_theme()->title
+hint     no_address.c:7: a style needs an & before it: .style = &bare_theme()->primary

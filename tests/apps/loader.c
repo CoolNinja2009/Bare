@@ -1,5 +1,6 @@
 /* Something is loaded on the app's own thread for a second, behind a spinner. "still" as the first argument: without a spinner, so the app
- * sleeps until the thread wakes it. */
+ * sleeps until the thread wakes it. "after-wait": as still, but the thread starts only when the script's wait is over. The app sees that by
+ * its clock, so it doesn't matter how long the start of the app and of the script takes on a busy computer. */
 #include "bare.h"
 #include <string.h>
 #ifdef _WIN32
@@ -28,16 +29,31 @@ static DWORD WINAPI loader(LPVOID arg) { (void)arg; load(); return 0; }
 static void *loader(void *arg) { (void)arg; load(); return NULL; }
 #endif
 
-int main(int argc, char **argv) {
-    bool still = argc > 1 && !strcmp(argv[1], "still");
-    if (!bare_window(300, 200, "Loader")) return 1;
 #ifdef _WIN32
-    HANDLE thread = CreateThread(NULL, 0, loader, NULL, 0, NULL);
+static HANDLE thread;
+static void start(void) { thread = CreateThread(NULL, 0, loader, NULL, 0, NULL); }
+static void finish(void) {
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
+}
 #else
-    pthread_t thread;
-    pthread_create(&thread, NULL, loader, NULL);
+static pthread_t thread;
+static void start(void) { pthread_create(&thread, NULL, loader, NULL); }
+static void finish(void) { pthread_join(thread, NULL); }
 #endif
+
+int main(int argc, char **argv) {
+    bool after_wait = argc > 1 && !strcmp(argv[1], "after-wait"), still = after_wait || (argc > 1 && !strcmp(argv[1], "still"));
+    bool started = !after_wait;
+    if (!bare_window(300, 200, "Loader")) return 1;
+    if (started) start();
+    double last = bare_time();
     while (bare_frame()) {
+        if (!started && bare_time() - last > 1) {
+            started = true;
+            start();
+        }
+        last = bare_time();
         bare_continuous(!loaded && !still);
         bare_column(.padding = 20, .gap = 10) {
             if (loaded) {
@@ -48,12 +64,7 @@ int main(int argc, char **argv) {
             }
         }
     }
-#ifdef _WIN32
-    WaitForSingleObject(thread, INFINITE);
-    CloseHandle(thread);
-#else
-    pthread_join(thread, NULL);
-#endif
+    if (started) finish();
     bare_quit();
     return 0;
 }

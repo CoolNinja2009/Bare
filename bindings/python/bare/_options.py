@@ -334,6 +334,10 @@ class BoxOptions(TypedDict, total=False):
     a11y: Union[_raw.BareA11y, Mapping[str, Any], Sequence[float]]
 
 
+class LabelledBoxOptions(BoxOptions, total=False):
+    label: str
+
+
 class TextStyleOptions(TypedDict, total=False):
     id: int
     style: _raw.BareTextStyle

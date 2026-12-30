@@ -28,6 +28,10 @@ typedef struct BareSpot {
 /* The window that commands are for: the picked one, else the main one, else the oldest. NULL: it is closed or hidden, or none is open. */
 void         *bare__aim_window(void);
 void          bare__aim_pick(void *window);                 /* NULL: none is picked */
+void         *bare__aim_titled(const char *title, int *count, bool *hidden);   /* the last window on the screen with it; how many; one isn't shown */
+/* A look ahead: picks made between the two are taken back by the second. */
+void          bare__aim_ahead(void);
+void          bare__aim_back(void);
 bool          bare__aim_picked_closed(void);                /* the commands are for a window that is gone */
 bool          bare__aim_no_window(void);                    /* fails: why bare__aim_window is NULL. Always false */
 const char   *bare__aim_no_window_short(void);
@@ -62,4 +66,6 @@ bool          bare__aim_lost(const BareSpot *s);        /* fails: tried often en
 
 /* The one element of the window that t means. false: failed. The list is that of bare__inspect. */
 bool          bare__aim_find(const BareTarget *t, bool seen, BareHold lost, void **window, BareSeenList *l, int *found);
+/* The last bare__aim_find failed with "no element matches" and nothing that shows the target to be written wrongly. */
+bool          bare__aim_plain_miss(void);
 const char   *bare__aim_focused(BareContext *ctx);      /* the element with the focus, printed; NULL: none */

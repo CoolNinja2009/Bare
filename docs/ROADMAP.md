@@ -240,10 +240,28 @@ Built 2026-12-27, checked on Windows. [TESTING.md](TESTING.md) is how to use it,
 - [x] The same on macOS 26 (Intel), without `--gpu`. Not run yet on Apple silicon.
 - [ ] `bare time --cold` with administrator rights: never run.
 - [x] The trial with two weak local models, with the finished tool: `qwen3:14b` solves 5 of 6 tasks, `llama3.2:3b` 2 of 6 (TESTING.md).
-- [ ] Next: the guide for agents, whose examples this tests. Then agents that operate a running app.
+- [ ] Next: agents that operate a running app.
 
 **Tests:** `test_headless.c`, `test_inspect.c`, `test_script.c`, `test_suggest.c`, `test_report.c`, `test_time.c`; the tool itself on the
 apps in `tests/apps/`; the examples of TESTING.md. `tests/models/trial.py` measures how weak models do (by hand, needs Ollama).
+
+## [~] The guide for agents (added by the user)
+
+Built 2026-12-28. [The guide](../agents%20please%20read%20this%20file%20and%20do%20what%20it%20tells.md) is one page that is enough to write a
+Bare app; eight topics and more programs are in `docs/agents/`. Every program on these pages is built and tested by `ctest`.
+
+- [x] The guide, the topic pages, `AGENTS.md`, and `starter/`: a whole small app to copy.
+- [x] In Bare, beside what was there: `bare_fmt`, `bare_every`, whole numbers in `bare_slider`, `.label` on any box, a complaint about a
+  file that is loaded in every frame.
+- [x] `bare_add_app()` in CMake: strict about certain mistakes. `starter/` also builds the tool `bare` beside the app.
+- [x] `bare test` says why: a control with no room, a key that a field took, an app that sleeps, numbers that don't change.
+- [x] All tests on Windows (GCC, MSVC), Linux (Clang) and macOS 26 (Intel).
+- [x] Messages that say what was meant: `bare cc` explains the compiler's errors and lists the names that exist, `bare test` hints at more causes.
+- [x] The aim for weak models, 4 of 6 held-back apps: `gemma4:12b` solves 5.3 and `gpt-oss:20b` 5.0 (new held-back apps, three runs; TESTING.md).
+- [ ] The same for `qwen3:14b`, which solves 3.0.
+- [ ] Hosted models; Apple silicon.
+
+**Tests:** `guide_*` (`tests/guide.cmake`), `app_*`, `starter`, `test_handy.c`. `tests/models/apps.py` measures models (by hand, needs Ollama).
 
 ## [x] M4: Animation system
 

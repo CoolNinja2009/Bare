@@ -1,10 +1,23 @@
-foreach(name arena id emit layout input gpu shared scene anim text scroll style edit doc widgets a11y noise denoise)
+foreach(name arena id emit layout input gpu shared scene anim text scroll style edit doc widgets a11y noise denoise handy)
     add_executable(test_${name} test_${name}.c)
     target_link_libraries(test_${name} PRIVATE bare_core)
     target_include_directories(test_${name} PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
     target_compile_options(test_${name} PRIVATE ${BARE_WARNINGS})
     add_test(NAME ${name} COMMAND test_${name})
 endforeach()
+if(UNIX)
+    find_package(Threads REQUIRED)
+    target_link_libraries(test_handy PRIVATE Threads::Threads)
+endif()
+if(MSVC)
+    target_compile_definitions(test_handy PRIVATE _CRT_SECURE_NO_WARNINGS)   # freopen, fopen
+endif()
+# An app outside C11 mode (a Visual Studio project without /std:c11) has bare.h too, without _Generic.
+add_executable(test_old_c test_old_c.c)
+target_link_libraries(test_old_c PRIVATE bare_core)
+target_compile_options(test_old_c PRIVATE ${BARE_WARNINGS})
+set_target_properties(test_old_c PROPERTIES C_STANDARD 99)
+add_test(NAME old_c COMMAND test_old_c)
 target_compile_definitions(test_text PRIVATE BARE_TEST_ASSETS="${PROJECT_SOURCE_DIR}/examples/assets/")
 
 # The backend's DXBC edits are plain C, tested on the shader blobs FXC made.
@@ -139,7 +152,7 @@ add_test(NAME place COMMAND test_place)
 # The bare tool on small apps of its own (tests/apps). They go beside the tests, not into bin, which CI packs. The dummy driver is
 # there in case an app ever got past BARE_TEST.
 if(TARGET bare_cli AND BARE_TESTABLE)
-    set(apps plain crash hang early noisy launch form tricky lively loader mistake seen rows desk home shaders)
+    set(apps plain crash hang early noisy launch form tricky lively loader mistake reload hints why seen rows desk home shaders)
     if(WIN32)
         list(APPEND apps rude)
     endif()
@@ -152,6 +165,8 @@ if(TARGET bare_cli AND BARE_TESTABLE)
             target_compile_definitions(app_${name} PRIVATE _CRT_SECURE_NO_WARNINGS)
         endif()
     endforeach()
+
+    target_compile_definitions(app_reload PRIVATE BARE_TEST_ROOT="${PROJECT_SOURCE_DIR}" BARE_TEST_FONT="Inter-Bold.ttf")
 
     # An app with bare_rt. Every file of the library is linked in, so nothing that one of them needs can be missing.
     add_executable(app_rt apps/plain.c)
@@ -242,6 +257,418 @@ if(TARGET bare_cli AND BARE_TESTABLE)
         cli_test(scale_${scale} 2 ${never} "ARGS=--scale\;${scale}" "MATCH=--scale needs")
     endforeach()
     cli_test(size_and_scale_too_large 2 ${never} "ARGS=--size\;3000x1000\;--scale\;2" "MATCH=3840x2160")
+
+    # A file that is loaded in every frame is a mistake, whichever call loads it; before the loop it is none.
+    set(reload APP=$<TARGET_FILE:app_reload>)
+    set(again "again in every frame: load it once, before the loop")
+    set(reload_image "bare_image_load loads .*avatar.png. ${again}")
+    set(reload_font "bare_font_load loads .*Inter-Bold.ttf. ${again}")
+    set(reload_doc "bare_doc_load loads .*reload.c. ${again}")
+    set(reload_sound "bare_sound_load loads .no/such.wav. ${again}")
+    foreach(what image font doc sound)
+        cli_test(reload_${what} 1 ${reload} "ARGS=--\;${what}" "DO=wait 1\; wait 1" "MATCH=mistake in the app: ${reload_${what}}" NOT_MATCH=passed)
+    endforeach()
+    cli_test(reload_once 0 ${reload} "ARGS=--\;once" "DO=wait 1\; wait 1" MATCH=passed "NOT_MATCH=in every frame")
+
+    # A check that waited in vain right after wait, in an app that slept all that time, says how an app wakes up.
+    set(hint "\n  hint     nothing asked for a frame while the script waited: an app sleeps until there is input. bare_every.1. or bare_wake_in.1. wakes it, and bare_time.. is its clock, not time..\n")
+    set(sleeper APP=$<TARGET_FILE:app_form>)
+    cli_test(sleep_hint 1 ${sleeper} "DO=wait 3\; expect text \"Never\"" "MATCH=no element matches.*${hint}")
+    cli_test(sleep_hint_value 1 ${sleeper} "DO=wait 3\; expect slider \"Volume\" value \"60\"" "MATCH=found    slider.*${hint}")
+    cli_test(sleep_hint_contains 1 ${sleeper} "DO=wait 3\; expect slider \"Volume\" contains \"60\"" "MATCH=found    slider.*${hint}")
+    cli_test(sleep_hint_too_few 1 ${sleeper} "DO=wait 3\; expect button \"Delete\" count 4" "MATCH=3 elements match.*${hint}")
+    cli_test(sleep_hint_not_for_too_many 1 ${sleeper} "DO=wait 3\; expect button \"Delete\" count 2" "MATCH=3 elements match" "NOT_MATCH=  hint     ")
+    cli_test(sleep_hint_without_wait 1 ${sleeper} "DO=expect text \"Never\"" "MATCH=no element matches" "NOT_MATCH=  hint     ")
+    cli_test(sleep_hint_wait_not_last 1 ${sleeper} "DO=wait 3\; hover #plus\; expect text \"Never\"" "MATCH=no element matches" "NOT_MATCH=  hint     ")
+    cli_test(sleep_hint_awake 1 ${sleeper} "DO=click button \"Later\"\; wait 3\; expect text \"Never\"" "MATCH=no element matches" "NOT_MATCH=  hint     ")
+    cli_test(sleep_hint_drawing 1 APP=$<TARGET_FILE:app_tricky> "ARGS=--\;endless" "DO=wait 3\; expect text \"Never\"" SAW= "MATCH=no element matches" "NOT_MATCH=  hint     ")
+    # A frame that the app asks for only during the wait counts too.
+    foreach(how wake_in every)
+        cli_test(sleep_hint_late_${how} 1 APP=$<TARGET_FILE:app_tricky> "ARGS=--\;late-${how}" "DO=wait 3\; expect text \"Never\"" SAW=
+            "MATCH=no element matches" "NOT_MATCH=  hint     ")
+    endforeach()
+    cli_test(sleep_hint_woken 1 APP=$<TARGET_FILE:app_loader> "ARGS=--\;after-wait" "DO=wait 3\; expect text \"Never\"" "MATCH=no element matches" "NOT_MATCH=  hint     ")
+    # What says that the script is wrong.
+    cli_test(sleep_hint_not_for_a_wrong_role 1 ${sleeper} "DO=wait 3\; expect text \"Plus\"" "MATCH=the text in a control is its name" "NOT_MATCH=  hint     ")
+    cli_test(sleep_hint_not_for_elsewhere 1 ${sleeper} "DO=wait 3\; expect text \"Todo 0\" in #rows" "MATCH=only elsewhere" "NOT_MATCH=  hint     ")
+    cli_test(sleep_hint_not_for_a_wrong_in 1 ${sleeper} "DO=wait 3\; expect text \"Never\" in #nowhere" "MATCH=what follows in" "NOT_MATCH=  hint     ")
+    # What no frame would change.
+    cli_test(sleep_hint_not_for_states 1 ${sleeper} "DO=wait 3\; expect checkbox \"News\" selected" "MATCH=it isn't selected" "NOT_MATCH=  hint     ")
+    cli_test(sleep_hint_not_for_gone 1 ${sleeper} "DO=wait 3\; expect button \"Plus\" gone" "MATCH=it is still there" "NOT_MATCH=  hint     ")
+    cli_test(sleep_hint_not_for_two 1 ${sleeper} "DO=wait 3\; expect button \"Delete\"" "MATCH=3 elements match" "NOT_MATCH=  hint     ")
+
+    # A control that got no room: said in bare tree, and in a failure that has to do with it.
+    set(hints APP=$<TARGET_FILE:app_hints>)
+    # The line of the source that says bare_row. One that goes over several lines gets the compiler's choice of them.
+    set(no_room "needs a row with a .width too .hints.c:14.")
+    set(note_room "needs a row with a .width too .hints.c:(18|19).")
+    set(slider_hint "\n  hint     slider \"Volume\" is only 18 wide, so it can't be moved: its .width = BARE_GROW ${no_room}\n")
+    set(slider_mark "slider \"Volume\"[^\n]*! only 18 wide, can't be moved: .width = BARE_GROW ${no_room}")
+    set(input_mark "edit \"Note\"[^\n]*! only 24 wide while empty: .width = BARE_GROW ${note_room}")
+    cli_test(cramped_tree 0 ${hints} "ARGS=--\;cramped" WORD=tree "DO=wait 0" "MATCH=${slider_mark}\;${input_mark}")
+    cli_test(cramped_tree_all 0 ${hints} WORD=tree "ARGS=--all\;--\;cramped" "DO=wait 0" "MATCH=${slider_mark}\;${input_mark}")
+    cli_test(cramped_clicked 1 ${hints} "ARGS=--\;cramped" "DO=click slider \"Volume\"\; expect text \"Volume 60\"" "MATCH=no element matches.*${slider_hint}"
+        "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(cramped_dragged 1 ${hints} "ARGS=--\;cramped" "DO=drag slider \"Volume\" by 50 0\; expect text \"Volume 80\"" "MATCH=${slider_hint}")
+    cli_test(cramped_input 1 ${hints} "ARGS=--\;cramped" "DO=click edit \"Note\"\; expect text \"never\""
+        "MATCH=hint     edit \"Note\" is only 24 wide while it is empty: its .width = BARE_GROW ${note_room}")
+    # It has grown with its text, so it isn't certain any more.
+    cli_test(cramped_input_typed 1 ${hints} "ARGS=--\;cramped" "DO=type \"hi\" in edit \"Note\"\; expect text \"never\"" "NOT_MATCH=  hint     ")
+    cli_test(cramped_is_the_target 1 ${hints} "ARGS=--\;cramped" "DO=expect slider \"Volume\" value \"60\"" "MATCH=${slider_hint}")
+    cli_test(cramped_not_used 1 ${hints} "ARGS=--\;cramped" "DO=click button \"Mute\"\; expect text \"never\"" "MATCH=no element matches" "NOT_MATCH=  hint     ")
+    cli_test(cramped_used_before 1 ${hints} "ARGS=--\;cramped" "DO=click slider \"Volume\"\; click button \"never\"" "MATCH=${slider_hint}")
+    cli_test(cramped_passes 0 ${hints} "ARGS=--\;cramped" "DO=click slider \"Volume\"\; expect text \"Playing\"" MATCH=passed "NOT_MATCH=  hint     \;only")
+    cli_test(cramped_tree_roomy 0 ${hints} "ARGS=--\;roomy" WORD=tree "DO=wait 0"
+        "MATCH=slider \"Tiny\"[^\n]*! only 10 wide, can't be moved\n\;slider \"Column\"[^\n]*! only 18 wide[^\n]*needs a column with a .width too"
+        "NOT_MATCH=(Balance|Wide|Hinted|Tall)\"[^\n]*only\;box[^\n]*only")
+    cli_test(cramped_for_its_size 1 ${hints} "ARGS=--\;roomy" "DO=click slider \"Tiny\"\; expect text \"never\""
+        "MATCH=hint     slider \"Tiny\" is only 10 wide, so it can't be moved\n" NOT_MATCH=BARE_GROW)
+
+    # A key that the script pressed, the app asked for, and a focused element took.
+    set(field "type \"37\" in edit \"Celsius\"")
+    set(want "expect text \"converted\"")
+    set(asked "\n  hint     the app asked for the")
+    cli_test(key_enter_in_a_field 1 ${hints} "ARGS=--\;enter" "DO=${field}\; key enter\; ${want}"
+        "MATCH=${asked} Enter key, but edit \"Celsius\" took it. Use .submitted of that bare_input, and call it only once in a frame: bool enter = " "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(key_letter_in_a_field 1 ${hints} "ARGS=--\;letter" "DO=${field}\; key s\; ${want}"
+        "MATCH=${asked} S key, but edit \"Celsius\" had the focus and took it. A field keeps the keys it types with: use another key or a button\n" NOT_MATCH=bare_focus)
+    cli_test(key_escape_after_a_click 1 ${hints} "ARGS=--\;escape" "DO=click button \"Delete all\"\; key escape\; expect text \"closed\""
+        "MATCH=${asked} Escape key, but button \"Delete all\" had the focus and took it: call bare_focus.0. after the click\n")
+    cli_test(key_still_there_after_a_wait 1 ${hints} "ARGS=--\;enter" "DO=${field}\; key enter\; wait 1\; ${want}" "MATCH=${asked} Enter key")
+    # When not all of it is true.
+    cli_test(key_not_asked 1 ${hints} "ARGS=--\;submitted" "DO=${field}\; key escape\; ${want}" "NOT_MATCH=  hint     ")
+    cli_test(key_not_taken 1 ${hints} "ARGS=--\;enter" "DO=key enter\; expect text \"never\"" "NOT_MATCH=  hint     ")
+    cli_test(key_not_taken_by_a_button 1 ${hints} "ARGS=--\;enter" "DO=click button \"Delete all\"\; key enter\; expect text \"never\"" "NOT_MATCH=  hint     ")
+    cli_test(key_answered_another_way 1 ${hints} "ARGS=--\;both" "DO=${field}\; key enter\; expect text \"never\"" "NOT_MATCH=  hint     ")
+    cli_test(key_another_key 1 ${hints} "ARGS=--\;escape" "DO=${field}\; key enter\; ${want}" "MATCH=no element matches.*\n  hint     edit \"Celsius\" took Enter [(].submitted was true[)]" "NOT_MATCH=the app asked")
+    cli_test(key_a_click_since 1 ${hints} "ARGS=--\;enter" "DO=${field}\; key enter\; click button \"Delete all\"\; ${want}" "NOT_MATCH=  hint     ")
+    cli_test(key_not_for_a_click 1 ${hints} "ARGS=--\;enter" "DO=${field}\; key enter\; window \"never\"" "NOT_MATCH=  hint     ")
+    # Bare's own widgets ask for keys too, and that is not the app.
+    cli_test(key_a_widget_asked 1 ${hints} "ARGS=--\;enter" "DO=hover slider \"Level\"\; click edit \"Celsius\"\; hover slider \"Level\"\; key left\; ${want}"
+        "NOT_MATCH=  hint     ")
+    cli_test(key_passes 0 ${hints} "ARGS=--\;submitted" "DO=${field}\; key enter\; ${want}" MATCH=passed "NOT_MATCH=  hint     ")
+
+    # What has nothing to do with the failure.
+    set(no_hint "NOT_MATCH=  hint     ")
+    cli_test(cramped_not_for_gone 1 ${hints} "ARGS=--\;cramped" "DO=expect slider \"Volume\" gone" "MATCH=it is still there" "${no_hint}")
+    cli_test(cramped_not_for_absent 1 ${hints} "ARGS=--\;cramped" "DO=expect slider \"Volume\" absent" "MATCH=it is there" "${no_hint}")
+    cli_test(cramped_not_for_a_complaint 1 ${hints} "ARGS=--\;broken" "DO=click slider \"Volume\"\; click button \"Break\"\; expect text \"never\""
+        "MATCH=duplicate element id" "${no_hint}")
+    cli_test(cramped_not_for_an_answer 1 ${hints} "ARGS=--\;cramped" "DO=click slider \"Volume\"\; answer-dialog \"a.txt\"" "MATCH=dialog" "${no_hint}")
+    cli_test(key_passed_since 1 ${hints} "ARGS=--\;either" "DO=${field}\; key enter\; ${want}\; expect text \"never\"" "${no_hint}")
+    cli_test(key_tab 1 ${hints} "ARGS=--\;tab" "DO=click button \"Convert\"\; key tab\; expect text \"never\"" "${no_hint}")
+    cli_test(key_enter_in_lines 1 ${hints} "ARGS=--\;enter" "DO=type \"a\" in edit \"Note\"\; key enter\; ${want}"
+        "MATCH=${asked} Enter key, but edit \"Note\" had the focus and took it. A field keeps the keys it types with: use another key or a button\n"
+        NOT_MATCH=bare_focus)
+    cli_test(key_read_only 1 ${hints} "ARGS=--\;readonly" "DO=click edit \"Celsius\"\; key enter\; ${want}"
+        "MATCH=${asked} Enter key, but edit \"Celsius\" took it. Use .submitted of that bare_input, and call it only once in a frame: bool enter = ")
+    cli_test(key_comma 1 ${hints} "ARGS=--\;comma" "DO=${field}\; key comma\; ${want}" "MATCH=${asked} comma key, but edit")
+    cli_test(key_find_bar 1 ${hints} "ARGS=--\;editor" "DO=click edit\; key shortcut+f\; key enter\; expect text \"never\""
+        "MATCH=${asked} Enter key, but edit[^\n]*A field keeps the keys" NOT_MATCH=submitted)
+
+    # Two reasons, and one line: the one that is nearer to the failure.
+    cli_test(one_key_before_cramped 1 ${hints} "ARGS=--\;cramped-key" "DO=click slider \"Volume\"\; click edit \"Name\"\; key s\; expect text \"Saved\"" "MATCH=${asked} S key, but edit \"Name\"" "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(one_cramped_before_slept 1 ${hints} "ARGS=--\;cramped" "DO=click slider \"Volume\"\; wait 2\; expect text \"Volume: 70\"" "MATCH=${slider_hint}" "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(one_target_before_slept 1 ${hints} "ARGS=--\;cramped" "DO=wait 2\; expect slider \"Volume\" value \"70\"" "MATCH=${slider_hint}" "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(one_slept_before_an_older_one 1 ${hints} "ARGS=--\;cramped" "DO=click slider \"Volume\"\; click button \"Mute\"\; wait 2\; expect text \"never\"" "MATCH=\n  hint     nothing asked for a frame" "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(one_key_before_slept 1 ${hints} "ARGS=--\;cramped-key" "DO=click edit \"Name\"\; key s\; wait 2\; expect text \"Saved\"" "MATCH=${asked} S key" "NOT_MATCH=  hint     .*  hint     ")
+    # Enter was lost, and more was typed behind what it should have sent. Once something else was done, that may be the reason as well,
+    # so nothing is said; nor that only the numbers differ, which would lead away from the key.
+    cli_test(kept 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\"\; expect text \"2 plants\"" "MATCH=${asked} Enter key, but edit \"Plant\" took it. Use .submitted of that bare_input, and call it only once in a frame: bool enter = " "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(kept_by_name 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\" in edit \"Plant\"\; wait 1\; expect text \"2 plants\"" "MATCH=${asked} Enter key, but edit \"Plant\" took it. Use .submitted of that bare_input, and call it only once in a frame: bool enter = " "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(kept_for_the_field 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\"\; expect edit \"Plant\" value \"Cactus\"" "MATCH=${asked} Enter key, but edit \"Plant\" took it. Use .submitted of that bare_input, and call it only once in a frame: bool enter = " "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(kept_not_after_a_click 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\"\; click button \"Add\"\; expect text \"2 plants\"" "MATCH=no element matches" "NOT_MATCH=  hint     ")
+    cli_test(kept_not_after_a_click_and_a_wait 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\"\; click button \"Add\"\; wait 1\; expect text \"2 plants\"" "MATCH=no element matches" "NOT_MATCH=  hint     ")
+    cli_test(kept_not_after_another_key 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\"\; key end\; expect text \"2 plants\"" "MATCH=no element matches" "NOT_MATCH=  hint     ")
+    cli_test(kept_not_for_another_text 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\"\; click button \"Help\"\; expect text \"Help text\"" "MATCH=no element matches" "NOT_MATCH=  hint     ")
+    cli_test(kept_not_for_another_control 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\"\; expect checkbox \"Rare\" checked" "NOT_MATCH=  hint     ")
+    # .submitted is read too: the app did something at Enter.
+    cli_test(key_read_both_ways 1 ${hints} "ARGS=--\;finds" "DO=type \"ab\" in edit \"Find\"\; key enter\; expect text \"length 5\"" "MATCH=no element matches" "NOT_MATCH=the app asked")
+    cli_test(key_read_both_ways_later 1 ${hints} "ARGS=--\;finds" "DO=type \"ab\" in edit \"Find\"\; key enter\; type \"cd\"\; click button \"Search\"\; expect text \"length 5\"" "MATCH=no element matches" "NOT_MATCH=the app asked")
+    cli_test(key_read_both_ways_typed 1 ${hints} "ARGS=--\;finds" "DO=type \"ab\" in edit \"Find\"\; key enter\; type \"cd\"\; expect text \"length 5\"" "MATCH=no element matches" "NOT_MATCH=the app asked")
+    cli_test(key_asked_only_without_submitted 1 ${hints} "ARGS=--\;finds-quietly" "DO=type \"ab\" in edit \"Find\"\; key enter\; expect text \"length 5\"" "MATCH=no element matches" "NOT_MATCH=the app asked")
+    cli_test(kept_right 0 ${hints} "ARGS=--\;plants-right" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\"\; click button \"Add\"\; expect text \"2 plants\"" MATCH=passed)
+    cli_test(kept_not_when_added_otherwise 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; click button \"Add\"\; type \"Cactus\" in edit \"Plant\"\; click button \"Add\"\; expect text \"3 plants\"" "MATCH=only the numbers differ" "NOT_MATCH=the app asked")
+    cli_test(kept_not_in_another_field 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\" in edit \"Other\"\; click button \"Add\"\; expect text \"2 plants\"" "MATCH=no element matches" "NOT_MATCH=the app asked")
+    cli_test(kept_not_after_a_passed_check 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\"\; expect text \"0 plants\"\; click button \"Add\"\; expect text \"2 plants\"" "MATCH=no element matches" "NOT_MATCH=the app asked")
+    cli_test(kept_not_from_an_empty_field 1 ${hints} "ARGS=--\;plants" "DO=click edit \"Plant\"\; key enter\; type \"Cactus\"\; click button \"Add\"\; expect text \"2 plants\"" "MATCH=no element matches" "NOT_MATCH=the app asked")
+    cli_test(kept_not_for_a_click 1 ${hints} "ARGS=--\;plants" "DO=type \"Fern\" in edit \"Plant\"\; key enter\; type \"Cactus\"\; click button \"never\"" "MATCH=no element matches" "NOT_MATCH=the app asked")
+    cli_test(key_long_name 1 ${hints} "ARGS=--\;long-name" "DO=click edit #long\; key s\; expect text \"Saved\"" "MATCH=but edit \"x+.\"\"[.][.][.] had the focus and took it")
+
+    # A clock that stands still, seen by an expect alone.
+    set(clock "\n  hint     only the numbers differ. The number may be worked out wrong. if time should change it, call bare_every.1. in each frame, as the app slept while this waited\n")
+    set(stands "\n  hint     only the numbers differ, and frames came. The number may be worked out wrong. if it is a clock, time.. and clock.. stand still in a test: use bare_time..\n")
+    set(later "expect text \"Time: 30 s\"")
+    cli_test(clock_asleep 1 ${hints} "ARGS=--\;timer" "DO=click button \"Start\"\; ${later}" "MATCH=no element matches.*${clock}"
+        "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(clock_awake 1 ${hints} "ARGS=--\;ticking" "DO=click button \"Start\"\; ${later}" "MATCH=no element matches.*${stands}"
+        "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(clock_awake_after_wait 1 ${hints} "ARGS=--\;ticking" "DO=click button \"Start\"\; wait 2\; ${later}" "MATCH=${stands}")
+    cli_test(clock_other_words 1 ${hints} "ARGS=--\;timer" "DO=click button \"Start\"\; expect text \"Timer: 30 s\"" "MATCH=no element matches"
+        "${no_hint}")
+    cli_test(clock_not_a_text 1 ${hints} "ARGS=--\;timer" "DO=expect button \"Start 2\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(clock_after_wait 1 ${hints} "ARGS=--\;timer" "DO=click button \"Start\"\; wait 2\; ${later}" "MATCH=nothing asked for a frame"
+        "NOT_MATCH=only the numbers differ")
+    cli_test(clock_beside_another 1 ${hints} "ARGS=--\;timer" "DO=click slider \"Volume\"\; ${later}" "MATCH=only 18 wide"
+        "NOT_MATCH=only the numbers differ")
+
+    # A number that is added to in every frame, not once.
+    set(paris "click button \"Paris\"")
+    set(two "expect text \"Score: 2 of 3\"")
+    set(once "changed in [0-9]+ frames after one")
+    set(belongs "what happens once belongs in the if (...clicked), not in the loop\n")
+    string(REPLACE "(" "[(]" belongs "${belongs}")
+    string(REPLACE ")" "[)]" belongs "${belongs}")
+    cli_test(runaway 1 ${hints} "ARGS=--\;quiz-runaway" "DO=${paris}\; ${two}"
+        "MATCH=no element matches.*\n  hint     \"Score: [0-9]+ of 3\" ${once} click: ${belongs}" "NOT_MATCH=  hint     .*  hint     \;only the numbers")
+    cli_test(runaway_second_click 1 ${hints} "ARGS=--\;quiz-runaway" "DO=${paris}\; click button \"Skip\"\; expect text \"Volume: 50\"\; ${two}"
+        "MATCH=${once} click: ${belongs}")
+    cli_test(runaway_key 1 ${hints} "ARGS=--\;quiz-runaway" "DO=${paris}\; key f5\; ${two}" "MATCH=${once} key: ${belongs}")
+    cli_test(runaway_with_a_caret 1 ${hints} "ARGS=--\;quiz-runaway" "DO=${paris}\; type \"a\" in edit \"Note\"\; ${two}" "MATCH=${once} type: ${belongs}")
+    cli_test(runaway_not_once 1 ${hints} "ARGS=--\;quiz-score" "DO=${paris}\; ${two}" "MATCH=${clock}" NOT_MATCH=changed)
+    cli_test(runaway_not_after_wait 1 ${hints} "ARGS=--\;quiz-runaway" "DO=${paris}\; wait 1\; ${two}" "MATCH=no element matches" NOT_MATCH=changed)
+    cli_test(runaway_not_before_a_click 1 ${hints} "ARGS=--\;quiz-runaway" "DO=${two}" "MATCH=${clock}" NOT_MATCH=changed)
+    foreach(how runaway-every always counts-up started)   # it may be a clock or an animation
+        cli_test(runaway_not_${how} 1 ${hints} "ARGS=--\;quiz-${how}" "DO=${paris}\; expect text \"Score: 0 of 3\"" "MATCH=no element matches" NOT_MATCH=changed)
+    endforeach()
+    cli_test(runaway_not_a_stopwatch 1 ${hints} "ARGS=--\;quiz-stopwatch" "DO=${paris}\; expect text \"Time: 30.00 s\"" "MATCH=${clock}" NOT_MATCH=changed)
+    cli_test(runaway_not_ticking 1 ${hints} "ARGS=--\;ticking" "DO=click button \"Start\"\; ${later}" "MATCH=no element matches" NOT_MATCH=changed)
+    # What follows a mouse or a keyboard changes with every event.
+    cli_test(runaway_not_a_drag 1 ${hints} "ARGS=--\;quiz-score" "DO=drag slider \"Volume\" by 50 0\; expect text \"Volume: 99\"" "MATCH=${clock}" NOT_MATCH=changed)
+    cli_test(runaway_not_typing 1 ${hints} "ARGS=--\;quiz-score" "DO=type \"abcdef\" in edit \"Note\"\; expect text \"7 letters\"" "MATCH=no element matches" NOT_MATCH=changed)
+
+    cli_test(clock_moves 1 ${hints} "ARGS=--\;quiz-always" "DO=expect text \"Score: 0 of 3\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(clock_a_wrong_sum 1 ${hints} "ARGS=--\;quiz-score-every" "DO=${paris}\; ${two}" "MATCH=no element matches.*${stands}")
+    cli_test(clock_a_caret 1 ${hints} "ARGS=--\;quiz-score" "DO=click edit \"Note\"\; ${two}" "MATCH=no element" "NOT_MATCH=frames came")
+    cli_test(clock_a_runaway 1 ${hints} "ARGS=--\;quiz-runaway-every" "DO=${paris}\; ${two}" "MATCH=no element matches.*\n  hint     it was there for one frame only, during click button \"Paris\"\n" "NOT_MATCH=changed in")
+
+    # What is drawn only in the frame of a click or a key.
+    set(delete "click button \"Delete\"")
+    set(sure "expect text \"Are you sure?\"")
+    set(set_a_bool ", it is drawn once: set a bool there, declared before the loop, and draw it under if [(]the bool[)]\n")
+    set(clicked "If it stands inside if [(]....clicked[)]${set_a_bool}")
+    set(one_hint "NOT_MATCH=  hint     .*  hint     ")
+    cli_test(once_click 1 ${hints} "ARGS=--\;once" "DO=${sure} absent\; ${delete}\; ${sure}"
+        "MATCH=no element matches.*\n  hint     text \"Are you sure[?]\" was there for one frame only, right after the click. ${clicked}" "${one_hint}")
+    cli_test(once_local 1 ${hints} "ARGS=--\;once" "DO=click button \"Local\"\; expect text \"Local question\"" "MATCH=text \"Local question\" was there.*${clicked}" "${one_hint}")
+    cli_test(once_next_action 1 ${hints} "ARGS=--\;once" "DO=${delete}\; expect text \"Waiting\"\; click button \"Yes\"" "MATCH=hint     button \"Yes\" was there for one frame only, right after the click")
+    cli_test(once_count 1 ${hints} "ARGS=--\;once" "DO=${delete}\; expect button \"No\" count 1" "MATCH=hint     button \"No\" was there for one frame only")
+    cli_test(once_after_wait 1 ${hints} "ARGS=--\;once" "DO=${delete}\; wait 1\; ${sure}" "MATCH=was there for one frame only" "${one_hint}")
+    cli_test(once_double_click 1 ${hints} "ARGS=--\;once" "DO=double-${delete}\; ${sure}" "MATCH=was there for 2 frames only, right after the double-click. ${clicked}")
+    cli_test(once_submitted 1 ${hints} "ARGS=--\;once" "DO=click edit \"Name\"\; key enter\; expect text \"Sent\""
+        "MATCH=text \"Sent\" was there for one frame only, right after the key. If it stands inside if [(]bare_key_pressed[(]...[)][)] or if [(]....submitted[)]${set_a_bool}")
+    cli_test(once_key 1 ${hints} "ARGS=--\;once" "DO=key f5\; expect text \"Refreshed\"" "MATCH=text \"Refreshed\" was there for one frame only, right after the key")
+    cli_test(once_changed 1 ${hints} "ARGS=--\;once" "DO=type \"abc\" in edit \"Word\"\; expect text \"Edited\""
+        "MATCH=text \"Edited\" was there for 3 frames only, right after the typing. If it stands inside if [(]....changed[)]${set_a_bool}")
+    cli_test(once_typed_enter 1 ${hints} "ARGS=--\;steps" "DO=type \"milk\\n\" in edit \"Item\"\; expect text \"Added\""
+        "MATCH=text \"Added\" was there for one frame only, right after the typing. If it stands inside if [(]....changed[)] or if [(]....submitted[)]${set_a_bool}")
+    cli_test(once_checkbox 1 ${hints} "ARGS=--\;once" "DO=click checkbox \"News\"\; expect text \"Changed\""
+        "MATCH=right after the click. If it stands inside if [(]bare_checkbox[(]...[)][)]${set_a_bool}")
+    # It was never there, or left for another reason.
+    cli_test(once_not_never 1 ${hints} "ARGS=--\;once" "DO=${delete}\; expect text \"never\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(once_not_an_older_click 1 ${hints} "ARGS=--\;once" "DO=${delete}\; click button \"Leave\"\; ${sure}" "MATCH=no element matches.*\n  hint     it was there for one frame only, during click button \"Delete\"\n" "NOT_MATCH=right after the")
+    cli_test(once_not_for_a_state 1 ${hints} "ARGS=--\;once" "DO=${delete}\; expect button \"Delete\" selected" "MATCH=it isn't selected" "${no_hint}")
+    cli_test(once_not_what_was_there 1 ${hints} "ARGS=--\;once" "DO=click button \"Leave\"\; expect text \"Until then\"" "MATCH=no element matches.*\n  hint     it was there until click button \"Leave\"\n" "NOT_MATCH=right after the")
+    cli_test(once_not_a_toast 1 ${hints} "ARGS=--\;once" "DO=click button \"Toast\"\; wait 3\; expect text \"Copied\"" "MATCH=no element matches" "NOT_MATCH=right after the")
+    cli_test(once_not_while_held 1 ${hints} "ARGS=--\;once" "DO=click button \"Hold\"\; expect text \"Held\"" "MATCH=no element matches.*\n  hint     it was there for (one frame|[0-9]+ frames) only, during click button \"Hold\"\n" "NOT_MATCH=right after the")
+    cli_test(once_not_while_a_key_is_held 1 ${hints} "ARGS=--\;once" "DO=key f6\; expect text \"Scores\"" "MATCH=no element matches.*\n  hint     it was there for (one frame|[0-9]+ frames) only, during key f6\n" "NOT_MATCH=right after the")
+    cli_test(once_not_a_tip 1 ${hints} "ARGS=--\;once" "DO=click button \"Hold\"\; hover text \"Waiting\"\; expect text \"A tip\"" "MATCH=no element matches.*\n  hint     it was there until hover text \"Waiting\"\n" "NOT_MATCH=right after the")
+    cli_test(once_not_what_typing_took_away 1 ${hints} "ARGS=--\;once" "DO=type \"ab\" in edit \"Word\"\; expect text \"Ant\"" "MATCH=no element matches.*\n  hint     it was there for (one frame|[0-9]+ frames) only, during type \"ab\" in edit \"Word\"\n" "NOT_MATCH=right after the")
+    cli_test(once_not_a_step 1 ${hints} "ARGS=--\;once" "DO=click button \"Load\"\; expect text \"Loading\"" "MATCH=no element matches.*\n  hint     it was there for one frame only, during click button \"Load\"\n" "NOT_MATCH=right after the")
+    foreach(step "turn|Move|Computer's turn" "player|Pass|Player 2" "swap|Swap|b" "saving|Save|Saving...")
+        string(REPLACE "|" ";" step "${step}")
+        list(GET step 0 name)
+        list(GET step 1 button)
+        list(GET step 2 text)
+        cli_test(once_not_${name} 1 ${hints} "ARGS=--\;steps" "DO=click button \"${button}\"\; expect text \"${text}\"" "MATCH=no element matches" "NOT_MATCH=right after the")
+    endforeach()
+    cli_test(once_not_while_shift_is_held 1 ${hints} "ARGS=--\;steps" "DO=key shift+a\; expect text \"Shift is held\"" "MATCH=no element matches.*\n  hint     it was there for (one frame|[0-9]+ frames) only, during key shift[+]a\n" "NOT_MATCH=right after the")
+    cli_test(once_gone 0 ${hints} "ARGS=--\;once" "DO=${delete}\; ${sure} gone\; ${sure} absent" MATCH=passed "${no_hint}")
+
+    # The window is too small for what is in it. 24 + 60 + 16 + 40 + 16 + 40 + 16 + 20 + 24 = 256
+    set(convert "click button \"Convert\"")
+    set(needs "outside the window, and nothing scrolls to it.*\n  hint     the window is 300 x 150 and this needs at least")
+    set(give "give the column around it .scroll = BARE_SCROLL_Y\n")
+    cli_test(small 1 ${hints} "ARGS=--\;small-grow" "DO=${convert}"
+        "MATCH=${needs} 256 of height: make the window larger in bare_window[(]300, 256, ...[)]\n" "${one_hint}")
+    cli_test(small_fixed 0 ${hints} "ARGS=--size\;300x256\;--\;small-grow" "DO=${convert}\; expect text \"Result\"" MATCH=passed)
+    cli_test(small_expect 1 ${hints} "ARGS=--\;small-grow" "DO=expect text \"Result\"" "MATCH=hint     the window is 300 x 150 and this needs at least 256 of height")
+    cli_test(small_without_a_height 1 ${hints} "ARGS=--size\;300x150\;--\;small-fit" "DO=${convert}"
+        "MATCH=${needs} 256 of height: give the column around it .height = BARE_GROW, .scroll = BARE_SCROLL_Y\n")
+    # 24 + 270 + 16 + 90 + 24
+    cli_test(small_wide 1 ${hints} "ARGS=--\;small-wide" "DO=${convert}"
+        "MATCH=${needs} 424 of width: make the window larger in bare_window[(]424, 150, ...[)]\n")
+    cli_test(small_wide_by_an_option 1 ${hints} "ARGS=--size\;300x150\;--\;small-wide" "DO=${convert}"
+        "MATCH=${needs} 424 of width: give the row around it .scroll = BARE_SCROLL_X\n")
+    # 960 is less than the screen of the test, and more than an ordinary one shows
+    cli_test(small_for_an_ordinary_screen 1 ${hints} "ARGS=--\;small-tall" "DO=${convert}" "MATCH=${needs} 960 of height: ${give}")
+    cli_test(small_by_the_script 1 ${hints} "ARGS=--\;small-grow" "DO=resize 300x140\; ${convert}"
+        "MATCH=hint     the window is 300 x 140 and this needs at least 256 of height: ${give}")
+    cli_test(small_by_an_option 1 ${hints} "ARGS=--size\;300x140\;--\;small-grow" "DO=${convert}" "MATCH=256 of height: ${give}")
+    cli_test(small_for_any_screen 1 ${hints} "ARGS=--\;small-huge" "DO=${convert}" "MATCH=at least 3196 of height: ${give}")
+    cli_test(small_scrolls 0 ${hints} "ARGS=--\;small-scroll" "DO=${convert}" MATCH=passed "${no_hint}")
+    foreach(how clip drawer)
+        cli_test(small_not_${how} 1 ${hints} "ARGS=--\;small-${how}" "DO=${convert}" "MATCH=nothing scrolls to it" "${no_hint}")
+    endforeach()
+    foreach(how window-high percent)   # it grows with the window
+        cli_test(small_not_${how} 1 ${hints} "ARGS=--\;small-${how}" "DO=${convert}" "MATCH=nothing scrolls to it" "NOT_MATCH=make the window")
+    endforeach()
+    # Boxes in boxes: what the hint says is done in the test after it.
+    cli_test(small_pages 1 ${hints} "ARGS=--\;small-pages" "DO=${convert}" "MATCH=${needs} 250 of height: make the window larger in bare_window[(]300, 250, ...[)]\n")
+    cli_test(small_pages_larger 0 ${hints} "ARGS=--size\;300x250\;--\;small-pages" "DO=${convert}" MATCH=passed)
+    cli_test(small_pages_by_the_script 1 ${hints} "ARGS=--\;small-pages" "DO=resize 300x140\; ${convert}" "MATCH=250 of height: ${give}")
+    cli_test(small_pages_scroll 0 ${hints} "ARGS=--\;small-pages-scroll" "DO=resize 300x140\; ${convert}" MATCH=passed)
+    cli_test(small_toolbar 1 ${hints} "ARGS=--\;small-toolbar" "DO=${convert}" "MATCH=${needs} 390 of width: make the window larger in bare_window[(]390, 150, ...[)]\n")
+    cli_test(small_toolbar_larger 0 ${hints} "ARGS=--size\;390x150\;--\;small-toolbar" "DO=${convert}" MATCH=passed)
+    cli_test(small_toolbar_by_an_option 1 ${hints} "ARGS=--size\;300x150\;--\;small-toolbar" "DO=${convert}"
+        "MATCH=390 of width: give the row around it .scroll = BARE_SCROLL_X\n")
+    cli_test(small_toolbar_scroll 0 ${hints} "ARGS=--size\;300x150\;--\;small-toolbar-scroll" "DO=${convert}" MATCH=passed)
+    # Of two columns around it the hint says which.
+    cli_test(small_group 1 ${hints} "ARGS=--size\;300x150\;--\;small-group" "DO=${convert}"
+        "MATCH=250 of height: give the column around it [(]hints.c:[0-9]+[)] .scroll = BARE_SCROLL_Y\n")
+    cli_test(small_group_scroll 0 ${hints} "ARGS=--size\;300x150\;--\;small-group-scroll" "DO=${convert}" MATCH=passed)
+    cli_test(small_by_the_script_scroll 0 ${hints} "ARGS=--\;small-scroll" "DO=resize 300x140\; ${convert}" MATCH=passed)
+    foreach(how low middle pages-fit)
+        cli_test(small_not_${how} 1 ${hints} "ARGS=--size\;300x150\;--\;small-${how}" "DO=${convert}" "MATCH=nothing scrolls to it" "${no_hint}")
+    endforeach()
+    cli_test(small_not_low_larger 1 ${hints} "ARGS=--\;small-low" "DO=${convert}" "MATCH=nothing scrolls to it" "${no_hint}")
+    cli_test(small_not_in_view 1 ${hints} "ARGS=--\;small-grow" "DO=expect edit \"Celsius\" value \"1\"" "MATCH=found    edit \"Celsius\"" "${no_hint}")
+    cli_test(small_not_for_gone 1 ${hints} "ARGS=--\;small-grow" "DO=expect button \"Convert\" gone" "MATCH=it is still there" "${no_hint}")
+
+    # Facts about the failure that the test saw (src/test/why.c). *-right is the same app, repaired as the hint says.
+    set(why APP=$<TARGET_FILE:app_why>)
+    set(one_hint "NOT_MATCH=  hint  .*  hint  ")
+    # What the test saw happen: a thing that was there and left.
+    cli_test(why_left_by_a_click 1 ${why} "ARGS=--\;left" "DO=expect text \"Report.txt\"\; click button \"Delete\"\; expect text \"Are you sure?\"\; expect text \"Report.txt\" count 1" "MATCH=\n  hint     it was there until click button \"Delete\"\n" "${one_hint}")
+    cli_test(why_left_unasked_before 1 ${why} "ARGS=--\;left" "DO=click button \"Delete\"\; click button \"Copy\"\; expect text \"Report.txt\"" "MATCH=\n  hint     it was there until click button \"Delete\"\n" "${one_hint}")
+    cli_test(why_left_for_a_click 1 ${why} "ARGS=--\;left" "DO=click button \"Delete\"\; click text \"Report.txt\"" "MATCH=\n  hint     it was there until click button \"Delete\"\n" "${one_hint}")
+    cli_test(why_left_after_the_first_frame 1 ${why} "ARGS=--\;left" "DO=expect text \"Welcome\"" "MATCH=\n  hint     it was there in the first frame, and gone in the next one, without any input\n" "${one_hint}")
+    cli_test(why_left_at_the_start 1 ${why} "ARGS=--\;left" "DO=expect text \"Loading\"" "MATCH=\n  hint     it was there for 2 frames, and then gone, without any input\n" "${one_hint}")
+    cli_test(why_left_by_itself 1 ${why} "ARGS=--\;left" "DO=click button \"Copy\"\; wait 5\; expect text \"Copied\"" "MATCH=\n  hint     it was there, and left without any input, during wait 5\n" "${one_hint}")
+    cli_test(why_left_after_a_moment 1 ${why} "ARGS=--\;left" "DO=click button \"Blink\"\; wait 3\; expect text \"Now\"" "MATCH=\n  hint     it was there for one frame only, during wait 3\n" "${one_hint}")
+    cli_test(why_left_number 1 ${why} "ARGS=--\;left" "DO=expect text \"Pears: 0\"\; click button \"Remove\"\; expect text \"Pears: 0\"" "MATCH=\n  hint     it was there until click button \"Remove\"\n" "${one_hint}")
+    cli_test(why_left_not_never 1 ${why} "ARGS=--\;left" "DO=click button \"Delete\"\; expect text \"never\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(why_left_not_known_to_be_gone 1 ${why} "ARGS=--\;left" "DO=click button \"Delete\"\; expect text \"Report.txt\" gone\; click button \"No\"\; expect text \"Report.txt\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(why_left_right 0 ${why} "ARGS=--\;left-right" "DO=click button \"Delete\"\; expect text \"Report.txt\" gone\; click button \"No\"\; expect text \"Report.txt\"" "MATCH=passed")
+    cli_test(why_left_not_another_number 1 ${why} "ARGS=--\;left" "DO=click button \"Add\"\; expect text \"Pears: 1\"\; click button \"Remove\"\; expect text \"Pears: 0\"" "MATCH=no element matches" "NOT_MATCH=it was there")
+    cli_test(why_left_not_for_a_state 1 ${why} "ARGS=--\;left" "DO=click button \"Delete\"\; expect text \"Are you sure?\" focused" "MATCH=it doesn't have the focus" "${no_hint}")
+    # A number that is counted up, or down, from the start.
+    cli_test(why_counts_up 1 ${why} "ARGS=--\;counts" "DO=expect text \"5 of 5\"" "MATCH=\n  hint     \"[0-9]+ of 5\" changed in [0-9]+ frames without any input: what is counted in the loop is counted again in every frame, so give it its first value inside the loop, before the counting, as in count = 0.\n" "${one_hint}")
+    cli_test(why_counts_down 1 ${why} "ARGS=--\;counts" "DO=expect text \"Left: 5\"" "MATCH=\n  hint     \"Left: -[0-9]+\" changed in [0-9]+ frames without any input: what is counted in the loop is counted again in every frame, so give it its first value inside the loop, before the counting, as in count = 0.\n" "${one_hint}")
+    cli_test(why_counts_down_of_several 1 ${why} "ARGS=--\;counts" "DO=expect text \"5 out of 6\"" "MATCH=\n  hint     \"-[0-9]+ out of 6\" changed in [0-9]+ frames without any input: what is counted in the loop is counted again in every frame, so give it its first value inside the loop, before the counting, as in count = 0.\n" "${one_hint}")
+    cli_test(why_counts_right 0 ${why} "ARGS=--\;counts-right" "DO=expect text \"5 of 5\"\; expect text \"Left: 5\"" "MATCH=passed")
+    cli_test(why_counts_not_when_ready 1 ${why} "ARGS=--\;counts" "DO=expect text \"Ready: 3\"" "MATCH=only the numbers differ" NOT_MATCH=changed)
+    cli_test(why_counts_not_a_clock 1 ${why} "ARGS=--\;counts-clock" "DO=expect text \"5 of 5\"" "MATCH=no element matches" NOT_MATCH=changed)
+    # Almost the same text.
+    cli_test(why_almost_a_sign 1 ${why} "ARGS=--\;almost" "DO=expect text \"Total: 0\"" "MATCH=\n  hint     the only difference: the app's text has \"[$]\" before \"0\"\n" "${one_hint}")
+    cli_test(why_almost_a_line_end 1 ${why} "ARGS=--\;almost" "DO=expect text \"Buy milk\"" "MATCH=\n  hint     the only difference: the app's text has \".n\" at the end\n" "${one_hint}")
+    cli_test(why_almost_a_percent 1 ${why} "ARGS=--\;almost" "DO=expect text \"Tip: 10%\"" "MATCH=\n  hint     the only difference: the app's text lacks \"%\" at the end\n" "${one_hint}")
+    cli_test(why_almost_a_space 1 ${why} "ARGS=--\;almost" "DO=expect text \"Hello world\"" "MATCH=\n  hint     the only difference: the app's text has a space before \"world\"\n" "${one_hint}")
+    cli_test(why_almost_capitals 1 ${why} "ARGS=--\;almost" "DO=expect text \"Are you sure?\"" "MATCH=\n  hint     the only difference is capital letters: the app writes \"Are You Sure[?]\"\n" "${one_hint}")
+    cli_test(why_almost_a_format 1 ${why} "ARGS=--\;almost" "DO=expect text \"Apples: 0\"" "MATCH=\n  hint     the only difference: the app's text has \"%d\" in place of \"0\". bare_text shows a % as it is: bare_text[(]bare_fmt[(]...[)][)] fills it in\n" "${one_hint}")
+    cli_test(why_almost_a_button 1 ${why} "ARGS=--\;almost" "DO=click button \"Save as...\"" "MATCH=\n  hint     the only difference: the button's name lacks \"...\" at the end\n" "${one_hint}")
+    cli_test(why_almost_two_texts 1 ${why} "ARGS=--\;almost" "DO=expect text \"Milk: 6\"" "MATCH=\n  hint     it stands in two texts: \"Milk:\" and \"6\". Make it one: bare_text[(]bare_fmt[(]\"Milk: %d\", n[)][)]\n" "${one_hint}")
+    cli_test(why_almost_three_texts 1 ${why} "ARGS=--\;almost" "DO=expect text \"5 of 7\"" "MATCH=\n  hint     it stands in three texts: \"5\", \"of\" and \"7\". Make it one bare_text\n" "${one_hint}")
+    cli_test(why_almost_two_words 1 ${why} "ARGS=--\;almost" "DO=expect text \"Good morning\"" "MATCH=\n  hint     it stands in two texts: \"Good\" and \"morning\". Make it one bare_text\n" "${one_hint}")
+    cli_test(why_almost_right 0 ${why} "ARGS=--\;almost-right" "DO=expect text \"Total: 0\"\; expect text \"Buy milk\"\; expect text \"Tip: 10%\"\; expect text \"Hello world\"\; expect text \"Are you sure?\"\; expect text \"Apples: 0\"\; expect text \"Milk: 6\"\; click button \"Save as...\"" "MATCH=passed")
+    cli_test(why_almost_not_another_word 1 ${why} "ARGS=--\;almost" "DO=expect text \"Apples\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(why_almost_not_another_number 1 ${why} "ARGS=--\;almost" "DO=expect text \"Milk: 7\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(why_almost_not_far_apart 1 ${why} "ARGS=--\;almost" "DO=expect text \"Bread: 9\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(why_almost_not_one_that_the_script_knows 1 ${why} "ARGS=--\;almost" "DO=expect text \"Done?\"\; expect text \"Done!\"\; expect text \"Done.\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(why_almost_not_with_an_id 1 ${why} "ARGS=--\;almost" "DO=expect button \"Save as...\" #other" "MATCH=no element matches" "${no_hint}")
+    # A control that the app set back.
+    cli_test(why_undone_slider 1 ${why} "ARGS=--\;undone" "DO=click button \"Mute\"\; click slider \"Volume\"\; expect text \"Volume: 50\"" "MATCH=\n  hint     slider \"Volume\" was moved to 50, and then the app itself set its variable to 0\n" "${one_hint}")
+    cli_test(why_undone_slider_itself 1 ${why} "ARGS=--\;undone" "DO=click button \"Mute\"\; click slider \"Volume\"\; expect slider \"Volume\" value \"50\"" "MATCH=\n  hint     slider \"Volume\" was moved to 50, and then the app itself set its variable to 0\n" "${one_hint}")
+    cli_test(why_undone_drag 1 ${why} "ARGS=--\;undone" "DO=click button \"Mute\"\; drag slider \"Volume\" by 46 0\; expect text \"Volume: 75\"" "MATCH=\n  hint     slider \"Volume\" was moved to 75, and then the app itself set its variable to 0\n" "${one_hint}")
+    cli_test(why_undone_checkbox 1 ${why} "ARGS=--\;undone" "DO=click checkbox \"Dark\"\; expect checkbox \"Dark\" checked" "MATCH=\n  hint     checkbox \"Dark\" was checked, and then the app itself set its variable to false\n" "${one_hint}")
+    cli_test(why_undone_field 1 ${why} "ARGS=--\;undone" "DO=type \"A\" in edit \"Name\"\; expect text \"Hello A\"" "MATCH=\n  hint     edit \"Name\" had \"A\" typed into it, and then the app itself set its text to \"\"\n" "${one_hint}")
+    cli_test(why_undone_field_itself 1 ${why} "ARGS=--\;undone" "DO=type \"A\" in edit \"Name\"\; expect edit \"Name\" value \"A\"" "MATCH=\n  hint     edit \"Name\" had \"A\" typed into it, and then the app itself set its text to \"\"\n" "${one_hint}")
+    cli_test(why_undone_right 0 ${why} "ARGS=--\;undone-right" "DO=click button \"Mute\"\; click slider \"Volume\"\; expect text \"Volume: 50\"\; click checkbox \"Dark\"\; expect checkbox \"Dark\" checked\; type \"A\" in edit \"Name\"\; expect text \"Hello A\"" "MATCH=passed")
+    cli_test(why_undone_not_rounded 1 ${why} "ARGS=--\;undone" "DO=click slider \"Steps\"\; expect text \"Steps: 70\"" "MATCH=no element matches" "NOT_MATCH=the app itself")
+    cli_test(why_undone_not_when_reset 1 ${why} "ARGS=--\;undone" "DO=click checkbox \"Sound\"\; click button \"Reset\"\; expect checkbox \"Sound\" checked" "MATCH=found    checkbox" "NOT_MATCH=the app itself")
+    cli_test(why_undone_not_when_added 1 ${why} "ARGS=--\;undone" "DO=type \"Milk\" in edit \"Todo\"\; click button \"Add\"\; expect text \"Bread and Milk\"" "MATCH=no element matches" "NOT_MATCH=the app itself")
+    cli_test(why_undone_not_when_submitted 1 ${why} "ARGS=--\;undone" "DO=type \"Milk\\n\" in edit \"Todo\"\; expect text \"Bread and Milk\"" "MATCH=no element matches" "NOT_MATCH=the app itself")
+    cli_test(why_undone_not_by_the_user 1 ${why} "ARGS=--\;undone" "DO=click checkbox \"Wifi\"\; expect checkbox \"Wifi\" checked" "MATCH=found    checkbox" "NOT_MATCH=the app itself")
+    cli_test(why_undone_not_another_number 1 ${why} "ARGS=--\;undone" "DO=click button \"Mute\"\; click slider \"Volume\"\; expect text \"Volume: 60\"" "MATCH=no element matches" "NOT_MATCH=the app itself")
+    # Enter in a field that does nothing.
+    cli_test(why_enter 1 ${why} "ARGS=--\;enter" "DO=type \"100\" in edit \"Celsius\"\; key enter\; expect text \"212.0 F\"" "MATCH=\n  hint     edit \"Celsius\" took Enter [(].submitted was true[)], and no text on the screen changed. What Enter should do goes into if [(]bare_input[(]...[)].submitted[)]\n" "${one_hint}")
+    cli_test(why_enter_typed 1 ${why} "ARGS=--\;enter" "DO=type \"100\\n\" in edit \"Celsius\"\; expect text \"212.0 F\"" "MATCH=\n  hint     edit \"Celsius\" took Enter [(].submitted was true[)], and no text on the screen changed. What Enter should do goes into if [(]bare_input[(]...[)].submitted[)]\n" "${one_hint}")
+    cli_test(why_enter_right 0 ${why} "ARGS=--\;enter-right" "DO=type \"100\" in edit \"Celsius\"\; key enter\; expect text \"212.0 F\"" "MATCH=passed")
+    cli_test(why_enter_not_when_it_did_something 1 ${why} "ARGS=--\;enter" "DO=type \"1\\n\" in edit \"Other\"\; expect text \"212.0 F\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(why_enter_not_after_another_action 1 ${why} "ARGS=--\;enter" "DO=type \"100\\n\" in edit \"Celsius\"\; click checkbox \"Quiet\"\; expect text \"212.0 F\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(why_enter_not_in_lines 1 ${why} "ARGS=--\;enter" "DO=type \"1\\n\" in edit \"Lines\"\; expect text \"212.0 F\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(why_enter_not_without_it 1 ${why} "ARGS=--\;enter" "DO=type \"100\" in edit \"Celsius\"\; expect text \"212.0 F\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(why_enter_not_for_what_is_there 1 ${why} "ARGS=--\;enter" "DO=type \"100\\n\" in edit \"Celsius\"\; expect checkbox \"Quiet\" checked" "MATCH=found    checkbox" "${no_hint}")
+    # A text beside a field.
+    cli_test(why_label 1 ${why} "ARGS=--\;label" "DO=type \"1\" in edit \"Celsius\"" "MATCH=\n  hint     a text beside a field doesn't name it: give that bare_input [(]why.c:[0-9]+[)] .label = \"Celsius\"\n" "${one_hint}")
+    cli_test(why_label_colon 1 ${why} "ARGS=--\;label-two" "DO=expect edit \"City\"" "MATCH=\n  hint     a text beside a field doesn't name it: give that bare_input .label = \"City\"\n" "${one_hint}")
+    cli_test(why_label_right 0 ${why} "ARGS=--\;label-right" "DO=type \"1\" in edit \"Celsius\"" "MATCH=passed")
+    cli_test(why_label_not_without_a_text 1 ${why} "ARGS=--\;label" "DO=type \"1\" in edit \"Town\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(why_label_not_a_named_field 1 ${why} "ARGS=--\;label-right" "DO=type \"1\" in edit \"Settings\"" "MATCH=no element matches" "${no_hint}")
+
+    # Two of them fit, and the surer one is said. (Counted up before left: why_counts_up, which stood there in the first frame.)
+    cli_test(why_order_undone_before_left 1 ${why} "ARGS=--\;undone" "DO=click button \"Mute\"\; drag slider \"Volume\" by -18 0\; expect text \"Volume: 40\"" "MATCH=\n  hint     slider \"Volume\" was moved to 40, and then" "${one_hint}")
+    cli_test(why_order_almost_before_enter 1 ${why} "ARGS=--\;enter" "DO=type \"1\\n\" in edit \"Celsius\"\; expect text \"Ready\"" "MATCH=\n  hint     the only difference" "${one_hint}")
+    cli_test(why_order_left_before_enter 1 ${why} "ARGS=--\;enter" "DO=type \"1\\n\" in edit \"Celsius\"\; expect text \"Old\"" "MATCH=\n  hint     it was there in the first frame" "${one_hint}")
+
+    # What left in another window than the one that commands were for.
+    cli_test(why_windows_left 1 ${why} "ARGS=--\;windows" "DO=expect text \"Item 1\"\; window \"Tools\"\; click button \"Delete all\"\; window \"Why\"\; expect text \"Item 1\"" "MATCH=\n  hint     it was there until click button \"Delete all\"\n" "${one_hint}")
+    cli_test(why_windows_left_after_a_wait 1 ${why} "ARGS=--\;windows" "DO=window \"Tools\"\; click button \"Delete all\"\; wait 2\; window \"Why\"\; click button \"Nothing\"\; expect text \"Item 1\"" "MATCH=\n  hint     it was there until click button \"Delete all\"\n" "${one_hint}")
+    cli_test(why_windows_not_undone 1 ${why} "ARGS=--\;windows" "DO=type \"A\" in edit \"Name\"\; window \"Tools\"\; click button \"Clear\"\; window \"Why\"\; expect edit \"Name\" value \"A\"" "MATCH=found    edit" "NOT_MATCH=the app itself")
+    # A number that goes on, but not past the wanted one.
+    cli_test(why_counts_not_percent 1 ${why} "ARGS=--\;goes-on" "DO=expect text \"Loading 100%\"" "MATCH=\n  hint     only the numbers differ.*bare_every[(]1[)]" "${one_hint}")
+    cli_test(why_counts_not_part 1 ${why} "ARGS=--\;goes-on" "DO=expect text \"Loaded 50 %\"" "MATCH=\n  hint     only the numbers differ.*bare_every[(]1[)]" "${one_hint}")
+    cli_test(why_counts_not_dice 1 ${why} "ARGS=--\;goes-on" "DO=expect text \"Dice: 7\"" "MATCH=\n  hint     only the numbers differ.*bare_every[(]1[)]" "${one_hint}")
+    # An app that slept, where the text was there before.
+    cli_test(why_sleeps 1 ${why} "ARGS=--\;sleeps" "DO=click button \"Start\"\; expect text \"Running\"\; wait 4\; expect text \"Ready\"" "MATCH=\n  hint     nothing asked for a frame while the script waited" "${one_hint}")
+    cli_test(why_sleeps_count 1 ${why} "ARGS=--\;sleeps" "DO=click button \"Start\"\; wait 4\; expect text \"Ready\" count 1" "MATCH=\n  hint     nothing asked for a frame while the script waited" "${one_hint}")
+    cli_test(why_sleeps_right 0 ${why} "ARGS=--\;sleeps-right" "DO=click button \"Start\"\; expect text \"Running\"\; wait 4\; expect text \"Ready\"" "MATCH=passed")
+    cli_test(why_sleeps_not_before_a_surer_one 1 ${why} "ARGS=--\;sleeps" "DO=click button \"Start\"\; wait 4\; expect text \"Running!\"" "MATCH=\n  hint     the only difference: the app's text lacks \"!\" at the end\n" "${one_hint}")
+    # More commands than are watched: how long it was there before isn't known.
+    string(REPEAT "click button \"Copy\"\\; " 62 many)
+    cli_test(why_left_long_ago 1 ${why} "ARGS=--\;left" "DO=click button \"Copy\"\; click button \"Delete\"\; ${many}expect text \"Report.txt\"" "MATCH=\n  hint     it was there until click button \"Delete\"\n" "${one_hint}")
+    # What stands in pieces, and what only looks like it.
+    cli_test(why_almost_a_minus 1 ${why} "ARGS=--\;board" "DO=expect text \"Left: -5\"" "MATCH=\n  hint     it stands in two texts: \"Left:\" and \"-5\". Make it one bare_text\n" "${one_hint}")
+    cli_test(why_almost_a_leading_zero 1 ${why} "ARGS=--\;board" "DO=expect text \"Clock: 09\"" "MATCH=\n  hint     it stands in two texts: \"Clock:\" and \"09\". Make it one bare_text\n" "${one_hint}")
+    cli_test(why_almost_not_two_numbers 1 ${why} "ARGS=--\;board" "DO=expect text \"10\"" "MATCH=no element matches" "NOT_MATCH=two texts")
+    cli_test(why_almost_not_far_to_the_side 1 ${why} "ARGS=--\;board" "DO=expect text \"Price Total\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(why_almost_not_below 1 ${why} "ARGS=--\;board" "DO=expect text \"Over Under\"" "MATCH=no element matches" "${no_hint}")
+    cli_test(why_almost_a_field 1 ${why} "ARGS=--\;fills" "DO=type \"a\" in edit \"Name\"" "MATCH=\n  hint     the only difference: the field's name has \":\" at the end\n" "${one_hint}")
+    # Only what was typed was typed, and long texts end between two characters, with their quote.
+    cli_test(why_undone_not_typed 1 ${why} "ARGS=--\;fills" "DO=click button \"Fill\"\; expect edit \"Name:\" value \"ann\"" "MATCH=found    edit" NOT_MATCH=typed)
+    string(REPEAT "é" 55 long)
+    cli_test(why_undone_long 1 ${why} "ARGS=--\;fills" "DO=type \"a${long}\" in edit \"Name:\"\; expect edit \"Name:\" value \"a${long}\"" "MATCH=had \"a[^\"]+\"[.][.][.] typed into it, and then the app itself set its text to \"\"\n" "NOT_MATCH=xc3")
+
+    # A check that passes for a frame which only the test drew.
+    set(start "click button \"Start\"")
+    set(up "expect text \"Time is up\"")
+    set(only "note only the test drew the frame that shows this: a user would still see the old picture. Call bare_every.1. in each frame: ")
+    set(alone "NOT_MATCH=only the test")
+    cli_test(alone 0 ${hints} "ARGS=--\;alarm-none" "DO=${start}\; ${up}" "MATCH=passed.*${only}${up}\n" "NOT_MATCH=only the test.*only the test")
+    cli_test(alone_after_wait 0 ${hints} "ARGS=--\;alarm-none" "DO=${start}\; wait 4\; ${up}" "MATCH=${only}${up}\n")
+    cli_test(alone_gone 0 ${hints} "ARGS=--\;alarm-none" "DO=${start}\; expect text \"Running\" gone" "MATCH=${only}expect text \"Running\" gone\n")
+    cli_test(alone_second_after_wait 0 ${hints} "ARGS=--\;alarm-none" "DO=${start}\; wait 4\; expect text \"Bright\"\; ${up}"
+        "MATCH=${only}${up}\n" "NOT_MATCH=picture. Call[^\n]*Bright")
+    # The check is for another window than the one before the wait, and that is where it has to have been untrue.
+    cli_test(alone_other_window 0 ${hints} "ARGS=--\;alarm-windows" "DO=${start}\; wait 4\; window \"Second\"\; ${up}" "MATCH=${only}${up}\n")
+    cli_test(alone_other_window_and_back 0 ${hints} "ARGS=--\;alarm-windows" "DO=${start}\; wait 4\; window \"Second\"\; window \"Hints\"\; ${up}"
+        "MATCH=${only}${up}\n")
+    cli_test(alone_not_in_the_other_window 0 ${hints} "ARGS=--\;alarm-windows"
+        "DO=${start}\; wait 4\; window \"Second\"\; expect text \"Steady\"\; expect text \"Bright\" absent" MATCH=passed "${alone}")
+    # What the wait brought was asked for, and stays so when a later check finds something that wasn't.
+    cli_test(alone_not_what_was_woken_before 0 ${hints} "ARGS=--\;alarm-woken" "DO=${start}\; wait 1\; expect text \"Done\"\; ${up}\; expect text \"Done\""
+        "MATCH=passed.*${only}${up}\n" "NOT_MATCH=picture. Call[^\n]*Done")
+    cli_test(alone_asked_too_late 0 ${hints} "ARGS=--\;alarm-late-every" "DO=${start}\; ${up}" "MATCH=${only}${up}\n")
+    foreach(how every wake-in continuous)   # the app asked for it
+        cli_test(alone_not_${how} 0 ${hints} "ARGS=--\;alarm-${how}" "DO=${start}\; ${up}" MATCH=passed "${alone}")
+        cli_test(alone_not_${how}_after_wait 0 ${hints} "ARGS=--\;alarm-${how}" "DO=${start}\; wait 4\; ${up}" MATCH=passed "${alone}")
+    endforeach()
+    cli_test(alone_not_by_a_caret 0 ${hints} "ARGS=--\;alarm-none" "DO=${start}\; click edit \"Note\"\; ${up}" MATCH=passed "${alone}")
+    cli_test(alone_not_after_an_action 0 ${hints} "ARGS=--\;alarm-none" "DO=${start}\; wait 4\; click button \"Switch\"\; ${up}\; expect text \"Plain\""
+        MATCH=passed "${alone}")
+    cli_test(alone_not_true_before 0 ${hints} "ARGS=--\;alarm-none" "DO=${start}\; expect text \"Running\"\; wait 1\; expect text \"Running\""
+        MATCH=passed "${alone}")
+    cli_test(alone_not_by_a_thread 0 APP=$<TARGET_FILE:app_loader> "ARGS=--\;still" "DO=expect text \"Loaded 42\"" SAW= MATCH=passed "${alone}")
 
     # What commands do to an app.
     set(form APP=$<TARGET_FILE:app_form>)
@@ -635,6 +1062,144 @@ expect #rows contains "Row 3"
             set_tests_properties(docs_${name} PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy" TIMEOUT 60)
         endforeach()
     endif()
+
+    # The pages for agents. guide.cmake says how one is written. The file, and how many lines and bytes it may have.
+    include(${CMAKE_CURRENT_SOURCE_DIR}/guide.cmake)
+    bare_check_page("agents please read this file and do what it tells.md" 600 32768)
+    file(GLOB_RECURSE topics CONFIGURE_DEPENDS RELATIVE ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/docs/agents/*.md)
+    foreach(page IN LISTS topics)
+        bare_check_page("${page}" 200 0)
+    endforeach()
+    bare_check_page(tests/guide/sample.md 200 0)
+
+    # What must fail, and what has to be said, with the page's line.
+    bare_check_page(tests/guide/refused.md 200 0)
+    set_tests_properties(guide_fails PROPERTIES PASS_REGULAR_EXPRESSION "FAIL refused\\.md:21  expect text .Ho..*refused\\.md: its script fails")
+    set_tests_properties(guide_notes PROPERTIES PASS_REGULAR_EXPRESSION "refused\\.md: it passes with a note")
+    bare_check_page(tests/guide/broken.md 200 0 BROKEN)
+    set_tests_properties(guide_broken PROPERTIES PASS_REGULAR_EXPRESSION "broken\\.md[:(]12[^\n]*error")
+    set_tests_properties(guide_broken_pieces PROPERTIES PASS_REGULAR_EXPRESSION "broken\\.md[:(]40[^\n]*error")
+
+    foreach(name no_script another_script script_alone misspelt_script misspelt_script_name misspelt_after_one checks_nothing
+            main_without_a_name main_outside unknown_word unknown_word_script c_with_an_include c_with_a_call c_within_a_line
+            unknown_wildcard code_and_a_comment code_and_a_link name_of_a_program program_not_c same_name_twice same_name_on_two_pages unclosed
+            unclosed_comment fence_not_at_start unknown_name unknown_name_in_code unknown_option dead_link dead_link_reference dead_link_of_a_name
+            link_outside link_with_a_space link_other_case dead_anchor dead_anchor_there a_line_too_many a_byte_too_many just_fits)
+        list(APPEND guide_cases text_${name})
+    endforeach()
+    foreach(name IN LISTS guide_cases ITEMS extracts_exactly runs_in_an_empty_folder)
+        string(REGEX REPLACE "^text_" "" case ${name})
+        add_test(NAME guide_${name} COMMAND ${CMAKE_COMMAND} -DCASE=${case} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/guide/cases/${case}
+                 -DBUILT=${CMAKE_CURRENT_BINARY_DIR}/guide/sample.c -DBARE=$<TARGET_FILE:bare_cli>
+                 -DSAVER=$<TARGET_FILE:guide_saver>
+                 -DSCRIPT=${CMAKE_CURRENT_BINARY_DIR}/guide/saver/sample.md -P ${CMAKE_CURRENT_SOURCE_DIR}/guide_bad.cmake)
+        set_tests_properties(guide_${name} PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy" TIMEOUT 60)
+    endforeach()
+
+    # bare cc: the hints after a failed build. test_cc has the output of all three compilers in files, the others ask the compiler of this
+    # build. A failed build of the folder's own files is no failure of a test, so they aren't targets.
+    set(tool ${PROJECT_SOURCE_DIR}/tools/bare)
+    add_executable(test_cc test_cc.c ${tool}/advice.c ${tool}/alike.c ${tool}/around.c ${tool}/errors.c ${tool}/mixup.c ${tool}/names.c ${tool}/source.c
+                   ${tool}/spawn_$<IF:$<BOOL:${WIN32}>,win32,posix>.c)
+    add_executable(fake_cc apps/fake_cc.c)
+    set_target_properties(fake_cc PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/apps)
+    foreach(name test_cc fake_cc)
+        target_compile_options(${name} PRIVATE ${BARE_WARNINGS})
+        if(MSVC)
+            target_compile_definitions(${name} PRIVATE _CRT_SECURE_NO_WARNINGS)
+        endif()
+    endforeach()
+    if(WIN32)
+        target_link_libraries(test_cc PRIVATE user32 shell32 advapi32)
+    endif()
+    add_test(NAME cc_messages COMMAND test_cc ${CMAKE_CURRENT_BINARY_DIR}/cc_messages.txt WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/cc)
+
+    bare_app_options(options)
+    if(MSVC)
+        list(APPEND options /std:c11)
+    else()
+        list(APPEND options -std=gnu11)
+    endif()
+    if(APPLE AND CMAKE_OSX_SYSROOT)   # else its compiler finds no <stdlib.h>: CMake adds this by itself for a target only
+        list(APPEND options -isysroot "${CMAKE_OSX_SYSROOT}")
+    endif()
+    string(REPLACE ";" "\\;" options "${options}")
+    set(cc ${CMAKE_COMMAND} -DBARE=$<TARGET_FILE:bare_cli> -DFAKE=$<TARGET_FILE:fake_cc> -DHEADER=${PROJECT_SOURCE_DIR}/include/bare.h
+        -DCOMPILER=${CMAKE_C_COMPILER} -DID=${CMAKE_C_COMPILER_ID} "-DOPTIONS=${options}")
+    if(MSVC)   # its compiler finds no header by itself
+        set(variables ${CMAKE_CURRENT_BINARY_DIR}/cc_variables.cmake)
+        add_test(NAME cc_variables COMMAND ${CMAKE_COMMAND} -DSETUP=${variables} "-DVCVARS=${CMAKE_GENERATOR_INSTANCE}/VC/Auxiliary/Build/vcvars64.bat"
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cc.cmake)
+        set_tests_properties(cc_variables PROPERTIES FIXTURES_SETUP cc_variables)
+        list(APPEND cc -DVARIABLES=${variables})
+    endif()
+    foreach(name fine theme fields other_kind input style no_address no_struct unknown constants events raylib imgui condition to_bool assign own mixed mixed_color callback number brackets label headers obeyed)
+        add_test(NAME cc_${name} COMMAND ${cc} -DCASE=${name} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cc/${name} -P ${CMAKE_CURRENT_SOURCE_DIR}/cc.cmake)
+        set_tests_properties(cc_${name} PROPERTIES FIXTURES_REQUIRED cc_variables TIMEOUT 120)
+    endforeach()
+    foreach(name exit_codes arguments not_started no_header usage)
+        add_test(NAME cc_${name} COMMAND ${cc} -DWHAT=${name} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cc/${name} -P ${CMAKE_CURRENT_SOURCE_DIR}/cc.cmake)
+        set_tests_properties(cc_${name} PROPERTIES FIXTURES_REQUIRED cc_variables TIMEOUT 60)
+    endforeach()
+
+    # bare_add_app: what must not build, and what must. They are built in this folder, so one after the other. A failed build alone would
+    # prove little: the error has to be in that file.
+    set(wrong wrong_padding wrong_return)
+    if(NOT MSVC)   # it only warns about the colour (the option for an error stops .opacity = 0.5 too), and checks no format of bare_fmt
+        list(APPEND wrong wrong_color wrong_format)
+    endif()
+    foreach(name IN LISTS wrong ITEMS slips)
+        bare_add_app(app_${name} apps/${name}.c)
+        set_target_properties(app_${name} PROPERTIES EXCLUDE_FROM_ALL ON RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/apps)
+        add_test(NAME app_${name} COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --config $<CONFIG> --target app_${name})
+        set_tests_properties(app_${name} PROPERTIES RESOURCE_LOCK build ENVIRONMENT "LC_ALL=C" TIMEOUT 300)
+    endforeach()
+    foreach(name IN LISTS wrong)
+        set_tests_properties(app_${name} PROPERTIES PASS_REGULAR_EXPRESSION "${name}\\.c[^\n]*error")
+    endforeach()
+
+    # An app that isn't made with bare_add_app gets no warning that it didn't get before.
+    if(MINGW AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        add_executable(app_old_formats EXCLUDE_FROM_ALL apps/old_formats.c)
+        set_target_properties(app_old_formats PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/apps)
+        target_link_libraries(app_old_formats PRIVATE bare)
+        target_compile_options(app_old_formats PRIVATE -Wall -Wextra -Werror=format)
+        add_test(NAME app_old_formats COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --config $<CONFIG> --target app_old_formats)
+        set_tests_properties(app_old_formats PROPERTIES RESOURCE_LOCK build TIMEOUT 300)
+    endif()
+
+    # starter/, copied and built as an agent does it, with this build's compiler and its sources of SDL and stb.
+    set(compiler -G ${CMAKE_GENERATOR})
+    set(same -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DFETCHCONTENT_SOURCE_DIR_STB=${stb_SOURCE_DIR})
+    if(BARE_SDL3_SYSTEM)
+        list(APPEND same -DBARE_SDL3_SYSTEM=ON)
+    else()
+        list(APPEND same -DFETCHCONTENT_SOURCE_DIR_SDL3=${sdl3_SOURCE_DIR})
+    endif()
+    if(CMAKE_GENERATOR_PLATFORM)
+        list(APPEND compiler -A ${CMAKE_GENERATOR_PLATFORM})
+    endif()
+    if(CMAKE_GENERATOR_TOOLSET)
+        list(APPEND compiler -T ${CMAKE_GENERATOR_TOOLSET})
+    endif()
+    if(NOT CMAKE_GENERATOR MATCHES "Visual Studio|Xcode")   # these find their own
+        list(APPEND compiler -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM} -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE})
+    endif()
+    string(REPLACE ";" "\\;" same "${compiler};${same}")
+    string(REPLACE ";" "\\;" compiler "${compiler}")
+    set(hints ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DBARE=$<TARGET_FILE:bare_cli> "-DOPTIONS=${compiler}")
+    add_test(NAME cc_cmake COMMAND ${hints} -DCONFIG=$<CONFIG> "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/cc/cmake hints" -P ${CMAKE_CURRENT_SOURCE_DIR}/hints.cmake)
+    set_tests_properties(cc_cmake PROPERTIES TIMEOUT 300)
+    set(starter ${CMAKE_COMMAND} -DSTARTER=${PROJECT_SOURCE_DIR}/starter "-DOPTIONS=${same}")
+    add_test(NAME starter COMMAND ${starter} -DBARE_SOURCE=${PROJECT_SOURCE_DIR} -DCONFIG=$<CONFIG>
+             "-DWORK=${PROJECT_BINARY_DIR}/starter test/my app" -P ${CMAKE_CURRENT_SOURCE_DIR}/starter.cmake)
+    set_tests_properties(starter PROPERTIES LABELS slow PROCESSORS 4 TIMEOUT 900
+                         ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;UseMultiToolTask=true")   # the last one is MSBuild's: SDL's files at the same time
+    add_test(NAME starter_without_bare COMMAND ${starter} -DLOST=ON "-DWORK=${PROJECT_BINARY_DIR}/starter test/lost"
+             -P ${CMAKE_CURRENT_SOURCE_DIR}/starter.cmake)
+    add_test(NAME starter_finds_bare COMMAND ${starter} -DFIND=ON "-DWORK=${PROJECT_BINARY_DIR}/starter test/find/app"
+             -P ${CMAKE_CURRENT_SOURCE_DIR}/starter.cmake)
+    set_tests_properties(starter_without_bare starter_finds_bare PROPERTIES TIMEOUT 120)
 
     include(${CMAKE_CURRENT_SOURCE_DIR}/desk.cmake)
     include(${CMAKE_CURRENT_SOURCE_DIR}/gpu.cmake)

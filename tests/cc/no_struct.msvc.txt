@@ -1,0 +1,3 @@
+no_struct.c
+no_struct.c(8): error C2224: left of '.changed' must have struct/union type
+no_struct.c(9): error C2224: left of '.clicked' must have struct/union type

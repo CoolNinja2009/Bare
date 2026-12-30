@@ -46,6 +46,12 @@ int bare__find(const BareSeenList *l, const BareTarget *t, int *out, int max) {
     return n;
 }
 
+bool bare__first(const BareSeenList *l, const BareTarget *t, int *out) {
+    Ids id = ids_of(t);
+    for (int i = 0; i < l->count; i++) if (is(&l->at[i], t, id) && inside(l, i, t->in)) { *out = i; return true; }
+    return false;
+}
+
 /* ---- printing ------------------------------------------------------------- */
 
 /* Whole pieces only, and nothing after one that didn't fit: that leaves no half character or escape. */
@@ -89,6 +95,21 @@ void bare__quote(const char *s, char *out, size_t size) {
     Out o = { out, 0, size - 1, false };
     quoted(&o, s);
     out[o.len] = 0;
+}
+
+size_t bare__start_of(const char *s, size_t max) {
+    size_t n = strlen(s);
+    if (n <= max) return n;
+    for (n = max; n && ((unsigned char)s[n] & 0xC0) == 0x80;) n--;
+    return n;
+}
+
+void bare__quote_start(const char *s, size_t max, char *out, size_t size) {
+    char text[BARE_SEEN_TEXT + 1];
+    size_t n = bare__start_of(s, max);
+    snprintf(text, sizeof text, "%.*s", (int)n, s);
+    bare__quote(text, out, size);
+    if (s[n]) snprintf(out + strlen(out), size - strlen(out), "...");
 }
 
 static void print_id(Out *o, const char *id) {   /* "#room[1]" */
@@ -178,7 +199,7 @@ static void print(Out *o, const BareSeen *s) {
     if (hint) putf(o, " clickable?");
     putf(o, " [%.0f,%.0f %.0fx%.0f]", whole(s->rect.x), whole(s->rect.y), whole(s->rect.w), whole(s->rect.h));
 
-    if (is_nameless(s)) putf(o, "   ! no name: give it %s", s->field ? ".label" : ".a11y.label");
+    if (is_nameless(s)) putf(o, "   ! no name: give it .label");
     if (hint) putf(o, "   ! no role");
     if (s->only_a11y_disabled) putf(o, "   ! .a11y.disabled doesn't stop clicks: use .disabled");
 }

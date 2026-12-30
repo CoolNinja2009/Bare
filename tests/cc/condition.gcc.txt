@@ -1,0 +1,13 @@
+In file included from condition.c:1:
+condition.c: In function 'main':
+../../include/bare.h:1412:30: error: used struct type value where scalar is required
+ 1412 | #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+      |                              ^~~~~~~~~~~~
+condition.c:8:13: note: in expansion of macro 'bare_button'
+    8 |         if (bare_button("Save")) saves++;
+      |             ^~~~~~~~~~~
+condition.c:9:19: error: invalid operands to binary && (have 'int' and 'BareState')
+    9 |         if (saves && bare_input(name, sizeof name, .width = 200)) saves = 0;
+      |             ~~~~~ ^~
+      |             |
+      |             int

@@ -1,0 +1,8 @@
+label.c
+label.c(7): error C2039: 'label': is not a member of 'BareTextStyle'
+..\..\include\bare.h(930): note: see declaration of 'BareTextStyle'
+label.c(7): warning C4047: 'initializing': 'BareId' differs in levels of indirection from 'char [8]'
+label.c(8): error C2039: 'width': is not a member of 'BareTextStyle'
+..\..\include\bare.h(930): note: see declaration of 'BareTextStyle'
+label.c(10): error C2039: 'font_size': is not a member of 'BareBox'
+..\..\include\bare.h(864): note: see declaration of 'BareBox'

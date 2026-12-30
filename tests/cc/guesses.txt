@@ -1,0 +1,847 @@
+BARE_ALIGN_LEFT | use BARE_START. In a row .justify is left and right, .align up and down. In a column it is the other way
+BARE_ALIGN_RIGHT | use BARE_END. In a row .justify is left and right, .align up and down. In a column it is the other way
+BARE_ALIGN_TOP | use BARE_START. In a row .justify is left and right, .align up and down. In a column it is the other way
+BARE_ALIGN_BOTTOM | use BARE_END. In a row .justify is left and right, .align up and down. In a column it is the other way
+BARE_ALIGN_CENTER | use BARE_CENTER
+BARE_ALIGN_MIDDLE | use BARE_CENTER
+BARE_ALIGN_START | use BARE_START
+BARE_ALIGN_END | use BARE_END
+BARE_ALIGN_STRETCH | use BARE_STRETCH
+BARE_ALIGN | the values of .align and .justify are BARE_START BARE_CENTER BARE_END BARE_STRETCH BARE_SPACE_BETWEEN BARE_SPACE_AROUND BARE_SPACE_EVENLY
+BARE_TEXT_ALIGN_RIGHT | use BARE_END
+BARE_TEXT_ALIGN_LEFT | use BARE_START
+BARE_TEXT_ALIGN_CENTER | use BARE_CENTER
+BARE_TEXT_CENTER | use BARE_CENTER
+BARE_TEXT_LEFT | use BARE_START
+BARE_TEXT_RIGHT | use BARE_END
+BARE_ALIGN_TEXT_CENTER | use BARE_CENTER
+BARE_JUSTIFY_LEFT | use BARE_START. In a row .justify is left and right, .align up and down. In a column it is the other way
+BARE_JUSTIFY_RIGHT | use BARE_END. In a row .justify is left and right, .align up and down. In a column it is the other way
+BARE_JUSTIFY_CENTER | use BARE_CENTER
+BARE_JUSTIFY_START | use BARE_START
+BARE_JUSTIFY_END | use BARE_END
+BARE_JUSTIFY_BETWEEN | use BARE_SPACE_BETWEEN
+BARE_JUSTIFY_SPACE_BETWEEN | use BARE_SPACE_BETWEEN
+BARE_JUSTIFY_CONTENT_CENTER | use BARE_CENTER
+BARE_ALIGN_ITEMS_CENTER | use BARE_CENTER
+BARE_FLEX_START | use BARE_START
+BARE_FLEX_END | use BARE_END
+BARE_FLEX_CENTER | use BARE_CENTER
+BARE_FLEX_WRAP | no row wraps: make more rows in a bare_column
+BARE_HALIGN_CENTER | use BARE_CENTER
+BARE_VALIGN_MIDDLE | use BARE_CENTER
+BARE_VALIGN_BOTTOM | use BARE_END. In a row .justify is left and right, .align up and down. In a column it is the other way
+BARE_ALIGN_BASELINE | the values of .align and .justify are BARE_START BARE_CENTER BARE_END BARE_STRETCH BARE_SPACE_BETWEEN BARE_SPACE_AROUND BARE_SPACE_EVENLY
+BARE_CENTRE | use BARE_CENTER
+BARE_CENTERED | The closest: BARE_CENTER
+BARE_BETWEEN | The closest: BARE_SPACE_BETWEEN
+BARE_SPACE | The closest: BARE_SPACE_AROUND; BARE_SPACE_EVENLY; BARE_SPACE_BETWEEN
+BARE_SPACEBETWEEN | use BARE_SPACE_BETWEEN
+BARE_ANCHOR_TOP_LEFT | The closest: BARE_TOP_LEFT
+BARE_ANCHOR_CENTER | use BARE_MIDDLE
+BARE_TOPLEFT | use BARE_TOP_LEFT
+BARE_LEFT_TOP | use BARE_TOP_LEFT
+BARE_TOP_CENTER | The closest: BARE_TOP_LEFT; BARE_TOP; BARE_TOP_RIGHT
+BARE_CENTER_LEFT | The closest: BARE_CENTER
+BARE_KEY_ARROW_LEFT | use BARE_KEY_LEFT
+BARE_KEY_ARROW_DOWN | use BARE_KEY_DOWN
+BARE_KEY_LEFT_ARROW | use BARE_KEY_LEFT
+BARE_KEY_RETURN | use BARE_KEY_ENTER
+BARE_KEY_ESC | use BARE_KEY_ESCAPE
+BARE_KEY_CONTROL | use BARE_KEY_CTRL
+BARE_KEY_LEFT_CONTROL | use BARE_KEY_CTRL
+BARE_KEY_LEFT_SHIFT | use BARE_KEY_SHIFT
+BARE_KEY_CMD | use BARE_KEY_SUPER
+BARE_KEY_DEL | use BARE_KEY_DELETE
+BARE_KEY_SPACEBAR | use BARE_KEY_SPACE
+BARE_KEY_PAGEUP | use BARE_KEY_PAGE_UP
+BARE_KEY_PGUP | use BARE_KEY_PAGE_UP
+BARE_KEY_F13 | silent
+BARE_KEY_KP_ENTER | The closest: BARE_KEY_ENTER
+BARE_KEY_PLUS | silent
+BARE_KEY_ENTR | The closest: BARE_KEY_ENTER
+BARE_KEY_BACK_SPACE | use BARE_KEY_BACKSPACE
+BARE_KEY_CAPS_LOCK | silent
+BARE_KEY_LMB | silent
+BARE_ENTER | use BARE_KEY_ENTER
+BARE_ESCAPE | use BARE_KEY_ESCAPE
+BARE_SPACEBAR | use BARE_KEY_SPACE
+BARE_TAB | use BARE_KEY_TAB
+BARE_ARROW_UP | use BARE_KEY_UP
+BARE_KEYS_ENTER | The closest: BARE_KEY_ENTER
+BARE_KEY_a | use BARE_KEY_A
+BARE_SEMI_BOLD | use BARE_SEMIBOLD
+BARE_FONT_BOLD | use BARE_BOLD
+BARE_FONT_WEIGHT_BOLD | use BARE_BOLD
+BARE_WEIGHT_BOLD | use BARE_BOLD
+BARE_FONT_SEMIBOLD | use BARE_SEMIBOLD
+BARE_EXTRA_BOLD | silent
+BARE_BLACK_WEIGHT | The closest: BARE_BLACK
+BARE_MEDIUM | silent
+BARE_NORMAL | leave .weight out: that is the normal one
+BARE_REGULAR | silent
+BARE_LIGHT | .weight has BARE_SEMIBOLD and BARE_BOLD. Without it the text is normal
+BARE_ITALIC | use .italic = true
+BARE_FONT_MONO | use BARE_MONO
+BARE_FONT_SANS | leave .font out: that is Inter
+BARE_FONT_DEFAULT | leave .font out: that is Inter
+BARE_FONT_LARGE | silent
+BARE_UPPER_CASE | use BARE_UPPERCASE
+BARE_CAPITALIZE | silent
+BARE_UNDERLINE | use .underline = true
+BARE_FILL | use BARE_GROW
+BARE_FULL | use BARE_GROW
+BARE_EXPAND | use BARE_GROW
+BARE_FLEX | use BARE_GROW
+BARE_AUTO | use BARE_FIT
+BARE_FIT_CONTENT | use BARE_FIT
+BARE_FIT_CONTAIN | The closest: BARE_FIT; BARE_FIT_STRETCH; BARE_FIT_COVER
+BARE_COVER | The closest: BARE_FIT_COVER
+BARE_CONTAIN | silent
+BARE_PERCENTAGE | use BARE_PERCENT(p)
+BARE_SIZE_GROW | use BARE_GROW
+BARE_FIXED | silent
+BARE_NONE | leave the field out: that is its default
+BARE_DEFAULT | leave the field out: that is its default
+BARE_HIDDEN | silent
+BARE_VISIBLE | silent
+BARE_POSITION_ABSOLUTE | use BARE_ABSOLUTE
+BARE_POSITION_FIXED | use BARE_ABSOLUTE, in a box outside of the one that scrolls
+BARE_RELATIVE | leave .position out: that is the flow
+BARE_DIRECTION_ROW | use bare_row(...) { ... }
+BARE_FLEX_ROW | use bare_row(...) { ... }
+BARE_FLEX_COLUMN | use bare_column(...) { ... }
+BARE_HORIZONTAL | use bare_row(...) { ... }
+BARE_VERTICAL | use bare_column(...) { ... }
+BARE_SCROLL_VERTICAL | use BARE_SCROLL_Y
+BARE_SCROLL_HORIZONTAL | use BARE_SCROLL_X
+BARE_SCROLL | The closest: BARE_SCROLL_X; BARE_SCROLL_Y; BARE_SCROLL_BOTH
+BARE_OVERFLOW_HIDDEN | use .clip = true
+BARE_OVERFLOW_SCROLL | use BARE_SCROLL_Y
+BARE_CURSOR_POINTER | use BARE_CURSOR_HAND
+BARE_CURSOR_IBEAM | use BARE_CURSOR_TEXT
+BARE_CURSOR_GRAB | The closest: BARE_CURSOR_DEFAULT; BARE_CURSOR_HAND; BARE_CURSOR_TEXT; BARE_CURSOR_MOVE; BARE_CURSOR_RESIZE_EW; BARE_CURSOR_RESIZE_NS; BARE_CURSOR_NOT_ALLOWED; BARE_CURSOR_ARROW; BARE_CURSOR_CROSSHAIR; BARE_CURSOR_RESIZE_NWSE; BARE_CURSOR_RESIZE_NESW
+BARE_CURSOR_WAIT | The closest: BARE_CURSOR_DEFAULT; BARE_CURSOR_HAND; BARE_CURSOR_TEXT; BARE_CURSOR_MOVE; BARE_CURSOR_RESIZE_EW; BARE_CURSOR_RESIZE_NS; BARE_CURSOR_NOT_ALLOWED; BARE_CURSOR_ARROW; BARE_CURSOR_CROSSHAIR; BARE_CURSOR_RESIZE_NWSE; BARE_CURSOR_RESIZE_NESW
+BARE_POINTER | use BARE_CURSOR_HAND
+BARE_RED | use BARE_HEX(rgb) or BARE_RGB(r, g, b)
+BARE_GREY | use BARE_HEX(rgb) or BARE_RGB(r, g, b)
+BARE_DARK_GRAY | use BARE_HEX(rgb) or BARE_RGB(r, g, b)
+BARE_LIGHTGRAY | use BARE_HEX(rgb) or BARE_RGB(r, g, b)
+BARE_COLOR_RED | use BARE_HEX(rgb) or BARE_RGB(r, g, b)
+BARE_COLOR_WHITE | use BARE_WHITE
+BARE_TRANSPARENT | use BARE_CLEAR
+BARE_COLOR | use BARE_HEX(rgb) or BARE_RGB(r, g, b)
+BARE_COLOR_PRIMARY | the colour is bare_theme()->accent, and the button .style = &bare_theme()->primary
+BARE_PRIMARY | the colour is bare_theme()->accent, and the button .style = &bare_theme()->primary
+BARE_ACCENT | use bare_theme()->accent
+BARE_THEME_DARK | use bare_theme_dark()
+BARE_DARK | silent
+BARE_HEXA | silent
+BARE_RGBA8888 | The closest: BARE_RGBA8
+BARE_BUTTON_PRIMARY | use .style = &bare_theme()->primary
+BARE_STYLE_PRIMARY | use .style = &bare_theme()->primary
+BARE_TITLE | silent
+BARE_HEADING | silent
+BARE_BUTTON | silent
+BARE_INPUT | silent
+BARE_SHADOW | The closest: BARE_SHADOW_SOFT; BARE_SHADOW_SMALL; BARE_SHADOW_LARGE
+BARE_SHADOW_MEDIUM | The closest: BARE_SHADOW_SOFT; BARE_SHADOW_SMALL; BARE_SHADOW_LARGE
+BARE_SHADOW_NONE | leave .shadow out
+BARE_EASE_INOUT | use BARE_EASE_IN_OUT
+BARE_EASE_LINEAR | use BARE_LINEAR
+BARE_EASEOUT | use BARE_EASE_OUT
+BARE_EASING_OUT | use BARE_EASE_OUT
+BARE_SPRING_DEFAULT | The closest: BARE_SPRING(resp, damp); BARE_SPRING_SMOOTH; BARE_SPRING_SNAPPY; BARE_SPRING_BOUNCY
+BARE_ANIMATE | use BARE_EASE(0.2f, BARE_EASE_OUT)
+BARE_BORDER_SOLID | silent
+BARE_MOUSE_LEFT | silent
+BARE_MOUSE_BUTTON_RIGHT | ask what a call gives back, as in if (bare_button(...).right_clicked) { ... }
+BARE_EVENT_CLICK | there are no events. In each frame ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+BARE_CLICKED | ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+BARE_TRUE | write true
+BARE_ROUNDED | silent
+BARE_PI | silent
+BARE_FILE_OPEN_DIALOG | The closest: BARE_FILE_OPEN; BARE_FILE_SAVE; BARE_FILE_FOLDER
+BARE_CHECKED | silent
+BARE_START_CENTER | The closest: BARE_START
+BARE_ROLE_BUTON | The closest: BARE_ROLE_BUTTON; BARE_ROLE_SPLIT_BUTTON
+BARE_ROLE_TEXTBOX | The closest: BARE_ROLE_TEXT
+BARE_MULTILINE | silent
+BARE_INFINITY | silent
+BARE_MAX | The closest: BARE_MAX_INPUTS; BARE_MAX_TARGETS; BARE_MAX_STORAGE
+bare_delta_time | use bare_dt()
+bare_get_delta_time | use bare_dt()
+bare_deltatime | use bare_dt()
+bare_frame_time | use bare_dt()
+bare_get_time | use bare_time()
+bare_current_time | bare_time() is the seconds since bare_window. The time of day is C's own time()
+bare_now | bare_time() is the seconds since bare_window. The time of day is C's own time()
+bare_elapsed_time | use bare_time()
+bare_timer | use if (bare_every(1)) { ... } in each frame
+bare_set_timer | use if (bare_every(1)) { ... } in each frame
+bare_set_timeout | never wait in the loop. bare_wake_in(seconds) asks for a frame later, and bare_time() says when it is time
+bare_sleep | never wait in the loop. bare_wake_in(seconds) asks for a frame later, and bare_time() says when it is time
+bare_delay | never wait in the loop. bare_wake_in(seconds) asks for a frame later, and bare_time() says when it is time
+bare_wait | never wait in the loop. bare_wake_in(seconds) asks for a frame later, and bare_time() says when it is time
+bare_fps | silent
+bare_get_fps | silent
+bare_set_fps | leave it out: bare_frame waits by itself
+bare_set_target_fps | leave it out: bare_frame waits by itself
+bare_window_width | use bare_window_size().x
+bare_window_height | use bare_window_size().y
+bare_width | use bare_window_size().x
+bare_height | use bare_window_size().y
+bare_screen_width | use bare_window_size().x
+bare_get_screen_height | use bare_window_size().y
+bare_get_window_size | use bare_window_size()
+bare_screen_size | use bare_window_size()
+bare_window_title | use bare_title(const char *title)
+bare_set_title | use bare_title(const char *title)
+bare_set_window_title | use bare_title(const char *title)
+bare_set_window_size | use bare_window_set_size(int width, int height, bool maximized)
+bare_close_window | bare_quit() stands after the loop. bare_window_close() ends the loop
+bare_window_should_close | the loop is while (bare_frame()) { ... }
+bare_should_close | the loop is while (bare_frame()) { ... }
+bare_is_running | the loop is while (bare_frame()) { ... }
+bare_init | use bare_window(int width, int height, const char *title)
+bare_init_window | use bare_window(int width, int height, const char *title)
+bare_create_window | use bare_window(int width, int height, const char *title)
+bare_open_window | use bare_window(int width, int height, const char *title)
+bare_close | bare_quit() stands after the loop. bare_window_close() ends the loop
+bare_exit | bare_quit() stands after the loop. bare_window_close() ends the loop
+bare_shutdown | bare_quit() stands after the loop. bare_window_close() ends the loop
+bare_destroy_window | bare_quit() stands after the loop. bare_window_close() ends the loop
+bare_window_closed | The closest: bare_window_close(); bare_window_close_asked(); bare_window_guard_close(bool on)
+bare_window_resized | The closest: bare_window_resize(BareWindow w, float width, float height)
+bare_begin_frame | leave it out: while (bare_frame()) { ... } does it
+bare_end_frame | leave it out: while (bare_frame()) { ... } does it
+bare_begin | leave it out: the { } of bare_row(...) { ... } and while (bare_frame()) { ... } do it
+bare_end | leave it out: the { } of bare_row(...) { ... } and while (bare_frame()) { ... } do it
+bare_begin_row | use bare_row(...) { ... }, whose } is the end
+bare_begin_column | use bare_column(...) { ... }, whose } is the end
+bare_end_row | use bare_row(...) { ... }, whose } is the end
+bare_row_end | use bare_row(...) { ... }, whose } is the end
+bare_begin_box | use bare_column(...) { ... }, whose } is the end
+bare_end_box | use bare_column(...) { ... }, whose } is the end
+bare_open_row | use bare_row(...) { ... }, whose } is the end
+bare_begin_drawing | leave it out: while (bare_frame()) { ... } does it
+bare_end_drawing | leave it out: while (bare_frame()) { ... } does it
+bare_render | leave it out: while (bare_frame()) { ... } does it
+bare_update | leave it out: while (bare_frame()) { ... } does it
+bare_present | leave it out: while (bare_frame()) { ... } does it
+bare_flush | leave it out: while (bare_frame()) { ... } does it
+bare_refresh | leave it out: while (bare_frame()) { ... } does it
+bare_refresh_rate | silent
+bare_update_image | use bare_image_update(BareImage image, const void *rgba8)
+bare_update_window | leave it out: while (bare_frame()) { ... } does it
+bare_draw_text | use bare_text(str, ...)
+bare_draw_rect | use bare_box(...)
+bare_draw_frame | leave it out: while (bare_frame()) { ... } does it
+bare_new_frame | leave it out: while (bare_frame()) { ... } does it
+bare_next_frame | leave it out: while (bare_frame()) { ... } does it
+bare_swap_buffers | leave it out: while (bare_frame()) { ... } does it
+bare_poll_events | there are no events. In each frame ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+bare_start | use bare_window(int width, int height, const char *title)
+bare_run_loop | the loop is while (bare_frame()) { ... }
+bare_main_loop | the loop is while (bare_frame()) { ... }
+bare_mouse_down | ask what a call gives back: bare_button(...).pressed while it is held, .clicked once when it is let go
+bare_mouse_pressed | ask what a call gives back: bare_button(...).pressed while it is held, .clicked once when it is let go
+bare_mouse_clicked | ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+bare_mouse_click | ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+bare_denoize | use bare_denoise(...)
+BareBox.scroll_x | use .scroll = BARE_SCROLL_X, or .clip = true to cut off what sticks out
+bare_is_mouse_down | ask what a call gives back: bare_button(...).pressed while it is held, .clicked once when it is let go
+bare_mouse_released | ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+bare_mouse_x | use bare_mouse().x
+bare_mouse_y | use bare_mouse().y
+bare_mouse_pos | use bare_mouse()
+bare_mouse_position | use bare_mouse()
+bare_get_mouse_position | use bare_mouse()
+bare_mouse_wheel | use bare_wheel()
+bare_get_mouse_wheel | use bare_wheel()
+bare_mouse_over | ask what a call gives back, as in if (bare_button(...).hovered) { ... }
+bare_mouse_button | ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+bare_mouse_left | ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+bare_left_click | ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+bare_right_click | ask what a call gives back, as in if (bare_button(...).right_clicked) { ... }
+bare_clicked | ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+bare_is_clicked | ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+bare_button_clicked | use bare_button(...).clicked
+bare_button_is_clicked | use bare_button(...).clicked
+bare_hovered | ask what a call gives back, as in if (bare_button(...).hovered) { ... }
+bare_is_hovered | ask what a call gives back, as in if (bare_button(...).hovered) { ... }
+bare_pressed | ask what a call gives back, as in if (bare_button(...).pressed) { ... }
+bare_is_pressed | ask what a call gives back, as in if (bare_button(...).pressed) { ... }
+bare_released | silent
+bare_on_click | ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+bare_click | ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+bare_double_click | ask what a call gives back, as in if (bare_button(...).double_clicked) { ... }
+bare_focused_id | silent
+bare_is_focused | ask what a call gives back, as in if (bare_input(...).focused) { ... }
+bare_set_focus | use bare_focus(BareId id)
+bare_focus_window | use bare_window_focus(BareWindow w)
+bare_key_press | use bare_key_pressed(BareKey key)
+bare_is_key_pressed | use bare_key_pressed(BareKey key)
+bare_is_key_down | use bare_key_down(BareKey key)
+bare_key_released | silent
+bare_key_up | silent
+bare_get_key | silent
+bare_keydown | use bare_key_down(BareKey key)
+bare_key_held | use bare_key_down(BareKey key)
+bare_keypressed | use bare_key_pressed(BareKey key)
+bare_key | The closest: bare_key_down(BareKey key); bare_key_pressed(BareKey key)
+bare_get_char | silent
+bare_label | use bare_text(str, ...)
+bare_heading | use bare_text(str, ...)
+bare_paragraph_text | use bare_text(str, ...)
+bare_text_label | use bare_text(str, ...)
+bare_draw_label | use bare_text(str, ...)
+bare_print | use bare_textf(fmt, ...)
+bare_printf | use bare_textf(fmt, ...)
+bare_format | use bare_fmt(const char *fmt, ...)
+bare_sprintf | use bare_fmt(const char *fmt, ...)
+bare_text_format | bare_fmt(fmt, ...) gives a text back, and bare_textf(fmt, ...) shows one
+bare_format_text | bare_fmt(fmt, ...) gives a text back, and bare_textf(fmt, ...) shows one
+bare_txt | use bare_text(str, ...)
+bare_texts | The closest: bare_text(str, ...); bare_text_pixels(const char *text, BareFont font, float size, int *width, int *height, int *x, int *y, float *advance); bare_text_width(const char *str, const BareTextStyle *style)
+bare_rich_text | silent
+bare_link | silent
+bare_text_area | use bare_input(buf, cap, .multiline = true)
+bare_textarea | use bare_input(buf, cap, .multiline = true)
+bare_textbox | use bare_input(buf, cap, ...)
+bare_text_box | use bare_input(buf, cap, ...)
+bare_text_field | use bare_input(buf, cap, ...)
+bare_textfield | use bare_input(buf, cap, ...)
+bare_text_input | use bare_input(buf, cap, ...)
+bare_input_text | use bare_input(buf, cap, ...)
+bare_input_field | use bare_input(buf, cap, ...)
+bare_edit_text | use bare_input(buf, cap, ...)
+bare_password | silent
+bare_password_input | use bare_input(buf, cap, .password = true)
+bare_number_input | use bare_input(buf, cap, ...), and read the number out of buf
+bare_input_int | use bare_input(buf, cap, ...), and read the number out of buf
+bare_search_box | use bare_input(buf, cap, ...)
+bare_get_text | silent
+bare_set_text | silent
+bare_text_size | silent
+bare_measure_text | use bare_text_width(const char *str, const BareTextStyle *style)
+bare_get_text_width | use bare_text_width(const char *str, const BareTextStyle *style)
+bare_text_height | silent
+bare_panel | use bare_column(...) { }
+bare_card | use bare_column(.style = &bare_theme()->card) { ... }
+bare_container | use bare_column(...) { }
+bare_div | use bare_column(...) { }
+bare_view | use bare_column(...) { }
+bare_group | use bare_column(...) { }
+bare_window_panel | silent
+bare_vbox | use bare_column(...) { }
+bare_hbox | use bare_row(...) { }
+bare_vstack | use bare_column(...) { }
+bare_hstack | use bare_row(...) { }
+bare_zstack | use bare_stack(...) { }
+bare_grid | there is no grid. Use rows in a column: bare_column(...) { bare_row(...) { ... } }
+bare_flex | use bare_row(...) { ... } or bare_column(...) { ... }
+bare_layout | use bare_row(...) { ... } or bare_column(...) { ... }
+bare_col | use bare_column(...) { }
+bare_columns | The closest: bare_column(...) { }
+bare_rows | silent
+bare_vertical | use bare_column(...) { }
+bare_horizontal | use bare_row(...) { }
+bare_overlay | use bare_stack(...) { }
+bare_modal | silent
+bare_popup | silent
+bare_dialog | The closest: bare_file_dialog(BareId id, BareFileDialog kind, const char *filters, const char *path)
+bare_menu | silent
+bare_tooltip | silent
+bare_rect | use bare_box(...)
+bare_rectangle | use bare_box(...)
+bare_circle | use bare_box(.width = 40, .height = 40, .radius = 20)
+bare_line | silent
+bare_separator | use bare_box(.width = BARE_GROW, .height = 1, .color = bare_theme()->border)
+bare_divider | use bare_box(.width = BARE_GROW, .height = 1, .color = bare_theme()->border)
+bare_spacer | use .gap of the box around it, or in a row bare_box(.width = BARE_GROW), which pushes the rest away
+bare_space | use .gap of the box around it, or in a row bare_box(.width = BARE_GROW), which pushes the rest away
+bare_same_line | put them in bare_row(...) { ... }
+bare_new_line | put them in bare_column(...) { ... }
+bare_toggle | use bare_checkbox(label, bool *value, ...)
+bare_switch | use bare_checkbox(label, bool *value, ...)
+bare_check | The closest: bare_checkbox(label, bool *value, ...)
+bare_check_box | use bare_checkbox(label, bool *value, ...)
+bare_checkbox_value | the value is in your own variable, the one in bare_checkbox(label, bool *value, ...)
+bare_radio | use bare_list_item(label, selected, ...) for each choice
+bare_radio_button | use bare_list_item(label, selected, ...) for each choice
+bare_dropdown | silent
+bare_combo | silent
+bare_select | silent
+bare_list | use bare_column(.height = 200, .scroll = BARE_SCROLL_Y) { ... }
+bare_list_view | use bare_column(.height = 200, .scroll = BARE_SCROLL_Y) { ... }
+bare_list_box | use bare_column(.height = 200, .scroll = BARE_SCROLL_Y) { ... }
+bare_listitem | use bare_list_item(label, bool selected, ...)
+bare_menu_item | silent
+bare_selectable | use bare_list_item(label, bool selected, ...)
+bare_scroll_view | use bare_column(.height = 200, .scroll = BARE_SCROLL_Y) { ... }
+bare_scrollview | use bare_column(.height = 200, .scroll = BARE_SCROLL_Y) { ... }
+bare_scroll | use bare_column(.height = 200, .scroll = BARE_SCROLL_Y) { ... }
+bare_scroll_area | use bare_column(.height = 200, .scroll = BARE_SCROLL_Y) { ... }
+bare_begin_scroll | use bare_column(.height = 200, .scroll = BARE_SCROLL_Y) { ... }, whose } is the end
+bare_slider_float | use bare_slider(float *value, lo, hi, ...)
+bare_slider_int | use bare_slider(float *value, lo, hi, ...)
+bare_range | use bare_slider(float *value, lo, hi, ...)
+bare_slider_value | the value is in your own variable, the one in bare_slider(float *value, lo, hi, ...)
+bare_progress | use a box in a box: bare_row(...) { bare_box(.width = BARE_PERCENT(p), .height = 8, ...); }
+bare_progress_bar | use a box in a box: bare_row(...) { bare_box(.width = BARE_PERCENT(p), .height = 8, ...); }
+bare_spinner | silent
+bare_tabs | silent
+bare_tab | silent
+bare_table | silent
+bare_tree | silent
+bare_icon | silent
+bare_image | use bare_box(.image = image, .width = 96, .height = 96)
+bare_draw_image | use bare_box(.image = image, .width = 96, .height = 96)
+bare_image_button | silent
+bare_icon_button | silent
+bare_small_button | silent
+bare_buttn | use bare_button(label, ...)
+bare_buton | use bare_button(label, ...)
+bare_btn | use bare_button(label, ...)
+bare_button_primary | use bare_button(label, .style = &bare_theme()->primary)
+bare_load_image | use bare_image_load(const char *path)
+bare_image_loaded | The closest: bare_image_load(const char *path)
+bare_load_font | use bare_font_load(const char *path)
+bare_load_texture | use bare_image_load(const char *path)
+bare_load_sound | use bare_sound_load(const char *path)
+bare_play_sound | use bare_sound_play(BareSound sound, float volume)
+bare_free_image | use bare_image_free(BareImage image)
+bare_font | each text has its own .size and .font. Without .font it is Inter
+bare_set_font | each text has its own .size and .font. Without .font it is Inter
+bare_font_size | each text has its own .size and .font. Without .font it is Inter
+bare_set_font_size | each text has its own .size and .font. Without .font it is Inter
+bare_color | use BARE_HEX(rgb) or BARE_RGB(r, g, b)
+bare_rgb | use BARE_RGB(r, g, b)
+bare_rgba | use BARE_RGBA(r, g, b, a)
+bare_hex | use BARE_HEX(rgb)
+bare_set_color | silent
+bare_red | use BARE_HEX(rgb) or BARE_RGB(r, g, b)
+bare_clear | use bare_background(BareColor color)
+bare_clear_background | use bare_background(BareColor color)
+bare_set_background | use bare_background(BareColor color)
+bare_background_color | use bare_background(BareColor color)
+bare_set_background_color | use bare_background(BareColor color)
+bare_theme_colors | silent
+bare_dark_theme | use bare_theme_dark()
+bare_set_dark_mode | use bare_set_theme(bare_theme_dark())
+bare_dark_mode | use bare_set_theme(bare_theme_dark())
+bare_get_theme | use bare_theme()
+bare_theme_set | use bare_set_theme(const BareTheme *theme)
+bare_set_style | silent
+bare_push_style | silent
+bare_push_id | use .id = BARE_IDI("row", i)
+bare_id_int | silent
+bare_random | silent
+bare_animate | use .animate of the box, as in .animate = BARE_EASE(0.2f, BARE_EASE_OUT)
+bare_transition | use .animate of the box, as in .animate = BARE_EASE(0.2f, BARE_EASE_OUT)
+bare_spring | use BARE_SPRING(resp, damp)
+bare_padding | it is a field: bare_box(.padding = ...)
+bare_margin | use .gap or .padding of the box around it
+bare_set_padding | silent
+bare_radius | it is a field: bare_box(.radius = ...)
+bare_gap | it is a field: bare_box(.gap = ...)
+bare_center | use .align = BARE_CENTER and .justify = BARE_CENTER of the box around it
+bare_centered | use .align = BARE_CENTER and .justify = BARE_CENTER of the box around it
+bare_shadow | it is a field: bare_box(.shadow = ...)
+bare_opacity | it is a field: bare_box(.opacity = ...)
+bare_width_grow | silent
+bare_get_clipboard | use bare_clipboard()
+bare_copy | silent
+bare_copy_to_clipboard | use bare_set_clipboard(const char *text)
+bare_open_file | use bare_file_dialog(id, BARE_FILE_OPEN, filters, path), and bare_file_chosen in the frames after it
+bare_save_file | use bare_file_dialog(id, BARE_FILE_SAVE, filters, path), and bare_file_chosen in the frames after it
+bare_open_url | silent
+bare_message_box | silent
+bare_alert | silent
+bare_log | silent
+bare_event | there are no events. In each frame ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+bare_get_event | there are no events. In each frame ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+bare_event_handler | there are no events. In each frame ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+bare_register_callback | there are no events. In each frame ask what a call gives back, as in if (bare_button(...).clicked) { ... }
+bare_state | silent
+bare_use_state | silent
+bare_set_state | silent
+bare_get_state | silent
+bare_slidr | use bare_slider(float *value, lo, hi, ...)
+bare_colum | use bare_column(...) { }
+bare_rwo | silent
+bare_fullscreen | silent
+bare_wake_up | use bare_wake()
+bare_redraw | use bare_wake()
+bare_request_redraw | use bare_wake()
+bare_invalidate | use bare_wake()
+bare_start_drag | silent
+bare_visible_items | silent
+bare_exists | silent
+BareBox.backgroundColor | use .color
+BareBox.background | use .color
+BareBox.bg | use .color
+BareBox.bg_color | use .color
+BareBox.fill | for the colour use .color, for the size .width = BARE_GROW
+BareBox.fillColor | use .color
+BareBox.foreground | use .text_color
+BareBox.fg | use .text_color
+BareBox.fontColor | use .text_color
+BareBox.textColor | use .text_color
+BareBox.border_radius | use .radius
+BareBox.borderRadius | use .radius
+BareBox.corner_radius | use .radius
+BareBox.rounded | use .radius, in pixels, as in .radius = 12
+BareBox.corners | use .radius, in pixels, as in .radius = 12
+BareBox.roundness | use .radius, in pixels, as in .radius = 12
+BareBox.border_width | use .border
+BareBox.borderColor | use .border_color
+BareBox.outline | use .border for the width and .border_color for the colour
+BareBox.stroke_color | use .border_color
+BareBox.box_shadow | use .shadow, as in .shadow = BARE_SHADOW_SOFT
+BareBox.elevation | use .shadow, as in .shadow = BARE_SHADOW_SOFT
+BareBox.margin | use .gap in the box around it, or .padding of that box
+BareBox.margin_top | use .gap in the box around it, or .padding of that box
+BareBox.marginLeft | use .gap in the box around it, or .padding of that box
+BareBox.padding_x | use .pad, as in .pad = { .top = 8, .right = 16, .bottom = 8, .left = 16 }
+BareBox.padding_left | use .pad, as in .pad = { .top = 8, .right = 16, .bottom = 8, .left = 16 }
+BareBox.paddingTop | use .pad, as in .pad = { .top = 8, .right = 16, .bottom = 8, .left = 16 }
+BareBox.spacing | use .gap
+BareBox.item_spacing | use .gap
+BareBox.row_gap | use .gap
+BareBox.align_items | use .align
+BareBox.alignItems | use .align
+BareBox.justify_content | use .justify
+BareBox.halign | in a row .justify is left and right, and .align up and down. In a column it is the other way
+BareBox.valign | in a row .justify is left and right, and .align up and down. In a column it is the other way
+BareBox.text_align | bare_text has it: .align = BARE_CENTER
+BareBox.alignment | in a row .justify is left and right, and .align up and down. In a column it is the other way
+BareBox.center | use .align = BARE_CENTER and .justify = BARE_CENTER
+BareBox.centered | use .align = BARE_CENTER and .justify = BARE_CENTER
+BareBox.direction | call bare_row or bare_column for that
+BareBox.flex_direction | call bare_row or bare_column for that
+BareBox.flex | use .width = BARE_GROW or .height = BARE_GROW
+BareBox.flex_grow | use .width = BARE_GROW or .height = BARE_GROW
+BareBox.flex_shrink | use .shrink
+BareBox.wrap | no row wraps: make more rows in a bare_column
+BareBox.overflow | use .scroll = BARE_SCROLL_Y, or .clip = true to cut off what sticks out
+BareBox.scrollable | use .scroll = BARE_SCROLL_Y, or .clip = true to cut off what sticks out
+BareBox.scroll_y | use .scroll = BARE_SCROLL_Y, or .clip = true to cut off what sticks out
+BareBox.scrollY | use .scroll = BARE_SCROLL_Y, or .clip = true to cut off what sticks out
+BareBox.alpha | use .opacity, from 0 to 1
+BareBox.transparency | .opacity is the opposite: 1 is solid, near 0 can hardly be seen
+BareBox.visible | take it out, and put the whole call in an if: if (shown) { ... }
+BareBox.hidden | take it out, and put the whole call in an if: if (!hidden) { ... }
+BareBox.display | -
+BareBox.enabled | .disabled is the opposite
+BareBox.is_disabled | use .disabled
+BareBox.min_w | use .min_width
+BareBox.maxWidth | use .max_width
+BareBox.max_w | use .max_width
+BareBox.w | use .width
+BareBox.h | use .height
+BareBox.size | use .width and .height
+BareBox.grow_width | -
+BareBox.fill_width | use .width = BARE_GROW
+BareBox.full_width | use .width = BARE_GROW
+BareBox.left | use .position = BARE_ABSOLUTE with .anchor, .x and .y
+BareBox.top | use .position = BARE_ABSOLUTE with .anchor, .x and .y
+BareBox.right | use .position = BARE_ABSOLUTE with .anchor, .x and .y
+BareBox.bottom | use .position = BARE_ABSOLUTE with .anchor, .x and .y
+BareBox.z_index | what comes later lies on top
+BareBox.zorder | what comes later lies on top
+BareBox.transform | nothing turns. .offset moves it and .scale makes it larger
+BareBox.rotate | nothing turns. .offset moves it and .scale makes it larger
+BareBox.rotation | nothing turns. .offset moves it and .scale makes it larger
+BareBox.scale_x | -
+BareBox.zoom | use .scale
+BareBox.translate | nothing turns. .offset moves it and .scale makes it larger
+BareBox.transition | use .animate, as in .animate = BARE_EASE(0.2f, BARE_EASE_OUT)
+BareBox.animation | use .animate, as in .animate = BARE_EASE(0.2f, BARE_EASE_OUT)
+BareBox.duration | -
+BareBox.font_size | leave it out: only bare_text has .size
+BareBox.font | leave it out: only bare_text has .font
+BareBox.fontWeight | leave it out: only bare_text has that
+BareBox.bold | leave it out: only bare_text has that
+BareBox.italic | leave it out: only bare_text has .italic
+BareBox.size_px | -
+BareBox.underline | leave it out: only bare_text has .underline
+BareBox.placeholder | leave it out: only bare_input has .placeholder
+BareBox.password | leave it out: only bare_input has .password
+BareBox.on_click | it is no field, but an answer that the call gives back: if (bare_button(...).clicked) { ... }
+BareBox.onClick | it is no field, but an answer that the call gives back: if (bare_button(...).clicked) { ... }
+BareBox.onPress | it is no field, but an answer that the call gives back: if (bare_button(...).clicked) { ... }
+BareBox.on_hover | it is no field, but an answer that the call gives back: if (bare_button(...).hovered) { ... }
+BareBox.onChange | -
+BareBox.callback | it is no field, but an answer that the call gives back: if (bare_button(...).clicked) { ... }
+BareBox.action | it is no field, but an answer that the call gives back: if (bare_button(...).clicked) { ... }
+BareBox.clicked | it is no field, but an answer that the call gives back: if (bare_button(...).clicked) { ... }
+BareBox.hovered | it is no field, but an answer that the call gives back: if (bare_button(...).hovered) { ... }
+BareBox.click | it is no field, but an answer that the call gives back: if (bare_button(...).clicked) { ... }
+BareBox.text | take it out, and put a bare_text(...) with it in the { }. Nothing else changes
+BareBox.title | -
+BareBox.label_text | -
+BareBox.content | -
+BareBox.value | -
+BareBox.min | -
+BareBox.max | -
+BareBox.checked | -
+BareBox.selected | -
+BareBox.key | use .id = BARE_IDI("row", i)
+BareBox.class | -
+BareBox.className | -
+BareBox.name | -
+BareBox.icon | use .image, which is what bare_image_load(path) gave back before the loop
+BareBox.src | use .image, which is what bare_image_load(path) gave back before the loop
+BareBox.image_url | -
+BareBox.picture | use .image, which is what bare_image_load(path) gave back before the loop
+BareBox.tooltip | -
+BareBox.colour | use .color
+BareBox.heigth | use .height
+BareBox.widht | use .width
+BareBox.colr | -
+BareBox.paddng | use .padding
+BareBox.gradient | -
+BareBox.cursor_type | -
+BareBox.tabindex | -
+BareBox.children | -
+BareBox.float | -
+BareBox.gaps | -
+BareBox.heights | The closest: .height .min_height .max_height
+BareBox.opactiy | use .opacity
+BareBox.on_key_down | -
+BareBox.on_blur | -
+BareBox.image_size | -
+BareBox.cornerRadius | use .radius
+BareBox.hoverColor | use .hover, as in .hover = { .color = ... }
+BareBox.hover_color | use .hover, as in .hover = { .color = ... }
+BareBox.active_color | use .press, as in .press = { .color = ... }
+BareBox.pressed_color | use .press, as in .press = { .color = ... }
+BareTextStyle.font_size | use .size
+BareTextStyle.fontSize | use .size
+BareTextStyle.text_size | use .size
+BareTextStyle.bold | use .weight = BARE_BOLD
+BareTextStyle.is_bold | use .weight = BARE_BOLD
+BareTextStyle.font_weight | use .weight, as in .weight = BARE_BOLD
+BareTextStyle.fontWeight | use .weight, as in .weight = BARE_BOLD
+BareTextStyle.weigth | use .weight
+BareTextStyle.font_style | use .italic = true or .weight = BARE_BOLD
+BareTextStyle.fontStyle | use .italic = true or .weight = BARE_BOLD
+BareTextStyle.font_family | use .font, which is BARE_MONO or what bare_font_load gave back, no name
+BareTextStyle.fontFamily | use .font, which is BARE_MONO or what bare_font_load gave back, no name
+BareTextStyle.typeface | use .font, which is BARE_MONO or what bare_font_load gave back, no name
+BareTextStyle.colour | use .color
+BareTextStyle.text_color | use .color
+BareTextStyle.textColor | use .color
+BareTextStyle.fg | use .color
+BareTextStyle.bg | use .background
+BareTextStyle.background_color | use .background
+BareTextStyle.highlight | use .background
+BareTextStyle.text_align | use .align
+BareTextStyle.textAlign | use .align
+BareTextStyle.halign | use .align
+BareTextStyle.valign | use .align = BARE_CENTER of the row around the text
+BareTextStyle.alignment | use .align
+BareTextStyle.center | use .align = BARE_CENTER
+BareTextStyle.wrap | leave it out, as a text wraps by itself. .nowrap = true stops that
+BareTextStyle.word_wrap | leave it out, as a text wraps by itself. .nowrap = true stops that
+BareTextStyle.wrapping | leave it out, as a text wraps by itself. .nowrap = true stops that
+BareTextStyle.nowarp | use .nowrap
+BareTextStyle.max_line | use .max_lines
+BareTextStyle.line_spacing | use .line_height, a multiple of the size, as in .line_height = 1.5f
+BareTextStyle.lineHeight | use .line_height
+BareTextStyle.letterSpacing | use .letter_spacing
+BareTextStyle.underlined | use .underline
+BareTextStyle.text_decoration | use .underline = true or .strike = true
+BareTextStyle.strikethrough | use .strike
+BareTextStyle.uppercase | use .transform = BARE_UPPERCASE
+BareTextStyle.text_transform | use .transform = BARE_UPPERCASE or BARE_LOWERCASE
+BareTextStyle.padding | take it out, and put bare_row(.padding = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.margin | use .gap in the box around it, or .padding of that box
+BareTextStyle.width | take it out, and put bare_row(.width = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.height | take it out, and put bare_row(.height = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.max_width | take it out, and put bare_row(.max_width = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.border | take it out, and put bare_row(.border = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.radius | take it out, and put bare_row(.radius = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.gap | take it out, and put bare_row(.gap = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.visible | take it out, and put the whole call in an if: if (shown) { ... }
+BareTextStyle.hidden | take it out, and put the whole call in an if: if (!hidden) { ... }
+BareTextStyle.z_index | what comes later lies on top
+BareTextStyle.alpha | use .opacity, from 0 to 1
+BareTextStyle.transparency | .opacity is the opposite: 1 is solid, near 0 can hardly be seen
+BareTextStyle.on_click | it is no field, but an answer that the call gives back: if (bare_button(...).clicked) { ... }
+BareTextStyle.onClick | it is no field, but an answer that the call gives back: if (bare_button(...).clicked) { ... }
+BareTextStyle.clicked | it is no field, but an answer that the call gives back: if (bare_button(...).clicked) { ... }
+BareTextStyle.text | what comes first in the call has no name: bare_text(str, ...)
+BareTextStyle.str | -
+BareTextStyle.format | -
+BareTextStyle.key | use .id = BARE_IDI("row", i)
+BareTextStyle.selectable | -
+BareTextStyle.shadow_color | -
+BareTextStyle.ellipsize | use .ellipsis = true, with .nowrap = true or .max_lines
+BareTextStyle.truncate | use .ellipsis = true, with .nowrap = true or .max_lines
+BareTextStyle.grow | take it out, and put bare_row(.grow = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.min_height | take it out, and put bare_row(.min_height = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.justify | take it out, and put bare_row(.justify = ...) { } around this bare_text. Nothing else changes
+BareTextStyle.hover | take it out, and put bare_row(.hover = ...) { } around this bare_text. Nothing else changes
+BareInput.hint | use .placeholder
+BareInput.placeholder_text | use .placeholder
+BareInput.placeholderText | use .placeholder
+BareInput.is_password | use .password
+BareInput.secret | use .password
+BareInput.multi_line | use .multiline
+BareInput.rows | use .lines
+BareInput.readonly | use .read_only
+BareInput.readOnly | use .read_only
+BareInput.editable | .read_only is the opposite
+BareInput.enabled | .disabled is the opposite
+BareInput.font_size | use .size
+BareInput.text_color | use .color
+BareInput.background | that is its box: .style = &(BareBox){ .style = &bare_theme()->input, .color = ... }
+BareInput.bg | that is its box: .style = &(BareBox){ .style = &bare_theme()->input, .color = ... }
+BareInput.border | that is its box: .style = &(BareBox){ .style = &bare_theme()->input, .border = ... }
+BareInput.radius | that is its box: .style = &(BareBox){ .style = &bare_theme()->input, .radius = ... }
+BareInput.padding | that is its box: .style = &(BareBox){ .style = &bare_theme()->input, .padding = ... }
+BareInput.max_length | what comes first in the call has no name: bare_input(buf, cap, ...)
+BareInput.maxLength | what comes first in the call has no name: bare_input(buf, cap, ...)
+BareInput.value | what comes first in the call has no name: bare_input(buf, cap, ...)
+BareInput.text | what comes first in the call has no name: bare_input(buf, cap, ...)
+BareInput.buffer | what comes first in the call has no name: bare_input(buf, cap, ...)
+BareInput.on_change | it is no field, but an answer that the call gives back: if (bare_input(...).changed) { ... }
+BareInput.onChange | it is no field, but an answer that the call gives back: if (bare_input(...).changed) { ... }
+BareInput.on_submit | it is no field, but an answer that the call gives back: if (bare_input(...).submitted) { ... }
+BareInput.onSubmit | it is no field, but an answer that the call gives back: if (bare_input(...).submitted) { ... }
+BareInput.submitted | it is no field, but an answer that the call gives back: if (bare_input(...).submitted) { ... }
+BareInput.changed | it is no field, but an answer that the call gives back: if (bare_input(...).changed) { ... }
+BareInput.focused | it is no field, but an answer that the call gives back: if (bare_input(...).focused) { ... }
+BareInput.clicked | it is no field, but an answer that the call gives back: if (bare_input(...).clicked) { ... }
+BareInput.callback | it is no field, but an answer that the call gives back: if (bare_input(...).changed) { ... }
+BareInput.key | use .id = BARE_IDI("row", i)
+BareInput.autofocus | -
+BareInput.type | -
+BareInput.align | -
+BareInput.text_align | -
+BareInput.weight | -
+BareInput.bold | -
+BareInput.caret_color | use .caret
+BareInput.wrap | -
+BareInput.label_text | -
+BareInput.max_width | that is its box: .style = &(BareBox){ .style = &bare_theme()->input, .max_width = ... }
+BareInput.gap | -
+BareInput.onEnter | -
+BareState.click | use .clicked
+BareState.is_clicked | use .clicked
+BareState.isClicked | use .clicked
+BareState.released | .clicked comes when it is let go
+BareState.press | .clicked is true once, and .pressed as long as it is held
+BareState.hover | use .hovered
+BareState.is_hovered | use .hovered
+BareState.focus | use .focused
+BareState.active | -
+BareState.value | -
+BareState.text | -
+BareState.change | use .changed
+BareState.double_click | use .double_clicked
+BareState.right_click | use .right_clicked
+BareState.width | -
+BareState.toggled | -
+BareState.down | .clicked is true once, and .pressed as long as it is held
+BareState.up | .clicked comes when it is let go
+BareVec2.width | use .x
+BareVec2.height | use .y
+BareVec2.w | use .x
+BareVec2.h | use .y
+BareVec2.z | -
+BareVec2.left | -
+BareRect.width | use .w
+BareRect.height | use .h
+BareRect.left | use .x
+BareRect.top | use .y
+BareRect.right | -
+BareRect.bottom | -
+BareColor.red | use .r
+BareColor.green | use .g
+BareColor.blue | use .b
+BareColor.alpha | use .a
+BareTheme.primary_color | use .accent
+BareTheme.foreground | use .text
+BareTheme.text_color | use .text
+BareTheme.subtitle | The closest: .title
+BareTheme.headline | -
+BareTheme.body_text | use .body
+BareTheme.label | -
+BareTheme.small | -
+BareTheme.h1 | -
+BareTheme.mono | -
+BareTheme.button_primary | use .primary
+BareTheme.secondary | -
+BareTheme.accent_color | use .accent
+BareTheme.colors | -
+BareTheme.font | -
+BareTheme.muted_text | use .muted
+BareTheme.surface2 | The closest: .surface
+BareTheme.bg | use .background
+BareTheme.caption_text | use .caption
+BareLook.background | use .color
+BareLook.text_colour | use .text_color
+BareLook.elevation | use .shadow, as in .shadow = BARE_SHADOW_SOFT
+BareLook.alpha | use .opacity, from 0 to 1
+BareLook.width | -
+BareLook.border | The closest: .border_color
+BareLook.bg | use .color
+BareLook.cursor | -
+BareBox.isDisabled | use .disabled
+bare_textv | The closest: bare_text(str, ...); bare_text_width(const char *str, const BareTextStyle *style); bare_text_pixels(const char *text, BareFont font, float size, int *width, int *height, int *x, int *y, float *advance)
+bare_sliders | The closest: bare_slider(float *value, lo, hi, ...)
+bare_window_minimised | silent
+bare_begin_list | use bare_column(.height = 200, .scroll = BARE_SCROLL_Y) { ... }, whose } is the end
+bare_buttons | The closest: bare_button(label, ...)
+bare_texf | silent
+BARE_CENTR | The closest: BARE_CENTER
+BARE_GRWO | silent
+BARE_NOT_ALLOWED | The closest: BARE_CURSOR_NOT_ALLOWED
+bare_mouse_hover | ask what a call gives back, as in if (bare_button(...).hovered) { ... }
+bare_doc_txt | use bare_doc_text(BareDoc *doc, int *len)
+bare_is_open | the loop is while (bare_frame()) { ... }
+BARE_SPACE_EVEN | The closest: BARE_SPACE_EVENLY; BARE_SPACE_BETWEEN; BARE_SPACE_AROUND
+BARE_KEY_ZERO | use BARE_KEY_0
+BARE_KEY_ONE | use BARE_KEY_1
+BARE_KEY_TWO | use BARE_KEY_2
+BARE_KEY_THREE | use BARE_KEY_3
+BARE_KEY_FOUR | use BARE_KEY_4
+BARE_KEY_FIVE | use BARE_KEY_5
+BARE_KEY_SIX | use BARE_KEY_6
+BARE_KEY_SEVEN | use BARE_KEY_7
+BARE_KEY_EIGHT | use BARE_KEY_8
+BARE_KEY_NINE | use BARE_KEY_9
+BARE_KEY_BSLASH | use BARE_KEY_BACKSLASH
+BARE_SCROLL_XY | use BARE_SCROLL_BOTH
+BareTheme.danger | the theme has no such colour. Write BARE_RGB(220, 60, 60)
+BareTheme.error | the theme has no such colour. Write BARE_RGB(220, 60, 60)
+BareTheme.critical | the theme has no such colour. Write BARE_RGB(220, 60, 60)
+BareTheme.destructive | the theme has no such colour. Write BARE_RGB(220, 60, 60)
+BareTheme.red | the theme has no such colour. Write BARE_RGB(220, 60, 60)
+BareTheme.error_color | the theme has no such colour. Write BARE_RGB(220, 60, 60)
+BareTheme.danger_color | the theme has no such colour. Write BARE_RGB(220, 60, 60)
+BareTheme.alert | the theme has no such colour. Write BARE_RGB(220, 60, 60)
+BareTheme.warning | the theme has no such colour. Write BARE_RGB(240, 170, 40)
+BareTheme.warn | the theme has no such colour. Write BARE_RGB(240, 170, 40)
+BareTheme.caution | the theme has no such colour. Write BARE_RGB(240, 170, 40)
+BareTheme.yellow | the theme has no such colour. Write BARE_RGB(240, 170, 40)
+BareTheme.orange | the theme has no such colour. Write BARE_RGB(240, 170, 40)
+BareTheme.amber | the theme has no such colour. Write BARE_RGB(240, 170, 40)
+BareTheme.warning_color | the theme has no such colour. Write BARE_RGB(240, 170, 40)
+BareTheme.success | the theme has no such colour. Write BARE_RGB(60, 180, 90)
+BareTheme.ok | the theme has no such colour. Write BARE_RGB(60, 180, 90)
+BareTheme.green | the theme has no such colour. Write BARE_RGB(60, 180, 90)
+BareTheme.positive | the theme has no such colour. Write BARE_RGB(60, 180, 90)
+BareTheme.success_color | the theme has no such colour. Write BARE_RGB(60, 180, 90)
+BareTheme.info | the theme has no such colour. Write BARE_RGB(60, 130, 240)
+BareTheme.blue | the theme has no such colour. Write BARE_RGB(60, 130, 240)
+BareTheme.shadow | -
+BareTheme.link | -
+BareTextStyle.label | leave it out: a text is its own name. It belongs to the bare_input, bare_slider or bare_checkbox that the text describes
+BareTextStyle.aria_label | leave it out: a text is its own name. It belongs to the bare_input, bare_slider or bare_checkbox that the text describes
+BareTextStyle.placeholder | leave it out: it belongs to the bare_input that the text describes
+BareTextStyle.press | take it out, and put bare_row(.press = ...) { } around this bare_text. Nothing else changes

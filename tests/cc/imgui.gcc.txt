@@ -1,0 +1,9 @@
+imgui.c: In function 'main':
+imgui.c:6:13: error: 'ImGui' undeclared (first use in this function)
+    6 |         if (ImGui::Button("Save")) break;
+      |             ^~~~~
+imgui.c:6:13: note: each undeclared identifier is reported only once for each function it appears in
+imgui.c:6:18: error: expected ')' before '::' token
+    6 |         if (ImGui::Button("Save")) break;
+      |            ~     ^~
+      |                  )

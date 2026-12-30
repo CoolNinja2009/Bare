@@ -12,6 +12,7 @@
 #include "bare.h"
 #include "backend/headless/headless.h"
 #include "backend/media.h"
+#include "core/internal.h"
 #include <SDL3/SDL.h>
 #include <math.h>
 #include <stdlib.h>
@@ -85,6 +86,7 @@ static bool load_wav(const char *path, float **out, int *frames, int *channels, 
 }
 
 BareSound bare_sound_load(const char *path) {
+    bare__loading("bare_sound_load", path);
     if (!path || !*path) return 0;
     int slot = -1;
     for (int i = 0; i < MAX_SOUNDS && slot < 0; i++) if (!g_sounds[i].data) slot = i;

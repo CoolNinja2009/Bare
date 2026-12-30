@@ -34,6 +34,12 @@ void *bare__heap_alloc(const BareAllocator *a, size_t size);
 void *bare__heap_realloc(const BareAllocator *a, void *ptr, size_t size);
 void  bare__heap_free(const BareAllocator *a, void *ptr);
 
+/* ---- loading (handy.c) -------------------------------------------------- */
+
+/* Called first by the functions that load a file and give it back at once: bare_image_load, bare_font_load, bare_doc_load and
+ * bare_sound_load. The same file in every frame is a mistake, which only an app under `bare test` is told. */
+void bare__loading(const char *function, const char *path);
+
 /* ---- arena -------------------------------------------------------------- */
 
 typedef struct BareArenaBlock {
@@ -277,13 +283,14 @@ typedef struct BareElem {
     uint8_t     focus;              /* BARE__FOCUS_* */
     bool        disabled;           /* it or an ancestor is .disabled: no mouse, keys or focus */
     bool        a11y_password;      /* a password field: its text is never read out */
-    bool        field;              /* a bare_input, or a bare_editor's text: .label names it, not .a11y.label */
     bool        own;                /* a part Bare made (scrollbar, minimap, a field's text): its id isn't the app's */
+    bool        slider;             /* a bare_slider: the mouse moves it only when it is wider than its knob (sight.c) */
     int32_t     area;               /* bare_editor's frame: the element of its text, 0 = none */
     /* What a widget's state became after it was pushed, by this frame's input. Only a test reads it (inspect.c): a screen
      * reader's tree has what was pushed, and the rest with the next frame. */
     uint8_t     late;               /* BARE__LATE_*: which of these are set */
     bool        late_checked;
+    bool        no_label;           /* a bare_input without .label */
     float       late_now;
     const char *late_value;
     const char *whole;              /* an editor's text: all of it, where a screen reader gets a line (bare__inspect_whole) */
@@ -295,6 +302,10 @@ typedef struct BareElem {
     int         virt_count, virt_last;
     float       virt_stride;
 } BareElem;
+
+enum { BARE__WATCH_TAKEN = 1,      /* the focused element has it */
+       BARE__WATCH_DENIED = 2,     /* the app asked and got false */
+       BARE__WATCH_GIVEN = 4 };    /* the app asked and got true */
 
 enum { BARE__LATE_CHECKED = 1, BARE__LATE_NOW = 2, BARE__LATE_VALUE = 4 };
 
@@ -441,6 +452,16 @@ typedef struct BareChain { BareId ids[BARE__MAX_DEPTH + 1]; int count; } BareCha
 
 enum { BARE__PRESS_LEFT, BARE__PRESS_RIGHT, BARE__PRESS_MIDDLE, BARE__PRESS_COUNT };
 
+/* One file that was loaded inside a frame (handy.c). */
+#define BARE__LOADS 16
+typedef struct BareLoad {
+    uint64_t key;                   /* of the loading function and the path */
+    const BareContext *ctx;         /* whose frames are counted: each window has its own */
+    uint64_t frame;                 /* last seen in */
+    int      run;                   /* frames in a row */
+    bool     told;
+} BareLoad;
+
 /* What every window of the app shares: contexts made with bare_ctx_create_shared point at one of these, so an image,
  * a font or a shader made while one window is current works in all of them, and the ids that index the renderer's
  * tables never meet twice. Only one context at a time is between begin and end, so a frame's queue and its atlas
@@ -474,8 +495,17 @@ typedef struct BareShared {
     BareTheme     theme;            /* the current theme (style.c) */
     BareKeyBinding *binds; int bind_count, bind_cap;   /* NULL until first used: the defaults */
     bool          mac_keys;
+    BareLoad      loads[BARE__LOADS]; int load_count;   /* the latest first */
     struct BareIdNames *id_names;   /* inspect.c: the names behind the IDs, for a test to print. NULL: no test looks */
 } BareShared;
+
+/* One bare_every call (handy.c). */
+typedef struct BareEvery {
+    uint64_t key;
+    double   last;          /* the beat it was last true at, or when it started */
+    uint64_t frame_index;   /* last called: a frame without it starts it over */
+    bool     told;          /* its bad time was reported */
+} BareEvery;
 
 struct BareContext {
     BareAllocator alloc;
@@ -488,6 +518,10 @@ struct BareContext {
     int           overflow;         /* opens beyond MAX_DEPTH, ignored */
     BareMap       sites;            /* (parent, call site) -> times seen this frame */
     BareMap       ids;              /* id -> element index + 1, this frame */
+    BareEvery    *every;   int every_count, every_cap;
+    BareMap       every_at;         /* its key -> index + 1, made by the first bare_every of a frame, */
+    uint64_t      every_frame;      /* that of this frame_index + 1 */
+    int           every_free;       /* all timers before this one are in use */
 
     BareHit      *hits;    int hit_count, hit_cap;      /* last frame, for this frame's input */
     BareVec2      mouse;
@@ -500,7 +534,8 @@ struct BareContext {
     uint8_t       key_down[BARE_KEY_COUNT_], key_pressed[BARE_KEY_COUNT_];
     BareCursor    cursor;
     bool          mouse_moved;       /* since the last frame ended */
-    bool          acted;             /* a press, a release, a drag or the wheel reached an element since the last frame ended */
+    bool          acted;             /* a press, a release, a drag or the wheel reached an element since the last frame
+                                      * ended, or bare_every was true: one more frame */
     BareVec2      wheel;             /* bare_wheel: DOM deltas since the last frame ended */
     uint8_t       side_pressed;      /* bit 0 Back, bit 1 Forward: pressed since the last frame ended */
     BareVec2      press_pos;         /* where the left button last went down */
@@ -550,6 +585,7 @@ struct BareContext {
     double        time;
     uint64_t      frame_index;
     bool          in_frame;
+    const void   *thread;           /* &errno of the thread that began the last frame: each has its own (handy.c) */
     BareColor     clear;
     bool          clear_set;        /* the app chose a background; else the theme's */
     const void   *style_warned[8];  /* broken style chains already reported */
@@ -561,6 +597,12 @@ struct BareContext {
     BareId        focus_wish;        /* bare_focus of one that was disabled when it was last declared: it counts if it is enabled the next time */
     bool          focus_wish_late;   /* it was declared before the call: the wish is for the next frame */
     uint8_t       focus_kind;        /* BARE__FOCUS_* of the focused element, as last declared */
+    /* `bare test` sends a key and wants to know why the app didn't get it: BARE__WATCH_* of that key. 0: nobody watches. */
+    int           watch_key;
+    uint8_t       watch;
+    bool          app_waits;         /* bare_wake_in or bare_every asked for a frame, for `bare test`, which sets it back */
+    bool          saw_key_down;      /* bare_key_down said true; for `bare test`, which sets it back */
+    BareId        saw_submit;        /* the last bare_input that said .submitted; for `bare test`, which sets it back */
     uint8_t       focus_how;         /* 1 = mouse, 2 = keyboard (Tab), 3 = bare_focus */
     bool          focus_declared;    /* the focused element was declared this frame */
     BareKeyEv    *in;      int in_count, in_cap;       /* the keyboard queue */
@@ -653,6 +695,10 @@ BareState bare__state_of(BareContext *ctx, int index);
 bool bare__disabled_here(const BareContext *ctx);   /* the open container is disabled, by itself or an ancestor */
 BareElem *bare__open_elem(BareContext *ctx);        /* the open container; NULL: none, or nested too deep */
 void bare__dim_disabled(BareContext *ctx);          /* Bare's widgets, just opened: half opacity when disabled */
+/* bare_key_pressed / bare_key_down for Bare's own widgets: what they ask isn't what the app asked (BareContext.watch_key). */
+bool bare__key_pressed(const BareContext *ctx, BareKey key);
+bool bare__key_down(const BareContext *ctx, BareKey key);
+#define BARE__KNOB 18.0f                            /* bare_slider's */
 void bare__tree_begin(BareContext *ctx);
 void bare__tree_end(BareContext *ctx);
 

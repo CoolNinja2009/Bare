@@ -849,7 +849,7 @@ static void find_bar(View *w, BareId id) {
             }
         }
     }
-    if (bare_key_pressed(BARE_KEY_F3) && !bare__disabled_here(ctx)) find_step(w, shift ? -1 : 1);
+    if (bare__key_pressed(ctx, BARE_KEY_F3) && !bare__disabled_here(ctx)) find_step(w, shift ? -1 : 1);
 }
 
 /* ---- the minimap ------------------------------------------------------------------------------- */
@@ -1331,7 +1331,6 @@ BareState bare_editor_(BareDoc *doc, const BareEditor *in, const char *file, int
     int ai = bare__tree_push(ctx, &area, file, line);
     if (ai >= 0) {
         ctx->elems[ai].focus = off ? 0 : kind;
-        ctx->elems[ai].field = true;
         ctx->elems[oi].area = ai;
         if (ctx->shared->id_names) {   /* only in a test */
             int n;

@@ -190,6 +190,7 @@ void bare_doc_set_text(BareDoc *d, const char *text, int len) {
 }
 
 BareDoc *bare_doc_load(const char *path) {
+    bare__loading("bare_doc_load", path);
     FILE *fp = path ? fopen(path, "rb") : NULL;
     if (!fp) return NULL;
     long size = -1;

@@ -1,0 +1,7 @@
+theme.c
+theme.c(6): error C2039: 'warning': is not a member of 'BareTheme'
+../../include\bare.h(1376): note: see declaration of 'BareTheme'
+theme.c(7): error C2039: 'subtitle': is not a member of 'BareTheme'
+../../include\bare.h(1376): note: see declaration of 'BareTheme'
+theme.c(8): error C2039: 'warning': is not a member of 'BareTheme'
+../../include\bare.h(1376): note: see declaration of 'BareTheme'

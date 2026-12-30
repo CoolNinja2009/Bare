@@ -46,6 +46,7 @@ static const BareAllocator *stbi_alloc(void) {
 #endif
 
 BareImage bare_image_load(const char *path) {
+    bare__loading("bare_image_load", path);
     BareContext *ctx = bare_ctx_current();
     if (!ctx) { bare__mistake(NULL, "bare_image_load called before bare_window"); return 0; }
     int w = 0, h = 0, n = 0;

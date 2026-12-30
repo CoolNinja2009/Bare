@@ -27,19 +27,45 @@ How to build UIs with Bare, for people who know HTML and CSS. Everything here wo
 
 ## 1. Your first app
 
-Make a folder with two files next to your copy of Bare:
+Copy the folder [`starter/`](../starter) of Bare to where your app should live. It is a whole small app:
 
-```cmake
-# CMakeLists.txt
-cmake_minimum_required(VERSION 3.24)
-project(MyApp C)
-add_subdirectory(../Bare bare)          # path to Bare
-add_executable(myapp main.c)
-target_link_libraries(myapp PRIVATE bare)
+- `CMakeLists.txt`: how it is built;
+- `main.c`: a window with a counter and two buttons;
+- `app.test`: a test that clicks them.
+
+Then, in that folder, build it, test it and start it. `BARE_DIR` is your copy of Bare. It is needed only the first time, and
+can be an environment variable too.
+
+Windows, with MinGW and Ninja (with Visual Studio leave out `-G Ninja`):
+
+```powershell
+cmake -S . -B build -G Ninja -DBARE_DIR=C:/path/to/Bare
+cmake --build build
+.\build\bin\bare.exe test build\bin\myapp app.test
+.\build\bin\myapp.exe
 ```
 
+Linux and macOS:
+
+```bash
+cmake -S . -B build -DBARE_DIR=/path/to/Bare
+cmake --build build --parallel 8
+./build/bin/bare test build/bin/myapp app.test
+./build/bin/myapp
+```
+
+The first configure downloads SDL3 (about 2 minutes), and the first build compiles it. After that only your own files are built.
+On Linux, SDL3 needs the headers of X11 or Wayland: [the list for Ubuntu](../.github/workflows/examples.yml). For the build you
+give to others add `-DCMAKE_BUILD_TYPE=Release` to the first line, or with Visual Studio `--config Release` to the second.
+
+`bare test` runs the app without a window, so nothing appears on the screen: [TESTING.md](TESTING.md) says how to write such a test.
+Your app is one program, with no DLLs next to it.
+
+If an AI agent writes the app, give it [the guide for agents](../agents%20please%20read%20this%20file%20and%20do%20what%20it%20tells.md) to read: one page with the rules, whole programs and their tests.
+
+This is the smallest app. Change `main.c` to it if you like:
+
 ```c
-/* main.c */
 #include "bare.h"
 
 int main(void) {
@@ -51,15 +77,20 @@ int main(void) {
 }
 ```
 
-Build and run (MinGW shown; with Visual Studio leave out `-G Ninja` and run `build\Debug\myapp.exe`):
+**Your own CMakeLists.txt.** `bare_add_app(myapp main.c other.c)` makes the app and links Bare. It also stops the build where
+the compiler sees a mistake that would only look wrong on the screen, such as `.color = 0xFF0000` in place of
+`BARE_HEX(0xFF0000)`, `.padding = {8, 16}` in place of `.pad = {8, 16, 8, 16}`, or `%d` for a `float` in `bare_fmt`. (Visual
+Studio only warns about the colour, and doesn't check the formats of `bare_fmt` and `bare_textf`.)
+The plain CMake way does the same without those checks:
 
-```powershell
-cmake -S . -B build -G Ninja
-cmake --build build
-.\build\myapp.exe
+```cmake
+cmake_minimum_required(VERSION 3.24)
+project(MyApp C)
+set(CMAKE_C_STANDARD 11)
+add_subdirectory(../Bare bare)          # path to Bare
+add_executable(myapp main.c)
+target_link_libraries(myapp PRIVATE bare)
 ```
-
-The first configure downloads SDL3 (about 2 minutes). Your app is one .exe with no DLLs next to it.
 
 ## 2. How Bare thinks
 
@@ -234,7 +265,11 @@ There's no `margin` yet *(coming in M10)*: use the parent's `.gap` and `.padding
 bare_text("Hello");                                          /* 16 px, Inter, white */
 bare_text("Big and blue", .size = 32, .color = BARE_RGB(90, 140, 255));
 bare_textf("Clicked %d times", clicks);                      /* printf-style */
+bare_text(bare_fmt("Total: %d", n), .size = 20);             /* printf-style, with options */
 ```
+
+`bare_fmt` makes a string for any call that takes one (a button's label too). There is no buffer to declare or free:
+it lasts until the next frame begins.
 
 Text is an element like a box. It's as wide as its longest line, but no wider than its parent lets it be: then it
 wraps, at spaces and after hyphens (a word longer than the line breaks where it must). In a row it shrinks down to
@@ -504,6 +539,18 @@ if (bare_key_down(BARE_KEY_SHORTCUT) && bare_key_pressed(BARE_KEY_S)) save();
 
 `bare_mouse()` is the mouse position.
 
+**Clocks and timers.** An idle app draws no frames, so a clock of your own would stand still. `bare_every(seconds)`
+is true once per period and wakes the app for it:
+
+```c
+bare_text(bare_fmt("%d s", seconds), .size = 32);
+if (running && bare_every(1)) seconds++;
+```
+
+One more frame follows a true one, so text declared before the call shows the new value at once. A frame without the
+call starts it over (here: pausing), and after a long sleep it is true once, not once for each period missed. In a
+loop, give each row a container with `.id = BARE_IDI(...)`, so that each has its own timer.
+
 ### Text fields and keyboard focus
 
 `bare_input` edits a `char` buffer you own, in place (UTF-8, always NUL-terminated, never past its size):
@@ -605,21 +652,37 @@ One call each, themed, focusable (Tab, then Space or Enter):
 ```c
 if (bare_button("Save", .style = &bare_theme()->primary).clicked) save();
 bare_checkbox("Wrap lines", &wrap);                          /* true when toggled */
-bare_slider(&volume, 0, 100, .width = 240);                  /* drag it, or the arrow keys */
+bare_slider(&volume, 0, 100, .label = "Volume");             /* drag it, or the arrow keys */
 for (int i = 0; i < n; i++)
     if (bare_list_item(names[i], i == sel, .id = BARE_IDI("item", i)).clicked) sel = i;
 ```
 
-They take any box option (`.width`, `.style`, `.hover`...), and they're built only from the elements above, so
+The value of a slider is a `float` or an `int`. With an `int` it moves in whole numbers, at least 1 for each key press. (That needs a
+compiler in C11 mode: with Visual Studio, `/std:c11`. Without it, a slider takes a `float`.)
+
+All of them take any box option (`.width`, `.style`, `.hover`...), and they're built only from the elements above, so
 copying one into your app to change it is fine. `examples/widgets.c` has them all.
 
 ### Screen readers
 
 Narrator and other screen readers see a Bare window through Windows UI Automation. Bare's widgets describe
-themselves; a control you build from boxes says what it is with `.a11y`:
+themselves; a slider, which shows no text, needs a `.label`. So does a control you build from boxes, when the text in
+it isn't its name:
 
 ```c
-if (bare_row(.id = BARE_ID("back"), .a11y = { .role = BARE_ROLE_BUTTON, .label = "Back" }) { icon(); }
+bare_row(.label = "Back", .hover = { .scale = 1.1f }) {
+    icon();
+    if (bare_this().clicked) back();
+}
+```
+
+With a `.label` and no role, a box that reacts to the mouse (a hover or press look, a cursor, `.focusable`) is a button, and any
+other a group. `.label` goes on the control itself, not on something inside it: what has a name of its own is left out of the name
+of the control around it. The name is the one that tests use too ([TESTING.md](TESTING.md)). `.a11y` says more, and wins where both say
+something:
+
+```c
+bare_row(.id = BARE_ID("back"), .a11y = { .role = BARE_ROLE_BUTTON, .label = "Back" }) { icon(); }
 bare_row(.id = BARE_IDI("row", i), .a11y = { .role = BARE_ROLE_LIST_ITEM, .label = name, .value = "Folder",
                                             .selected = sel, .focused = i == current, .index = i + 1, .count = n }) { ... }
 bare_announce("Copied 3 items", false);   /* read out without moving focus */
@@ -629,7 +692,7 @@ With no `.label` a control is named by the text inside it (icon-font glyphs are 
 control is read as text of its own. A screen reader pressing a control is a click on it in the next frame
 (`BareState.clicked`, `.double_clicked` for opening a list item), typing into a `bare_input` changes its text, and
 `.focused` tells it where your own keyboard focus is (a list's current row). Nothing is built until a screen reader
-asks. `.a11y` is never taken from a `.style`.
+asks. `.a11y` and `.label` are never taken from a `.style`.
 
 A table is a `BARE_ROLE_TABLE` of `BARE_ROLE_ROW`s whose columns are `BARE_ROLE_CELL`s, with a `BARE_ROLE_HEADER`
 of `BARE_ROLE_HEADER_ITEM`s just before it (`.status = "Sorted ascending"` on the sorted one). A long list or table
@@ -1382,7 +1445,7 @@ window only: there a second `bare_window_new` logs and returns 0. On Linux the s
   picks which frame (default 2).
 
   ```powershell
-  $env:BARE_CAPTURE = "C:\temp\shot.bmp"; .\build\myapp.exe; Remove-Item Env:BARE_CAPTURE
+  $env:BARE_CAPTURE = "C:\temp\shot.bmp"; .\build\bin\myapp.exe; Remove-Item Env:BARE_CAPTURE
   ```
 
 - **Record a video:** set `BARE_RECORD` to an .mp4 path and the app records itself and quits: H.264, every frame,

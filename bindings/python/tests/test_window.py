@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import weakref
 from pathlib import Path
@@ -71,6 +72,22 @@ class Values(unittest.TestCase):
         del t, base
         gc.collect()
         self.assertIsNotNone(gone())        # C still has its address
+
+    def test_every_belongs_to_the_windows_thread(self):
+        from bare import _call
+        told = []
+
+        def other():
+            try:
+                bare.every(1)
+            except RuntimeError as e:
+                told.append(str(e))
+        _call.begin()
+        thread = threading.Thread(target=other)
+        thread.start()
+        thread.join()
+        _call.end()
+        self.assertRegex(" ".join(told), "another thread")
 
     def test_quit_does_not_free_twice(self):
         from bare import _call

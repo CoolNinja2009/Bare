@@ -1,0 +1,7 @@
+raylib.c: In function 'main':
+raylib.c:6:9: error: implicit declaration of function 'BeginDrawing' [-Wimplicit-function-declaration]
+    6 |         BeginDrawing();
+      |         ^~~~~~~~~~~~
+raylib.c:7:9: error: implicit declaration of function 'DrawText' [-Wimplicit-function-declaration]
+    7 |         DrawText("Hi", 10, 10, 20, BARE_WHITE);
+      |         ^~~~~~~~

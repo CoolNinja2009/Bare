@@ -33,8 +33,9 @@ static BareId make_id(BareContext *ctx, int index, uint64_t parent_id) {
         int node = first->node;
         if (node >= 0 && !ctx->store.nodes[node].dup_warned) {
             ctx->store.nodes[node].dup_warned = true;
-            bare__mistake(ctx, "duplicate element id at %s:%d (first used at %s:%d); give list items BARE_IDI(name, i)",
-                      e->file, e->line, first->file, first->line);
+            bare__mistake(ctx, "duplicate element id at %s:%d (first used at %s:%d); give list items an id of their own, BARE_IDI(name, item.id), "
+                               "and call one element only once in a frame: keep what it returns in a variable",
+                          e->file, e->line, first->file, first->line);
         }
         /* Keep going with a derived, unique id so state doesn't get shared. */
         for (uint64_t salt = 1;; salt++) {
@@ -84,6 +85,11 @@ int bare__tree_push(BareContext *ctx, const BareBox *in, const char *file, int l
     BareElem *e = &ctx->elems[index];
     memset(e, 0, sizeof *e);
     bare__style_box(ctx, in, &e->box, file, line);   /* its style chain under it */
+    if (e->box.label) {   /* .label = "Back" says all of .a11y that most elements need; what .a11y has itself stays */
+        if (!e->box.a11y.label) e->box.a11y.label = e->box.label;
+        if (!e->box.a11y.role) e->box.a11y.role = bare__reacts(e) ? BARE_ROLE_BUTTON : BARE_ROLE_GROUP;
+        e->box.label = NULL;   /* the app's string, which may be gone when the frame ends: a11y.label is the one that is kept */
+    }
     if (e->box.a11y.role) {
         if (ctx->a11y_listening || ctx->shared->id_names) bare__a11y_keep(ctx, &e->box.a11y);
         else ctx->names_kept = false;   /* also when it's switched off in the middle of a frame */

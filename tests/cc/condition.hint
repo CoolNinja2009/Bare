@@ -1,0 +1,2 @@
+hint     condition.c:8: bare_button(...) gives back a BareState: add .clicked, as in bare_button(...).clicked
+hint     condition.c:9: bare_input(...) gives back a BareState: add .changed or .submitted, as in bare_input(...).submitted

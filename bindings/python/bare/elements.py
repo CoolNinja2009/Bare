@@ -11,8 +11,8 @@ from ._raw import BareState as State, lib
 if TYPE_CHECKING:
     from typing_extensions import Unpack
 
-    from ._options import (A11yOptions, AnimOptions, BoxOptions, EdgesOptions, GlassOptions, LookOptions, ShadowOptions,
-                           TextStyleOptions)
+    from ._options import (A11yOptions, AnimOptions, BoxOptions, EdgesOptions, GlassOptions, LabelledBoxOptions, LookOptions,
+                           ShadowOptions, TextStyleOptions)
 
 __all__ = ["State", "rgb", "rgba", "hex", "percent", "ease", "spring", "id", "Box", "TextStyle", "Look", "Shadow", "Glass", "Anim",
            "Edges", "A11y", "box", "row", "column", "stack", "glass_stack", "glass_surface", "glass_layer", "this", "text",
@@ -94,7 +94,7 @@ def A11y(**o: Unpack[A11yOptions]) -> _raw.BareA11y:
 # ---- boxes and containers --------------------------------------------------------
 
 
-def box(**o: Unpack[BoxOptions]) -> State:
+def box(**o: Unpack[LabelledBoxOptions]) -> State:
     """A box without children."""
     file, line = site(1)
     return lib.bare_box_(byref(options(_raw.BareBox, o)), file, line)
@@ -122,33 +122,33 @@ def _container(direction, o, place):
     return Container(lib.bare_open_, options_, place)
 
 
-def row(**o: Unpack[BoxOptions]) -> Container:
+def row(**o: Unpack[LabelledBoxOptions]) -> Container:
     """with bare.row(gap=8): children from left to right"""
     return _container(_raw.ROW, o, site(1))
 
 
-def column(**o: Unpack[BoxOptions]) -> Container:
+def column(**o: Unpack[LabelledBoxOptions]) -> Container:
     """with bare.column(gap=8): children from top to bottom"""
     return _container(_raw.COLUMN, o, site(1))
 
 
-def stack(**o: Unpack[BoxOptions]) -> Container:
+def stack(**o: Unpack[LabelledBoxOptions]) -> Container:
     """with bare.stack(): children on top of each other"""
     return _container(_raw.STACK, o, site(1))
 
 
-def glass_stack(**o: Unpack[BoxOptions]) -> Container:
+def glass_stack(**o: Unpack[LabelledBoxOptions]) -> Container:
     """A stack for glass: first what is behind it, then the glass."""
     return _container(_raw.STACK, o, site(1))
 
 
-def glass_surface(preset: int, **o: Unpack[BoxOptions]) -> State:
+def glass_surface(preset: int, **o: Unpack[LabelledBoxOptions]) -> State:
     """A box of glass: bare.GLASS_CLEAR, GLASS_FROST, GLASS_LENS, GLASS_DOCK or GLASS_DROP."""
     file, line = site(1)
     return lib.bare_glass_surface_(preset, byref(options(_raw.BareBox, o)), file, line)
 
 
-def glass_layer(preset: int, **o: Unpack[BoxOptions]) -> Container:
+def glass_layer(preset: int, **o: Unpack[LabelledBoxOptions]) -> Container:
     """with bare.glass_layer(bare.GLASS_DOCK): glass with children"""
     return Container(lambda *args: lib.bare_glass_layer_(preset, *args), options(_raw.BareBox, o), site(1))
 

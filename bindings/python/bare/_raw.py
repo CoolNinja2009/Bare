@@ -471,6 +471,7 @@ BareBox._fields_ = [
     ("animate", BareAnim),
     ("animate_layout", BareAnim),
     ("a11y", BareA11y),
+    ("label", c_char_p),
 ]
 
 BareTextStyle._fields_ = [
@@ -1444,6 +1445,7 @@ FUNCTIONS = {
     "bare_denoise_": (c_uint32, (POINTER(BareDenoise), c_char_p, c_int,)),
     "bare_open_": (c_int, (POINTER(BareBox), c_char_p, c_int,)),
     "bare_close_": (c_int, ()),
+    "bare_every_": (c_bool, (c_float, c_char_p, c_int,)),
     "bare_text_": (BareState, (c_char_p, POINTER(BareTextStyle), c_char_p, c_int,)),
     "bare_paragraph_": (c_int, (POINTER(BareTextStyle), c_char_p, c_int,)),
     "bare_paragraph_end_": (c_int, ()),
@@ -1455,6 +1457,7 @@ FUNCTIONS = {
     "bare_button_": (BareState, (c_char_p, POINTER(BareBox), c_char_p, c_int,)),
     "bare_checkbox_": (c_bool, (c_char_p, POINTER(c_bool), POINTER(BareBox), c_char_p, c_int,)),
     "bare_slider_": (c_bool, (POINTER(c_float), c_float, c_float, POINTER(BareBox), c_char_p, c_int,)),
+    "bare_slider_int_": (c_bool, (POINTER(c_int), c_float, c_float, POINTER(BareBox), c_char_p, c_int,)),
     "bare_list_item_": (BareState, (c_char_p, c_bool, POINTER(BareBox), c_char_p, c_int,)),
 }
 
