@@ -1,4 +1,4 @@
-/* What is hard to click, or can't be. A word before the log file changes it: endless (it never stops drawing), quit (its button
+/* What is hard to click, or can't be. A word before the log file changes it: endless (it never stops drawing), late-wake_in or late-every (a timer that it starts late), quit (its button
  * ends the app), crash (its button does that). */
 #include "bare.h"
 #include "log.h"
@@ -29,6 +29,9 @@ int main(int argc, char **argv) {
     int dodges = 0, steps = 0;
     while (!quit && bare_frame()) {
         if (endless) bare_continuous(true), steps++;
+        /* asleep at first: it asks for a frame only when something else has brought one, 2 seconds in */
+        if (!strcmp(how, "late-wake_in") && bare_time() > 2) bare_wake_in(1);
+        if (!strcmp(how, "late-every") && bare_time() > 2) bare_every(1);
         bare_stack(.width = BARE_GROW, .height = BARE_GROW) {
             place(10, 10, "Under", (BareBox){ 0 });
             bare_box(.id = BARE_ID("sheet"), .position = BARE_ABSOLUTE, .x = 5, .y = 5, .width = 150, .height = 60,

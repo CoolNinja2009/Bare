@@ -13,6 +13,7 @@
 #define END_S  5.0          /* the app's time to end once the script is done */
 #define DESKTOP L"bare-test"   /* tests/test_unseen_win32.c, test_desktop_win32.c and apps/rude.c know this name */
 #define KEEP_S  300         /* how long the hidden desktop stays, from when it was made */
+#define HELD_S  2.0         /* a killed app goes within milliseconds, whatever its threads wait for, unless Windows itself holds one of them */
 #define KILLED 0x62617265u  /* the exit code of what we kill, to tell it from an app that ended at that very moment */
 
 /* ---- text ------------------------------------------------------------------- */
@@ -352,11 +353,16 @@ BareSpawnResult bare_spawn(const BareSpawn *s) {
     close(in), close(out), close(p.hThread);
     if (r.started) {
         watch(s, p.hProcess, &r);
+        double killed_at = bare__clock();
         kill_all(job);
         DWORD code = 0;
         bool gone = WaitForSingleObject(p.hProcess, 5000) == WAIT_OBJECT_0;
+        double held = bare__clock() - killed_at;
         GetExitCodeProcess(p.hProcess, &code);
         if (gone && code != KILLED) r.timed_out = false;   /* it ended by itself just before */
+        if (r.timed_out && held > HELD_S && !*r.note)
+            snprintf(r.note, sizeof r.note, "the app took %.1f s to go after it was killed, so Windows was holding it (a disk or a driver that didn't answer?), and it "
+                     "may not be the app's fault. Run it again", held);
         r.perhaps_abort = !r.timed_out && !r.interrupted && code == 3;
         r.crashed = !r.timed_out && !r.interrupted && is_crash(code, r.why, sizeof r.why) && code != 3;
         r.exit_code = (int)code;
@@ -365,6 +371,64 @@ BareSpawnResult bare_spawn(const BareSpawn *s) {
     if (desktop) CloseDesktop(desktop);
     free(path);
     return r;
+}
+
+/* ---- the same command, once more (bare cc) ------------------------------------ */
+
+/* Where argument number `n` starts in this process' own command line, by the rules of CommandLineToArgvW. Passed on from there, every
+ * quote and backslash stays as it was. */
+static wchar_t *raw_argument(int n) {
+    wchar_t *p = GetCommandLineW();
+    bool quoted = false;
+    for (; *p && (quoted || (*p != L' ' && *p != L'\t')); p++) if (*p == L'"') quoted = !quoted;   /* the program: no escapes */
+    for (;; n--) {
+        while (*p == L' ' || *p == L'\t') p++;
+        if (n <= 1 || !*p) return p;
+        size_t slashes = 0;
+        for (quoted = false; *p && (quoted || (*p != L' ' && *p != L'\t')); p++) {
+            if (*p == L'"' && slashes % 2 == 0) {
+                if (quoted && p[1] == L'"') p++;   /* "" within quotes is a quote */
+                else quoted = !quoted;
+            }
+            slashes = *p == L'\\' ? slashes + 1 : 0;
+        }
+    }
+}
+
+static volatile LONG interrupted;
+
+/* The console tells both programs. This one waits for the other, and both are gone soon. */
+static BOOL WINAPI on_interrupt(DWORD kind) {
+    InterlockedExchange(&interrupted, 1);
+    return kind == CTRL_C_EVENT || kind == CTRL_BREAK_EVENT;
+}
+
+int bare_run_rest(int from, char *const *argv, const char *output, bool *stopped) {
+    STARTUPINFOW si = { .cb = sizeof si, .dwFlags = STARTF_USESTDHANDLES };
+    PROCESS_INFORMATION p = { 0 };
+    DWORD code = 127;
+    wchar_t *path = output ? wide(output) : NULL, *line = _wcsdup(raw_argument(from));
+    HANDLE in = output ? open_inherited(L"NUL", GENERIC_READ, OPEN_EXISTING) : NULL;
+    HANDLE out = output ? open_inherited(path, GENERIC_WRITE, CREATE_ALWAYS) : NULL;
+    si.hStdInput = output ? in : GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = output ? out : GetStdHandle(STD_OUTPUT_HANDLE);
+    si.hStdError = output ? out : GetStdHandle(STD_ERROR_HANDLE);
+    HANDLE all[] = { si.hStdInput, si.hStdOutput, si.hStdError };
+    for (int i = 0; i < 3; i++) if (all[i]) SetHandleInformation(all[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    SetConsoleCtrlHandler(on_interrupt, TRUE);
+    if (line && (!output || (in && out)) && CreateProcessW(NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &si, &p)) {
+        WaitForSingleObject(p.hProcess, INFINITE);
+        GetExitCodeProcess(p.hProcess, &code);
+    } else if (!output) {
+        char why[400];
+        explain(why, sizeof why, "", GetLastError());
+        fprintf(stderr, "bare: can't start %s: %s\n", argv[from], why);
+    }
+    SetConsoleCtrlHandler(on_interrupt, FALSE);
+    *stopped = interrupted || code == 0xC000013A;   /* STATUS_CONTROL_C_EXIT */
+    close(p.hThread), close(p.hProcess), close(in), close(out);
+    free(path), free(line);
+    return (int)code;
 }
 
 /* ---- files ------------------------------------------------------------------ */

@@ -10,6 +10,7 @@ on:
       - "include/**"
       - "shaders/**"
       - "examples/**"
+      - "starter/**"
       - "cmake/**"
       - "assets/**"
       - "tests/**"

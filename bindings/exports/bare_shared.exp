@@ -61,10 +61,12 @@ _bare_editor_center
 _bare_editor_focused
 _bare_editor_hover
 _bare_editor_open
+_bare_every_
 _bare_file_chosen
 _bare_file_dialog
 _bare_file_dropped
 _bare_files_over
+_bare_fmt
 _bare_focus
 _bare_focused
 _bare_font_add_face
@@ -121,6 +123,7 @@ _bare_set_theme
 _bare_shader
 _bare_shader_free
 _bare_slider_
+_bare_slider_int_
 _bare_sound
 _bare_sound_free
 _bare_sound_length

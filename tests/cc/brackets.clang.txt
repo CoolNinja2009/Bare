@@ -1,0 +1,3 @@
+brackets.c:7:9: error: expected expression
+brackets.c:8:9: error: expected expression
+brackets.c:9:9: error: expected expression

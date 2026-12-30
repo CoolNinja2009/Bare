@@ -1,0 +1,5 @@
+other_kind.c
+other_kind.c(6): error C2039: 'padding': is not a member of 'BareTextStyle'
+../../include\bare.h(927): note: see declaration of 'BareTextStyle'
+other_kind.c(7): error C2039: 'weight': is not a member of 'BareBox'
+../../include\bare.h(861): note: see declaration of 'BareBox'

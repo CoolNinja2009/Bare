@@ -193,9 +193,7 @@ BareVec2 bare_wheel(void) {
 
 /* While a field has focus, keys that type don't count as held for the app
  * (WASD doesn't walk while you write). */
-bool bare_key_down(BareKey key) {
-    BareContext *ctx = bare_ctx_current();
-    if (!ctx) return false;
+bool bare__key_down(const BareContext *ctx, BareKey key) {
     if (key == BARE_KEY_SHORTCUT) return ctx->key_down[ctx->shared->mac_keys ? BARE_KEY_SUPER : BARE_KEY_CTRL];
     if (key <= BARE_KEY_NONE || key >= BARE_KEY_COUNT_ || !ctx->key_down[key]) return false;
     if (ctx->focus_id && (ctx->focus_kind & BARE__FOCUS_FIELD) && bare__edit_types(ctx, key, bare__mods(ctx)))
@@ -203,7 +201,24 @@ bool bare_key_down(BareKey key) {
     return true;
 }
 
+bool bare__key_pressed(const BareContext *ctx, BareKey key) {
+    return key > BARE_KEY_NONE && key < BARE_KEY_COUNT_ && ctx->key_pressed[key];
+}
+
+/* What the app asked about the key a test watches. */
+static bool asked(BareContext *ctx, BareKey key, bool got) {
+    if (ctx->watch_key && ctx->watch_key == (int)key) ctx->watch |= got ? BARE__WATCH_GIVEN : BARE__WATCH_DENIED;
+    return got;
+}
+
+bool bare_key_down(BareKey key) {
+    BareContext *ctx = bare_ctx_current();
+    bool down = ctx && asked(ctx, key, bare__key_down(ctx, key));
+    if (down) ctx->saw_key_down = true;
+    return down;
+}
+
 bool bare_key_pressed(BareKey key) {
     BareContext *ctx = bare_ctx_current();
-    return ctx && key > BARE_KEY_NONE && key < BARE_KEY_COUNT_ && ctx->key_pressed[key];
+    return ctx && asked(ctx, key, bare__key_pressed(ctx, key));
 }

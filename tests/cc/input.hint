@@ -1,0 +1,3 @@
+hint     input.c:7: BareInput has no "focused": it is no field, but an answer that the call gives back: if (bare_input(...).focused) { ... } It has: id style text_style width height lines placeholder label help multiline password tabs keep_tab read_only disabled size font color caret selection
+hint     input.c:8: BareInput has no "hint": use .placeholder
+hint     input.c:9: BareState has no "click": use .clicked. It has: clicked hovered pressed double_clicked right_clicked right_pressed middle_clicked focused changed submitted rect scroll id

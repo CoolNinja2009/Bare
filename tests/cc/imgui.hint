@@ -1,0 +1,1 @@
+hint     imgui.c:6: ImGui::Button isn't in Bare: use if (bare_button(...).clicked) { ... }

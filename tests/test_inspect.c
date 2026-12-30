@@ -98,7 +98,7 @@ TEST(prints_like_the_spec) {
     BareSeenList l = bare__inspect(ctx, false);
     CHECK(says(&l, only(&l, target(BARE_ROLE_CHECKBOX, NULL, NULL)), "checkbox \"Night mode\" checked [296,143 118x21]"));
     CHECK(says(&l, only(&l, target(BARE_ROLE_SLIDER, NULL, NULL)),
-               "slider \"\" #volume 40 (0..100) [382,217 240x24]   ! no name: give it .a11y.label"));
+               "slider \"\" #volume 40 (0..100) [382,217 240x24]   ! no name: give it .label"));
     CHECK(says(&l, only(&l, target(0, NULL, "card")),
                "box #card \"Open the card\" clickable? [500,300 200x50]   ! no role"));
     BareTarget room = target(0, NULL, "room");
@@ -134,7 +134,7 @@ TEST(prints_states_and_numbers) {
     CHECK(says(&l, 3, "slider \"Big\" 1234567 (0..2000000) [0,60 100x20]"));
     CHECK(says(&l, 4, "progress \"Copy\" 3 (0..8) value \"3 of 8 files\" [0,80 100x20]"));
     CHECK(says(&l, 5, "list [0,100 100x20]"));
-    CHECK(says(&l, 6, "button \"\" [0,120 100x20]   ! no name: give it .a11y.label"));
+    CHECK(says(&l, 6, "button \"\" [0,120 100x20]   ! no name: give it .label"));
     stop();
 }
 
@@ -818,7 +818,7 @@ TEST(switching_off_in_a_frame) {
     }
 }
 
-/* The advice has to compile: bare_input and bare_editor have .label, and no .a11y. An app's own box can have the role too. */
+/* The advice has to compile, and to work: bare_input, bare_editor and every box have .label. */
 TEST(the_missing_name_advice_fits) {
     start(true);
     static char buf[8];
@@ -833,8 +833,18 @@ TEST(the_missing_name_advice_fits) {
     static const char *const ids[] = { "field", "off", "code", "own" };
     for (int i = 0; i < 4; i++) {
         const char *line = line_of(&l, only(&l, target(BARE_ROLE_EDIT, "", ids[i])));
-        CHECK(strstr(line, i < 3 ? "   ! no name: give it .label" : "   ! no name: give it .a11y.label"));
+        CHECK(strstr(line, "   ! no name: give it .label"));
     }
+    int v = 40;
+    begin();
+    bare_input(buf, sizeof buf, .id = BARE_ID("field"), .width = 100, .label = "N");
+    bare_editor(doc, .id = BARE_ID("code"), .width = 100, .height = 100, .label = "N");
+    bare_box(.id = BARE_ID("own"), .width = 100, .height = 20, .a11y = { .role = BARE_ROLE_EDIT }, .label = "N");
+    bare_slider(&v, 0, 100, .id = BARE_ID("v"), .label = "N");
+    end();
+    l = bare__inspect(ctx, false);
+    CHECK(l.count == 4);
+    for (int i = 0; i < l.count; i++) CHECK(!strcmp(l.at[i].name, "N") && !strstr(line_of(&l, i), "no name"));
     stop();
     bare_doc_free(doc);
 }

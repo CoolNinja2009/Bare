@@ -295,6 +295,7 @@ TEST(duplicate_ids_are_reported_once_and_made_unique) {
         CHECK(log_count == (frame == 0 ? 1 : 0));
     }
     CHECK(strstr(last_log, "duplicate element id") != NULL);
+    CHECK(strstr(last_log, "BARE_IDI(name, item.id)") != NULL);   /* the place in the list would do, until an item is deleted */
 }
 
 TEST(state_rect_is_last_frames_position) {

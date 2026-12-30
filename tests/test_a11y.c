@@ -585,6 +585,120 @@ TEST(a_disabled_field_ignores_a_selection) {
     }
 }
 
+/* ---- .label -------------------------------------------------------------------------- */
+
+static bool is(const BareA11yTree *t, int i, BareRole role, const char *name) {
+    return i >= 0 && t->nodes[i].role == role && name_of(t, i) && !strcmp(name_of(t, i), name);
+}
+
+TEST(label_names_a_slider) {
+    reset();
+    int v = 40;
+    float f = 40;
+    char name[16];
+    begin();
+    snprintf(name, sizeof name, "Volume");
+    bare_slider(&v, 0, 100, .id = BARE_ID("int"), .label = name);
+    bare_slider(&f, 0, 100, .id = BARE_ID("float"), .label = name);
+    snprintf(name, sizeof name, "gone");   /* copied as it was declared, like the names in .a11y */
+    const BareA11yTree *t = end();
+    CHECK(is(t, find(t, "int"), BARE_ROLE_SLIDER, "Volume") && t->nodes[find(t, "int")].now == 40);
+    CHECK(is(t, find(t, "float"), BARE_ROLE_SLIDER, "Volume"));
+}
+
+TEST(label_names_the_other_widgets) {      /* over the text they show */
+    reset();
+    bool on = false;
+    begin();
+    bare_button("x", .id = BARE_ID("button"), .label = "Close");
+    bare_checkbox("Wrap", &on, .id = BARE_ID("check"), .label = "Wrap lines");
+    bare_checkbox("Wrap", &on, .id = BARE_ID("check2"), .label = "A", .a11y.label = "B");
+    bare_list_item("1", false, .id = BARE_ID("item"), .label = "First");
+    const BareA11yTree *t = end();
+    CHECK(is(t, find(t, "button"), BARE_ROLE_BUTTON, "Close"));
+    CHECK(is(t, find(t, "check"), BARE_ROLE_CHECKBOX, "Wrap lines"));
+    CHECK(is(t, find(t, "check2"), BARE_ROLE_CHECKBOX, "B"));
+    CHECK(is(t, find(t, "item"), BARE_ROLE_LIST_ITEM, "First"));
+}
+
+TEST(label_makes_a_button_of_what_reacts) {
+    static const BareBox look = { .cursor = BARE_CURSOR_HAND };
+    reset();
+    int went = 0;
+    for (int frame = 0; frame < 2; frame++) {
+        begin();
+        if (bare_box(.id = BARE_ID("box"), .width = 9, .height = 9, .label = "Go", .focusable = true).clicked) went++;
+        bare_row(.id = BARE_ID("back"), .label = "Back", .hover = { .scale = 1.1f }) { bare_text("<", .size = 14); }
+        bare_row(.id = BARE_ID("styled"), .label = "Styled", .style = &look) {}
+        const BareA11yTree *t = end();
+        CHECK(is(t, find(t, "back"), BARE_ROLE_BUTTON, "Back"));
+        CHECK(t->nodes[find(t, "back")].first_child < 0);   /* its text isn't read a second time */
+        CHECK(is(t, find(t, "box"), BARE_ROLE_BUTTON, "Go"));
+        CHECK(is(t, find(t, "styled"), BARE_ROLE_BUTTON, "Styled"));
+        bare_ctx_a11y_act(ctx, bare_id("box"), BARE_A11Y_CLICK, NULL);
+    }
+    CHECK(went == 1);
+}
+
+TEST(label_makes_a_group_of_the_rest) {
+    reset();
+    begin();
+    bare_row(.id = BARE_ID("tools"), .label = "Tools") { bare_button("Cut", .id = BARE_ID("cut")); }
+    const BareA11yTree *t = end();
+    int tools = find(t, "tools"), cut = find(t, "cut");
+    CHECK(is(t, tools, BARE_ROLE_GROUP, "Tools"));
+    CHECK(is(t, cut, BARE_ROLE_BUTTON, "Cut") && t->nodes[cut].parent == tools);
+}
+
+TEST(a11y_wins_over_label) {
+    reset();
+    begin();
+    bare_box(.id = BARE_ID("link"), .label = "A", .a11y = { .role = BARE_ROLE_LINK, .label = "B" });
+    bare_box(.id = BARE_ID("role"), .label = "A", .a11y = { .role = BARE_ROLE_LINK });
+    const BareA11yTree *t = end();
+    CHECK(is(t, find(t, "link"), BARE_ROLE_LINK, "B"));
+    CHECK(is(t, find(t, "role"), BARE_ROLE_LINK, "A"));
+}
+
+TEST(a11y_label_alone_is_as_before) {
+    reset();
+    begin();
+    bare_box(.id = BARE_ID("still"), .a11y = { .label = "B" });
+    bare_box(.id = BARE_ID("reacts"), .cursor = BARE_CURSOR_HAND, .a11y.label = "B");
+    bare_box(.id = BARE_ID("role"), .a11y = { .role = BARE_ROLE_BUTTON, .label = "B" });
+    const BareA11yTree *t = end();
+    CHECK(find(t, "still") < 0 && find(t, "reacts") < 0);
+    CHECK(is(t, find(t, "role"), BARE_ROLE_BUTTON, "B"));
+}
+
+TEST(a_style_passes_no_label_on) {
+    static const BareBox look = { .radius = 4, .label = "Styled", .cursor = BARE_CURSOR_HAND };
+    reset();
+    begin();
+    bare_box(.style = &look, .id = BARE_ID("plain"));
+    bare_button("", .style = &look, .id = BARE_ID("button"));
+    const BareA11yTree *t = end();
+    CHECK(find(t, "plain") < 0);
+    CHECK(is(t, find(t, "button"), BARE_ROLE_BUTTON, ""));
+}
+
+/* The value it takes is a whole number, also in the tree of that very frame. */
+TEST(a_screen_reader_sets_an_int_slider) {
+    reset();
+    int v = 20;
+    bool moved = false;
+    static const double says[] = { 0, 69.6, 70.3, 500 };
+    static const int want[] = { 20, 70, 70, 100 };
+    for (int i = 0; i < 4; i++) {
+        if (i) bare_ctx_a11y_set_value(ctx, bare_id("v"), says[i]);
+        begin();
+        moved = bare_slider(&v, 0, 100, .id = BARE_ID("v"));
+        const BareA11yTree *t = end();
+        CHECK(v == want[i] && moved == (i == 1 || i == 3));
+        CHECK(t->nodes[find(t, "v")].now == (float)want[i]);
+    }
+}
+
 int main(void) {
     RUN(names_roles_and_structure);
     RUN(offscreen_rows_in_a_scrolled_list);
@@ -605,6 +719,14 @@ int main(void) {
     RUN(a_field_reports_its_caret);
     RUN(disabled_a11y);
     RUN(a_disabled_field_ignores_a_selection);
+    RUN(label_names_a_slider);
+    RUN(label_names_the_other_widgets);
+    RUN(label_makes_a_button_of_what_reacts);
+    RUN(label_makes_a_group_of_the_rest);
+    RUN(a11y_wins_over_label);
+    RUN(a11y_label_alone_is_as_before);
+    RUN(a_style_passes_no_label_on);
+    RUN(a_screen_reader_sets_an_int_slider);
     reset();
     return test_report();
 }

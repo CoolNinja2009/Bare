@@ -40,6 +40,7 @@ void         bare__headless_drive(BareHeadlessTurn turn, void *user);   /* NULL:
 void         bare__headless_advance(double seconds);     /* the virtual clock */
 double       bare__headless_clock(void);
 bool         bare__headless_rest(double real_seconds);   /* true: bare_wake came. It stays: the coming frame is its answer */
+int          bare__headless_wakes(void);                 /* how often bare_wake came, from any thread */
 void        *bare__headless_window(int i);               /* the open windows (BarePlatform.self), oldest first; NULL past the last */
 void         bare__headless_draw_next(void);             /* the next frame is drawn, not only its resources: each window's */
 const uint32_t *bare__headless_pixels(void *window, int *w, int *h);   /* BGRA of the last drawn frame, NULL if none */
@@ -85,6 +86,7 @@ void        *bare__window_main(void);                    /* bare_window's, NULL:
 int          bare__window_drops(void *platform_self);    /* dropped files that the app didn't ask for yet */
 BareContext *bare__window_ctx(void *platform_self);      /* bare.c; NULL: no such window */
 const char  *bare__window_title(void *platform_self);
+extern bool  bare__time_asked;                           /* bare_time or bare_dt was called since the driver cleared it. Of the main thread, as these calls are */
 float        bare__window_zoom(void *platform_self);     /* the platform's logical pixels in one of the app's */
 /* Something is being loaded. This ends when its wake is sent, not when a frame shows it, and that can be in the middle of a turn. So a
  * turn with wait < 0 asks these two first, then bare__headless_rest(0): only when all three say no is the app settled. */

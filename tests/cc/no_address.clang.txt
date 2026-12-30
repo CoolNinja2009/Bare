@@ -1,0 +1,24 @@
+no_address.c:6:37: error: initializing 'const struct BareTextStyle *' with an expression of incompatible type 'const BareTextStyle' (aka 'const struct BareTextStyle'); take the address with &
+    6 |         bare_text("Title", .style = bare_theme()->title);
+      |                                     ^~~~~~~~~~~~~~~~~~~
+      |                                     &
+../../include/bare.h:1001:66: note: expanded from macro 'bare_text'
+ 1001 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~
+no_address.c:7:38: error: initializing 'const struct BareBox *' with an expression of incompatible type 'const BareBox' (aka 'const struct BareBox'); take the address with &
+    7 |         bare_button("Save", .style = bare_theme()->primary);
+      |                                      ^~~~~~~~~~~~~~~~~~~~~
+      |                                      &
+../../include/bare.h:1412:93: note: expanded from macro 'bare_button'
+ 1412 | #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+      |                                                                                             ^~~~~~~~~~~
+../../include/bare.h:1820:60: note: expanded from macro 'BARE__AFTER1'
+ 1820 | #define BARE__AFTER1(...)            BARE__X(BARE__AFTER1_(__VA_ARGS__, ))
+      |                                                            ^~~~~~~~~~~
+../../include/bare.h:1821:38: note: expanded from macro 'BARE__AFTER1_'
+ 1821 | #define BARE__AFTER1_(a, ...)        __VA_ARGS__
+      |                                      ^~~~~~~~~~~
+../../include/bare.h:1813:38: note: expanded from macro 'BARE__X'
+ 1813 | #define BARE__X(x)                   x
+      |                                      ^
+2 errors generated.

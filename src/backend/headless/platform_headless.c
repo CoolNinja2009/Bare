@@ -40,6 +40,7 @@ static struct {
     bool   ready;                /* the lock is made; it never goes, as a thread can wake a closed app */
     Lock   lock;
     Cond   cond;
+    int    wakes;                /* under lock */
     bool   woken;                /* under lock: a wake that no frame has answered */
     BareHeadlessOptions options;
     BareHeadlessTurn turn;
@@ -107,8 +108,17 @@ static void wake(void *self) {
     (void)self;
     lock(&h.lock);
     h.woken = true;
+    h.wakes++;
     cond_all(&h.cond);
     unlock(&h.lock);
+}
+
+int bare__headless_wakes(void) {
+    get_ready();
+    lock(&h.lock);
+    int wakes = h.wakes;
+    unlock(&h.lock);
+    return wakes;
 }
 
 bool bare__headless_rest(double seconds) {

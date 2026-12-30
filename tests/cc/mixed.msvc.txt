@@ -1,0 +1,4 @@
+mixed.c
+mixed.c(7): error C4133: 'initializing': incompatible types - from 'const BareColor *' to 'const BareTextStyle *'
+mixed.c(8): error C4133: 'initializing': incompatible types - from 'const BareColor *' to 'const BareTextStyle *'
+mixed.c(10): error C4133: 'initializing': incompatible types - from 'const BareColor *' to 'const BareBox *'

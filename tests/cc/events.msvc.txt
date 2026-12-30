@@ -1,0 +1,5 @@
+events.c
+events.c(6): error C4013: 'bare_event_handler' undefined; assuming extern returning int
+events.c(8): error C2065: 'bare_button_clicked': undeclared identifier
+events.c(9): error C4013: 'bare_get_event' undefined; assuming extern returning int
+events.c(9): error C2065: 'BARE_EVENT_BUTTON_CLICKED': undeclared identifier

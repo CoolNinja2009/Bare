@@ -193,6 +193,7 @@ BareFont bare_font_from_memory(const void *data, int size) {
 }
 
 BareFont bare_font_load(const char *path) {
+    bare__loading("bare_font_load", path);
     BareContext *ctx = bare_ctx_current();
     if (!ctx) { bare__mistake(NULL, "bare_font_load called before bare_window"); return 0; }
     size_t size = 0;

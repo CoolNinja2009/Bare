@@ -270,7 +270,7 @@ static const char *a_number(const char *s, const char *end, bool whole) {
     return s > from ? s : NULL;
 }
 
-/* As print in target.c writes them. */
+/* As print in target.c writes them, and as it wrote them before every box had a .label: an app may have been built then. */
 const char *bare__printed(const char *s, const char *end) {
     static const char *const remarks[] = { "clickable?", "! no name: give it .label", "! no name: give it .a11y.label", "! no role",
                                            "! .a11y.disabled doesn't stop clicks: use .disabled" };

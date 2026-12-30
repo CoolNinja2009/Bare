@@ -1,0 +1,3 @@
+hint     fields.c:8: BareTextStyle has no "font_size": use .size. It has: size id style font weight italic color background line_height align nowrap max_lines ellipsis word_ellipsis underline strike letter_spacing transform shadow tab_size opacity position anchor x y animate
+hint     fields.c:9: BareBox has no "background": use .color. It has: color style width height gap padding pad align justify scroll text_color border border_color radius shadow opacity image hover press disabled label id max_width position cursor ...
+hint     fields.c:10: BareBox has no "onClick": it is no field, but an answer that the call gives back: if (bare_button(...).clicked) { ... }

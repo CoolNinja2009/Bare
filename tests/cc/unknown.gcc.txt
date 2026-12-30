@@ -1,0 +1,21 @@
+unknown.c: In function 'main':
+unknown.c:6:9: error: implicit declaration of function 'bare_label'; did you mean 'bare_wheel'? [-Wimplicit-function-declaration]
+    6 |         bare_label("Name");
+      |         ^~~~~~~~~~
+      |         bare_wheel
+unknown.c:7:13: error: implicit declaration of function 'bare_key_press'; did you mean 'bare_key_pressed'? [-Wimplicit-function-declaration]
+    7 |         if (bare_key_press(BARE_KEY_RETURN)) break;
+      |             ^~~~~~~~~~~~~~
+      |             bare_key_pressed
+unknown.c:7:28: error: 'BARE_KEY_RETURN' undeclared (first use in this function); did you mean 'BARE_KEY_CTRL'?
+    7 |         if (bare_key_press(BARE_KEY_RETURN)) break;
+      |                            ^~~~~~~~~~~~~~~
+      |                            BARE_KEY_CTRL
+unknown.c:7:28: note: each undeclared identifier is reported only once for each function it appears in
+In file included from unknown.c:1:
+unknown.c:8:54: error: 'BARE_GRAY' undeclared (first use in this function); did you mean 'BARE_GROW'?
+    8 |         bare_box(.width = 20, .height = 20, .color = BARE_GRAY);
+      |                                                      ^~~~~~~~~
+../../include/bare.h:973:46: note: in definition of macro 'bare_box'
+  973 | #define bare_box(...)  bare_box_(&(BareBox){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                              ^~~~~~~~~~~

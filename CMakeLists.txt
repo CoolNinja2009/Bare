@@ -84,6 +84,7 @@ add_library(bare_core STATIC
     src/core/edit.c
     src/core/field.c
     src/core/widgets.c
+    src/core/handy.c
     src/core/a11y.c
     src/core/inspect.c
     src/core/doc.c
@@ -170,11 +171,15 @@ if(BARE_BACKEND STREQUAL "SDL3")
                 src/test/run.c
                 src/test/act.c
                 src/test/aim.c
+                src/test/alone.c
                 src/test/check.c
                 src/test/desk.c
                 src/test/events.c
                 src/test/faults.c
+                src/test/flash.c
                 src/test/guard.c
+                src/test/hints.c
+                src/test/numbers.c
                 src/test/paths.c
                 src/test/picture.c
                 src/test/sight.c
@@ -185,6 +190,7 @@ if(BARE_BACKEND STREQUAL "SDL3")
                 src/test/expect.c
                 src/test/read.c
                 src/test/suggest.c
+                src/test/why.c
                 src/test/words.c)
         else()
             target_compile_definitions(${name} PRIVATE BARE_NOT_TESTABLE)
@@ -295,6 +301,8 @@ endif()
 
 # Apps' own shaders for canvas passes: bare_add_shaders() (cmake/BareShaders.cmake).
 include(${PROJECT_SOURCE_DIR}/cmake/BareShaders.cmake)
+# An app that must not build with a wrong colour or padding: bare_add_app() (cmake/BareApp.cmake).
+include(${PROJECT_SOURCE_DIR}/cmake/BareApp.cmake)
 
 # Install the public C API and the libraries needed to link it. Keep the
 # advanced headers under bare/ so both <bare.h> and <bare/bare_core.h> work.
@@ -322,7 +330,9 @@ bare_add_shaders(bare_core OUTPUT ${PROJECT_SOURCE_DIR}/shaders/generated/denois
 # is compiled into both. The library has the target name already.
 # ---------------------------------------------------------------------------
 if(BARE_BUILD_CLI)
-    add_executable(bare_cli tools/bare/main.c tools/bare/launch.c tools/bare/report.c tools/bare/time.c tools/bare/spawn_$<IF:$<BOOL:${WIN32}>,win32,posix>.c
+    add_executable(bare_cli tools/bare/main.c tools/bare/launch.c tools/bare/report.c tools/bare/time.c
+                   tools/bare/cc.c tools/bare/advice.c tools/bare/alike.c tools/bare/around.c tools/bare/errors.c tools/bare/mixup.c tools/bare/names.c tools/bare/source.c
+                   tools/bare/spawn_$<IF:$<BOOL:${WIN32}>,win32,posix>.c
                    src/test/script.c src/test/command.c src/test/element.c src/test/expect.c src/test/read.c
                    src/test/suggest.c src/test/words.c)
     target_include_directories(bare_cli PRIVATE include)

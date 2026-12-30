@@ -121,18 +121,23 @@ def options(model):
         if s.opaque or s.name == "BareColor":
             continue
         name, base = s.name.removeprefix("Bare"), "TypedDict"
+        whole = f"{name}Options"
         own = APART.get(s.name, ())
         if own:
-            base = f"{name}Rest"
+            base, whole = NAMES.get(s.name, (f"{name}Rest", whole))
             out.append(f"\nclass {base}(TypedDict, total=False):\n")
             out += [f"    {f.name}: {field_hint(s, f)}\n" for f in s.fields if f.name not in own] + ["\n"]
-        out.append(f"\nclass {name}Options({base}, total=False):\n")
+        out.append(f"\nclass {whole}({base}, total=False):\n")
         out += [f"    {f.name}: {field_hint(s, f)}\n" for f in s.fields if not own or f.name in own] + ["\n"]
     return "".join(out)
 
 
 # Fields that the layer takes as arguments of their own: a checker wants them out of the keywords.
-APART = {"BareWindowOptions": ("width", "height", "title"), "BareTexture": ("width", "height", "rgba8")}
+APART = {"BareWindowOptions": ("width", "height", "title"), "BareTexture": ("width", "height", "rgba8"), "BareBox": ("label",)}
+
+# (without those fields, with them), where it isn't ...Rest and ...Options. BoxOptions stays without the label: an app's own
+# def my_button(label: str, **o: Unpack[BoxOptions]) would name it twice.
+NAMES = {"BareBox": ("BoxOptions", "LabelledBoxOptions")}
 
 # Where the layer takes more than C does.
 WIDER = {("BareEditor", "finder"): "Any", ("BareEditor", "marks"): "Sequence[Any]"}

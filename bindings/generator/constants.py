@@ -50,6 +50,6 @@ IGNORED = set("""
     bare_texture bare_picture bare_canvas bare_pass bare_draw bare_compute bare_denoise
     bare_box bare_row bare_column bare_stack bare_glass_stack bare_glass_surface bare_glass_layer
     bare_text bare_textf bare_paragraph bare_span bare_visible bare_input bare_editor
-    bare_button bare_checkbox bare_slider bare_list_item
+    bare_button bare_checkbox bare_slider bare_list_item bare_every
     bare_window_with bare_window_early bare_window_new bare_video_load
 """.split())

@@ -1,0 +1,3 @@
+number.c:7:9: error: passing 'float' to parameter of incompatible type 'char *'
+../../include/bare.h:1113:48: note: expanded from macro 'bare_input'
+../../include/bare.h:1845:29: note: passing argument to parameter 'buf' here

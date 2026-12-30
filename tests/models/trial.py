@@ -12,7 +12,7 @@ import argparse, json, os, re, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OLLAMA = "http://127.0.0.1:11434"
+OLLAMA = os.environ.get("BARE_OLLAMA", "http://127.0.0.1:11434")   # another server, with models of its own
 MODELS = ["qwen3:14b", "llama3.2:3b"]
 TRIES = 3
 CONTEXT = 12288      # tokens: the page, the tree and three tries
@@ -60,9 +60,9 @@ AGAIN = """`bare test` printed this, with exit code {code}:
 Write the whole corrected script in one code block, and nothing else."""
 
 
-def ask(path, body=None):
+def ask(path, body=None, timeout=600):
     data = json.dumps(body).encode() if body is not None else None
-    with urllib.request.urlopen(urllib.request.Request(OLLAMA + path, data, {"Content-Type": "application/json"}), timeout=600) as r:
+    with urllib.request.urlopen(urllib.request.Request(OLLAMA + path, data, {"Content-Type": "application/json"}), timeout=timeout) as r:
         return json.load(r)
 
 

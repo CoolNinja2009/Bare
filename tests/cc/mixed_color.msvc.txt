@@ -1,0 +1,4 @@
+mixed_color.c
+mixed_color.c(7): error C2440: 'initializing': cannot convert from 'const BareTextStyle' to 'uint8_t'
+mixed_color.c(8): error C2440: 'initializing': cannot convert from 'const BareBox' to 'uint8_t'
+mixed_color.c(9): error C2440: 'initializing': cannot convert from 'const BareTextStyle' to 'uint8_t'

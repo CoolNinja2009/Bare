@@ -1,0 +1,124 @@
+In file included from fields.c:1:
+fields.c: In function 'main':
+fields.c:8:29: error: 'BareTextStyle' has no member named 'font_size'
+    8 |         bare_text("Title", .font_size = 24);
+      |                             ^~~~~~~~~
+../../include/bare.h:1001:66: note: in definition of macro 'bare_text'
+ 1001 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~
+fields.c:9:19: error: 'BareBox' has no member named 'background'
+    9 |         bare_row(.background = BARE_WHITE) {
+      |                   ^~~~~~~~~~
+../../include/bare.h:1806:41: note: in definition of macro 'BARE__CONTAINER_'
+ 1806 |     for (int v = bare_open_(&(BareBox){ __VA_ARGS__ }, __FILE__, __LINE__); v; v = bare_close_())
+      |                                         ^~~~~~~~~~~
+../../include/bare.h:976:27: note: in expansion of macro 'BARE__CONTAINER'
+  976 | #define bare_row(...)     BARE__CONTAINER(.dir = BARE_ROW, __VA_ARGS__)
+      |                           ^~~~~~~~~~~~~~~
+fields.c:9:9: note: in expansion of macro 'bare_row'
+    9 |         bare_row(.background = BARE_WHITE) {
+      |         ^~~~~~~~
+../../include/bare.h:85:32: error: incompatible types when initializing type 'enum BareAlign' using type 'BareColor'
+   85 | #define BARE_RGB(r, g, b)      ((BareColor){ (uint8_t)(r), (uint8_t)(g), (uint8_t)(b), 255 })
+      |                                ^
+../../include/bare.h:1806:41: note: in definition of macro 'BARE__CONTAINER_'
+ 1806 |     for (int v = bare_open_(&(BareBox){ __VA_ARGS__ }, __FILE__, __LINE__); v; v = bare_close_())
+      |                                         ^~~~~~~~~~~
+../../include/bare.h:976:27: note: in expansion of macro 'BARE__CONTAINER'
+  976 | #define bare_row(...)     BARE__CONTAINER(.dir = BARE_ROW, __VA_ARGS__)
+      |                           ^~~~~~~~~~~~~~~
+fields.c:9:9: note: in expansion of macro 'bare_row'
+    9 |         bare_row(.background = BARE_WHITE) {
+      |         ^~~~~~~~
+../../include/bare.h:88:32: note: in expansion of macro 'BARE_RGB'
+   88 | #define BARE_WHITE             BARE_RGB(255, 255, 255)
+      |                                ^~~~~~~~
+fields.c:9:32: note: in expansion of macro 'BARE_WHITE'
+    9 |         bare_row(.background = BARE_WHITE) {
+      |                                ^~~~~~~~~~
+fields.c:10:34: error: 'BareBox' has no member named 'onClick'
+   10 |             bare_button("Save", .onClick = save);
+      |                                  ^~~~~~~
+../../include/bare.h:1813:38: note: in definition of macro 'BARE__X'
+ 1813 | #define BARE__X(x)                   x
+      |                                      ^
+../../include/bare.h:1820:46: note: in expansion of macro 'BARE__AFTER1_'
+ 1820 | #define BARE__AFTER1(...)            BARE__X(BARE__AFTER1_(__VA_ARGS__, ))
+      |                                              ^~~~~~~~~~~~~
+../../include/bare.h:1412:80: note: in expansion of macro 'BARE__AFTER1'
+ 1412 | #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+      |                                                                                ^~~~~~~~~~~~
+fields.c:10:13: note: in expansion of macro 'bare_button'
+   10 |             bare_button("Save", .onClick = save);
+      |             ^~~~~~~~~~~
+fields.c:10:44: error: initialization of 'long long unsigned int' from 'void (*)(void)' makes integer from pointer without a cast [-Wint-conversion]
+   10 |             bare_button("Save", .onClick = save);
+      |                                            ^~~~
+../../include/bare.h:1813:38: note: in definition of macro 'BARE__X'
+ 1813 | #define BARE__X(x)                   x
+      |                                      ^
+../../include/bare.h:1820:46: note: in expansion of macro 'BARE__AFTER1_'
+ 1820 | #define BARE__AFTER1(...)            BARE__X(BARE__AFTER1_(__VA_ARGS__, ))
+      |                                              ^~~~~~~~~~~~~
+../../include/bare.h:1412:80: note: in expansion of macro 'BARE__AFTER1'
+ 1412 | #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+      |                                                                                ^~~~~~~~~~~~
+fields.c:10:13: note: in expansion of macro 'bare_button'
+   10 |             bare_button("Save", .onClick = save);
+      |             ^~~~~~~~~~~
+fields.c:10:44: note: (near initialization for '(anonymous).id')
+../../include/bare.h:1813:38: note: in definition of macro 'BARE__X'
+ 1813 | #define BARE__X(x)                   x
+      |                                      ^
+../../include/bare.h:1820:46: note: in expansion of macro 'BARE__AFTER1_'
+ 1820 | #define BARE__AFTER1(...)            BARE__X(BARE__AFTER1_(__VA_ARGS__, ))
+      |                                              ^~~~~~~~~~~~~
+../../include/bare.h:1412:80: note: in expansion of macro 'BARE__AFTER1'
+ 1412 | #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+      |                                                                                ^~~~~~~~~~~~
+fields.c:10:13: note: in expansion of macro 'bare_button'
+   10 |             bare_button("Save", .onClick = save);
+      |             ^~~~~~~~~~~
+fields.c:12:31: error: 'BareBox' has no member named 'callback'
+   12 |         bare_button("Again", .callback = save);
+      |                               ^~~~~~~~
+../../include/bare.h:1813:38: note: in definition of macro 'BARE__X'
+ 1813 | #define BARE__X(x)                   x
+      |                                      ^
+../../include/bare.h:1820:46: note: in expansion of macro 'BARE__AFTER1_'
+ 1820 | #define BARE__AFTER1(...)            BARE__X(BARE__AFTER1_(__VA_ARGS__, ))
+      |                                              ^~~~~~~~~~~~~
+../../include/bare.h:1412:80: note: in expansion of macro 'BARE__AFTER1'
+ 1412 | #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+      |                                                                                ^~~~~~~~~~~~
+fields.c:12:9: note: in expansion of macro 'bare_button'
+   12 |         bare_button("Again", .callback = save);
+      |         ^~~~~~~~~~~
+fields.c:12:42: error: initialization of 'long long unsigned int' from 'void (*)(void)' makes integer from pointer without a cast [-Wint-conversion]
+   12 |         bare_button("Again", .callback = save);
+      |                                          ^~~~
+../../include/bare.h:1813:38: note: in definition of macro 'BARE__X'
+ 1813 | #define BARE__X(x)                   x
+      |                                      ^
+../../include/bare.h:1820:46: note: in expansion of macro 'BARE__AFTER1_'
+ 1820 | #define BARE__AFTER1(...)            BARE__X(BARE__AFTER1_(__VA_ARGS__, ))
+      |                                              ^~~~~~~~~~~~~
+../../include/bare.h:1412:80: note: in expansion of macro 'BARE__AFTER1'
+ 1412 | #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+      |                                                                                ^~~~~~~~~~~~
+fields.c:12:9: note: in expansion of macro 'bare_button'
+   12 |         bare_button("Again", .callback = save);
+      |         ^~~~~~~~~~~
+fields.c:12:42: note: (near initialization for '(anonymous).id')
+../../include/bare.h:1813:38: note: in definition of macro 'BARE__X'
+ 1813 | #define BARE__X(x)                   x
+      |                                      ^
+../../include/bare.h:1820:46: note: in expansion of macro 'BARE__AFTER1_'
+ 1820 | #define BARE__AFTER1(...)            BARE__X(BARE__AFTER1_(__VA_ARGS__, ))
+      |                                              ^~~~~~~~~~~~~
+../../include/bare.h:1412:80: note: in expansion of macro 'BARE__AFTER1'
+ 1412 | #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+      |                                                                                ^~~~~~~~~~~~
+fields.c:12:9: note: in expansion of macro 'bare_button'
+   12 |         bare_button("Again", .callback = save);
+      |         ^~~~~~~~~~~

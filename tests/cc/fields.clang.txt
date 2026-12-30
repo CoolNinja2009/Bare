@@ -1,0 +1,49 @@
+fields.c:8:29: error: field designator 'font_size' does not refer to any field in type 'BareTextStyle' (aka 'struct BareTextStyle')
+    8 |         bare_text("Title", .font_size = 24);
+      |                            ~^~~~~~~~~~~~~~
+../../include/bare.h:1001:66: note: expanded from macro 'bare_text'
+ 1001 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~
+fields.c:9:19: error: field designator 'background' does not refer to any field in type 'BareBox' (aka 'struct BareBox')
+    9 |         bare_row(.background = BARE_WHITE) {
+      |         ~~~~~~~~~~^~~~~~~~~~~~~~~~~~~~~~~~
+../../include/bare.h:976:60: note: expanded from macro 'bare_row'
+  976 | #define bare_row(...)     BARE__CONTAINER(.dir = BARE_ROW, __VA_ARGS__)
+      |                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~
+../../include/bare.h:1804:85: note: expanded from macro 'BARE__CONTAINER'
+ 1804 | #define BARE__CONTAINER(...) BARE__CONTAINER_(BARE__CAT(bare__open_, BARE__UNIQUE), __VA_ARGS__)
+      |                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~
+../../include/bare.h:1806:41: note: expanded from macro 'BARE__CONTAINER_'
+ 1806 |     for (int v = bare_open_(&(BareBox){ __VA_ARGS__ }, __FILE__, __LINE__); v; v = bare_close_())
+      |                                         ^~~~~~~~~~~
+fields.c:10:34: error: field designator 'onClick' does not refer to any field in type 'BareBox' (aka 'struct BareBox')
+   10 |             bare_button("Save", .onClick = save);
+      |                                 ~^~~~~~~~~~~~~~
+../../include/bare.h:1412:93: note: expanded from macro 'bare_button'
+ 1412 | #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+      |                                                                                             ^~~~~~~~~~~
+../../include/bare.h:1820:60: note: expanded from macro 'BARE__AFTER1'
+ 1820 | #define BARE__AFTER1(...)            BARE__X(BARE__AFTER1_(__VA_ARGS__, ))
+      |                                                            ^~~~~~~~~~~
+../../include/bare.h:1821:38: note: expanded from macro 'BARE__AFTER1_'
+ 1821 | #define BARE__AFTER1_(a, ...)        __VA_ARGS__
+      |                                      ^~~~~~~~~~~
+../../include/bare.h:1813:38: note: expanded from macro 'BARE__X'
+ 1813 | #define BARE__X(x)                   x
+      |                                      ^
+fields.c:12:31: error: field designator 'callback' does not refer to any field in type 'BareBox' (aka 'struct BareBox')
+   12 |         bare_button("Again", .callback = save);
+      |                              ~^~~~~~~~~~~~~~~
+../../include/bare.h:1412:93: note: expanded from macro 'bare_button'
+ 1412 | #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+      |                                                                                             ^~~~~~~~~~~
+../../include/bare.h:1820:60: note: expanded from macro 'BARE__AFTER1'
+ 1820 | #define BARE__AFTER1(...)            BARE__X(BARE__AFTER1_(__VA_ARGS__, ))
+      |                                                            ^~~~~~~~~~~
+../../include/bare.h:1821:38: note: expanded from macro 'BARE__AFTER1_'
+ 1821 | #define BARE__AFTER1_(a, ...)        __VA_ARGS__
+      |                                      ^~~~~~~~~~~
+../../include/bare.h:1813:38: note: expanded from macro 'BARE__X'
+ 1813 | #define BARE__X(x)                   x
+      |                                      ^
+4 errors generated.

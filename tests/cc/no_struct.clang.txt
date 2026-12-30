@@ -1,0 +1,7 @@
+no_struct.c:8:67: error: member reference base type 'bool' is not a structure or union
+    8 |         if (bare_slider(&volume, 0, 100, .label = "Volume (in %)").changed) moved = true;
+      |             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~
+no_struct.c:9:47: error: member reference base type 'bool' is not a structure or union
+    9 |         if (bare_checkbox("Wrap (all)", &wrap).clicked) moved = !moved;
+      |             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~
+2 errors generated.

@@ -12,9 +12,13 @@
 #include "desk.h"
 #include "events.h"
 #include "faults.h"
+#include "flash.h"
+#include "hints.h"
+#include "numbers.h"
 #include "guard.h"
 #include "paths.h"
 #include "picture.h"
+#include "why.h"
 #include "bare.h"
 #include "../backend/headless/headless.h"
 #include "../core/internal.h"
@@ -30,7 +34,7 @@
 #endif
 
 #define SETTLE_FRAMES 300   /* 5 s of the virtual clock */
-#define LOAD_S        5.0   /* real seconds for pictures and videos */
+#define LOAD_S        20    /* real seconds for pictures and videos: a busy computer needs them, and the tool gives a run 30 */
 
 enum { SETTLE, ACT, PICTURE, RELEASE };
 
@@ -57,6 +61,7 @@ static struct {
     bool   first_cpu;
     char   picture[BARE_PATH_BYTES];   /* how the paths of pictures start */
     bool   has_picture;
+    bool   by_command;           /* the failure is the running command's own, not a complaint or a lost dialog */
     const BareTarget *near_to;   /* bare__test_near */
     int    near_but;
     char   said[SAID][512];  /* Bare's own messages: each is told once, as some come with every frame */
@@ -178,7 +183,7 @@ static void settle_again(void) {
 }
 
 static void note_once(bool *said, const char *what) {
-    if (!*said) bare__test_line("note %s after 5 seconds", what);
+    if (!*said) bare__test_line("note %s", what);
     *said = true;
 }
 
@@ -196,11 +201,14 @@ static bool settled(double wait, BareActEvents *e) {
             return false;
         }
         t.gave_up = true;    /* not again before every command, unless that load ends */
-        note_once(&t.said_loading, "still loading pictures or videos");
+        note_once(&t.said_loading, "still loading pictures or videos after 20 seconds");
     }
     bool late = ++t.frames >= SETTLE_FRAMES;   /* an animation without an end is normal in some apps */
-    if (late && !t.last_frame) note_once(&t.said_animating, "still animating");
-    if (!late && (wait == 0 || bare__headless_rest(0))) return false;
+    if (late && !t.last_frame) note_once(&t.said_animating, "still animating after 5 seconds");
+    if (!late && (wait == 0 || bare__headless_rest(0))) {
+        bare__check_turn(0);   /* a thread of the app's may have woken it */
+        return false;
+    }
     if (t.last_frame) return true;
     t.last_frame = true;
     bare__event_frame(e);
@@ -216,6 +224,7 @@ static void end_script(void) {
     }
     bare__test_line("done");
     bare__check_free();
+    bare__why_script(NULL);
     bare__script_free(&t.script);
     t.done = true;
 }
@@ -263,6 +272,7 @@ static void explain(void) {
     }
     if (w) say_elsewhere(t.near_to);
     t.near_to = NULL;
+    if (t.running && t.by_command) bare__hints_tell(&t.script.at[t.at]);
     tell_mistakes(false);
 }
 
@@ -361,6 +371,10 @@ static bool go_on(double wait, BareActEvents *e) {
         const BareCommand *c = &t.script.at[t.at];
         bare__test_line("start %d %d %s", t.at + 1, c->line, c->source);
         bare__act_begin(c);
+        bare__check_starts(c);
+        bare__numbers_begin(c);
+        bare__flash_begin(&t.script, c);
+        bare__why_begin(c);
         t.running = true;
         bool any_window = c->kind == BARE_CMD_WINDOW || c->kind == BARE_CMD_ANSWER || c->kind == BARE_CMD_WAIT || c->kind == BARE_CMD_EXPECT_EXIT;
         if (!any_window && bare__aim_picked_closed()) {
@@ -371,10 +385,15 @@ static bool go_on(double wait, BareActEvents *e) {
     switch (bare__act(wait, e)) {
     case BARE_ACT_FRAME: return true;
     case BARE_ACT_FRAME_SETTLE: settle_again(); return true;
-    case BARE_ACT_DONE: t.acted = true; bare__check_acted(&t.script.at[t.at]); settle_again(); return false;   /* a crash in what follows is still this command's */
+    case BARE_ACT_DONE:
+        t.acted = true;
+        bare__check_acted(&t.script.at[t.at]);
+        bare__hints_passed(&t.script.at[t.at]);
+        settle_again();
+        return false;   /* a crash in what follows is still this command's */
     case BARE_ACT_SETTLE: settle_again(); return false;
-    case BARE_ACT_FAILED: return failed(false, e);
-    case BARE_ACT_FAILED_DRAWN: return failed(true, e);
+    case BARE_ACT_FAILED: t.by_command = true; return failed(false, e);
+    case BARE_ACT_FAILED_DRAWN: t.by_command = true; return failed(true, e);
     }
     return true;
 }
@@ -411,10 +430,22 @@ static int take_turn(double wait, BareEvent *out, void **windows, int max) {
     for (int i = 0; (w = bare__headless_window(i)) != NULL; i++)
         if (bare__window_ctx(w)) bare__name_ids(bare__window_ctx(w), true);   /* before its first frame, or the first list is empty */
     if (!t.begun) bare__test_line("begin");
-    if (t.begun && !t.done && t.readable) bare__check_watch(t.at);
+    if (t.begun && !t.done && t.readable) bare__check_watch(t.at), bare__numbers_look(&t.script, t.at), bare__flash_look(), bare__why_look(t.at);
+    bare__check_turn(wait);
     t.begun = true;
     if (!t.done) tell_gpu();
+    double from = bare__headless_clock();
     if (!t.done && t.report && t.readable) while (!go_on(wait, &e)) {}
+    bool input = false, press = false, enter = false;
+    for (int i = 0; i < e.count; i++) {
+        if (out[i].kind == BARE_EVENT_EXPOSE || out[i].kind == BARE_EVENT_NONE) continue;
+        input = true;
+        enter = enter || (out[i].kind == BARE_EVENT_KEY && out[i].as.key.down && out[i].as.key.key == BARE_KEY_ENTER);
+        press = press || out[i].kind != BARE_EVENT_KEY || out[i].as.key.down;
+    }
+    bare__numbers_drew(wait, bare__headless_clock() - from, input);
+    bare__flash_drew(input, input && !press);
+    bare__why_drew(input, enter);
     if (!t.done && !t.over && t.report && t.readable && may_end() && bare__desk_unused() < 0 && !bare__headless_unanswered() &&
         !bare__headless_dialog_lost() && !any_mistake()) {
         t.over = true;   /* now, as an app can end without at_exit */
@@ -555,6 +586,7 @@ static void start(void) {
         bool all = false;
         BareHeadlessOptions o = read_options(getenv("BARE_TEST_OPTIONS"), &all);
         bare__check_script(&t.script, all);
+        bare__why_script(t.readable ? &t.script : NULL);
         bare__desk_script(&t.script);
         bare__headless_options(&o);
         bare__headless_drive(turn, NULL);

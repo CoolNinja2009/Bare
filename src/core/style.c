@@ -23,7 +23,7 @@ typedef struct Field { uint16_t off, size; } Field;
 #define LOOK(T, l)      F(T, l.color), F(T, l.border_color), F(T, l.text_color), F(T, l.shadow), \
                         F(T, l.opacity), F(T, l.scale), F(T, l.radius), F(T, l.offset)
 
-/* Not here: id, style and dir (they always come from the element). */
+/* Not here: id, style, dir, a11y and label (they always come from the element). */
 static const Field box_fields[] = {
     F(BareBox, width), F(BareBox, height), F(BareBox, min_width), F(BareBox, max_width),
     F(BareBox, min_height), F(BareBox, max_height), F(BareBox, grow), F(BareBox, shrink),
@@ -101,7 +101,8 @@ void bare__style_box(BareContext *ctx, const BareBox *box, BareBox *out, const c
     lay(out, box, box_fields, nf);
     out->id = box->id;
     out->dir = box->dir;
-    out->a11y = box->a11y;   /* says what this one element is: never shared through a style */
+    out->a11y = box->a11y;   /* these say what this one element is: never shared through a style */
+    out->label = box->label;
     out->style = NULL;
 }
 

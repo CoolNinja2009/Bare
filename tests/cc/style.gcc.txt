@@ -1,0 +1,40 @@
+In file included from style.c:1:
+style.c: In function 'main':
+style.c:6:37: error: initialization of 'const struct BareTextStyle *' from incompatible pointer type 'const BareBox *' [-Wincompatible-pointer-types]
+    6 |         bare_text("Title", .style = &bare_theme()->card);
+      |                                     ^
+../../include/bare.h:1001:66: note: in definition of macro 'bare_text'
+ 1001 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~
+style.c:6:37: note: (near initialization for '(anonymous).style')
+../../include/bare.h:1001:66: note: in definition of macro 'bare_text'
+ 1001 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~
+style.c:7:38: error: initialization of 'const struct BareBox *' from incompatible pointer type 'const BareTextStyle *' [-Wincompatible-pointer-types]
+    7 |         bare_button("Save", .style = &bare_theme()->heading);
+      |                                      ^
+../../include/bare.h:1813:38: note: in definition of macro 'BARE__X'
+ 1813 | #define BARE__X(x)                   x
+      |                                      ^
+../../include/bare.h:1820:46: note: in expansion of macro 'BARE__AFTER1_'
+ 1820 | #define BARE__AFTER1(...)            BARE__X(BARE__AFTER1_(__VA_ARGS__, ))
+      |                                              ^~~~~~~~~~~~~
+../../include/bare.h:1412:80: note: in expansion of macro 'BARE__AFTER1'
+ 1412 | #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+      |                                                                                ^~~~~~~~~~~~
+style.c:7:9: note: in expansion of macro 'bare_button'
+    7 |         bare_button("Save", .style = &bare_theme()->heading);
+      |         ^~~~~~~~~~~
+style.c:7:38: note: (near initialization for '(anonymous).style')
+../../include/bare.h:1813:38: note: in definition of macro 'BARE__X'
+ 1813 | #define BARE__X(x)                   x
+      |                                      ^
+../../include/bare.h:1820:46: note: in expansion of macro 'BARE__AFTER1_'
+ 1820 | #define BARE__AFTER1(...)            BARE__X(BARE__AFTER1_(__VA_ARGS__, ))
+      |                                              ^~~~~~~~~~~~~
+../../include/bare.h:1412:80: note: in expansion of macro 'BARE__AFTER1'
+ 1412 | #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+      |                                                                                ^~~~~~~~~~~~
+style.c:7:9: note: in expansion of macro 'bare_button'
+    7 |         bare_button("Save", .style = &bare_theme()->heading);
+      |         ^~~~~~~~~~~

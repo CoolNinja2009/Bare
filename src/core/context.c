@@ -1,5 +1,6 @@
 /* context.c: BareContext and the frame begin/end pair (ARCHITECTURE §3). */
 #include "internal.h"
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -121,6 +122,7 @@ void bare_ctx_destroy(BareContext *ctx) {
     bare__free(&ctx->alloc, ctx->elems, (size_t)ctx->elem_cap * sizeof *ctx->elems);
     bare__free(&ctx->alloc, ctx->cmds, (size_t)ctx->cmd_cap * sizeof *ctx->cmds);
     bare__free(&ctx->alloc, ctx->hits, (size_t)ctx->hit_cap * sizeof *ctx->hits);
+    bare__free(&ctx->alloc, ctx->every, (size_t)ctx->every_cap * sizeof *ctx->every);
     shared_release(ctx);
     BareAllocator alloc = ctx->alloc;
     bare__free(&alloc, ctx, sizeof *ctx);
@@ -151,6 +153,8 @@ void bare_ctx_begin(BareContext *ctx, float width, float height, float scale, do
     ctx->scale = scale > 0 ? scale : 1.0f;
     ctx->time = time;
     ctx->in_frame = true;
+    /* Written only when it changes, as other threads read it (bare__loading). */
+    if (ctx->thread != &errno) ctx->thread = &errno;
     bare__scroll_begin(ctx);  /* this frame's scroll offsets, before anyone reads them */
     bare__input_begin(ctx);   /* before any element asks whether it's hovered */
     bare__focus_begin(ctx);   /* Tab and Escape; what the focused field gets this frame */
@@ -201,6 +205,9 @@ const BareDrawList *bare_ctx_end(BareContext *ctx, bool *still_animating) {
 
 void bare_ctx_tick(BareContext *ctx, double time) {
     if (!ctx || ctx->in_frame) return;
+    /* Without a frame nothing else empties the arena, and bare_fmt's texts would pile up turn after turn. With one, the
+     * draw list is in it until the next begins. */
+    if (ctx->frame_index == 0) bare__arena_reset(&ctx->frame);
     ctx->time = time;
     ctx->wake_at = -1;
 }
@@ -217,5 +224,7 @@ bool bare_ctx_follow_up(const BareContext *ctx) { return ctx && ctx->follow_up; 
 /* A frame later on, for something timed (a message that fades after a while). */
 void bare_wake_in(float seconds) {
     BareContext *ctx = bare_ctx_current();
-    if (ctx) bare__want_frame_at(ctx, ctx->time + (seconds > 0 ? seconds : 0));
+    if (!ctx) return;
+    ctx->app_waits = true;
+    bare__want_frame_at(ctx, ctx->time + (seconds > 0 ? seconds : 0));
 }

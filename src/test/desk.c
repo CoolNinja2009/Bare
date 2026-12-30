@@ -326,14 +326,9 @@ static BareActResult close_it(BareActEvents *e) {
 }
 
 static BareActResult pick(void) {
-    void *w, *found = NULL, *hidden = NULL;
-    int n = 0;
-    for (int i = 0; (w = bare__headless_window(i)) != NULL; i++) {
-        const char *title = bare__window_title(w);
-        if (!title || strcmp(title, d.c->text)) continue;
-        if (!bare__headless_shown(w)) hidden = w;
-        else found = w, n++;
-    }
+    int n;
+    bool hidden;
+    void *found = bare__aim_titled(d.c->text, &n, &hidden);
     if (n == 1) {
         bare__aim_pick(found);
         return BARE_ACT_DONE;

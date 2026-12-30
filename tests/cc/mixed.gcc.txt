@@ -1,0 +1,50 @@
+In file included from mixed.c:1:
+mixed.c: In function 'main':
+mixed.c:7:42: error: initialization of 'const struct BareTextStyle *' from incompatible pointer type 'const BareColor *' [-Wincompatible-pointer-types]
+    7 |         bare_text("Time is up", .style = &bare_theme()->muted);
+      |                                          ^
+../../include/bare.h:1004:66: note: in definition of macro 'bare_text'
+ 1004 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~
+mixed.c:7:42: note: (near initialization for '(anonymous).style')
+../../include/bare.h:1004:66: note: in definition of macro 'bare_text'
+ 1004 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~
+mixed.c:9:28: error: initialization of 'const struct BareTextStyle *' from incompatible pointer type 'const BareColor *' [-Wincompatible-pointer-types]
+    9 |                   .style = &t->accent);
+      |                            ^
+../../include/bare.h:1004:66: note: in definition of macro 'bare_text'
+ 1004 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~
+mixed.c:9:28: note: (near initialization for '(anonymous).style')
+../../include/bare.h:1004:66: note: in definition of macro 'bare_text'
+ 1004 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~
+mixed.c:10:38: error: initialization of 'const struct BareBox *' from incompatible pointer type 'const BareColor *' [-Wincompatible-pointer-types]
+   10 |         bare_button("Stop", .style = &bare_theme()->accent);
+      |                                      ^
+../../include/bare.h:1816:38: note: in definition of macro 'BARE__X'
+ 1816 | #define BARE__X(x)                   x
+      |                                      ^
+../../include/bare.h:1823:46: note: in expansion of macro 'BARE__AFTER1_'
+ 1823 | #define BARE__AFTER1(...)            BARE__X(BARE__AFTER1_(__VA_ARGS__, ))
+      |                                              ^~~~~~~~~~~~~
+../../include/bare.h:1415:80: note: in expansion of macro 'BARE__AFTER1'
+ 1415 | #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+      |                                                                                ^~~~~~~~~~~~
+mixed.c:10:9: note: in expansion of macro 'bare_button'
+   10 |         bare_button("Stop", .style = &bare_theme()->accent);
+      |         ^~~~~~~~~~~
+mixed.c:10:38: note: (near initialization for '(anonymous).style')
+../../include/bare.h:1816:38: note: in definition of macro 'BARE__X'
+ 1816 | #define BARE__X(x)                   x
+      |                                      ^
+../../include/bare.h:1823:46: note: in expansion of macro 'BARE__AFTER1_'
+ 1823 | #define BARE__AFTER1(...)            BARE__X(BARE__AFTER1_(__VA_ARGS__, ))
+      |                                              ^~~~~~~~~~~~~
+../../include/bare.h:1415:80: note: in expansion of macro 'BARE__AFTER1'
+ 1415 | #define bare_button(...)     bare_button_(BARE__ARG1(__VA_ARGS__), &(BareBox){ BARE__AFTER1(__VA_ARGS__) .dir = 0 }, __FILE__, __LINE__)
+      |                                                                                ^~~~~~~~~~~~
+mixed.c:10:9: note: in expansion of macro 'bare_button'
+   10 |         bare_button("Stop", .style = &bare_theme()->accent);
+      |         ^~~~~~~~~~~

@@ -71,17 +71,20 @@ src/backend/sdl3/         SDL3 platform + SDL3 GPU renderer
 src/backend/sokol/        (M9)
 src/backend/headless/     no window at all: the platform and renderer that `bare test` runs an app on
 src/test/                 the app's side of `bare test`: script parser, targets, mouse and keys, expect, report
-tools/bare/               the `bare` tool: test, tree, time (starts the app where no window can show)
+tools/bare/               the `bare` tool: test, tree, time (starts the app where no window can show), cc (hints after a failed build)
 shaders/                  bare.glsl (boxes, glyphs, images), glass.glsl (liquid glass); generated/ = compiled blobs;
                           denoise/ = bare_denoise's passes; bare_rt / bare_noise / bare_denoise.glsl for apps' shaders
 cmake/compile_shaders.cmake  the bare_shaders target's script (glslc + shadercross -> generated/bare_shaders.h)
 cmake/BareShaders.cmake   bare_add_shaders(): apps' own GLSL -> a header of BareShaderCode (canvas passes)
 assets/fonts/             default font (Inter Latin subset, OFL)
 assets/icon/              the logo (logo.png master), bare.ico (every example exe embeds it on Windows), bare-512.png
+agents please read … .md  the guide for agents that write apps (at most 600 lines, 32 KB); AGENTS.md points to it, docs/agents/ = its topics
+starter/                  a whole small app to copy, built with bare_add_app() (cmake/BareApp.cmake)
 bindings/                 Bare for other languages: generate.py + generator/ (bare.h -> raw modules, export lists, abi.c), shared.c
                           (the bare_shared library, -DBARE_BUILD_SHARED=ON), tests/ (parity with C), python/ (the layer)
 tests/                    headless tests; bare_test.h is the runner; apps/ + scripts/ + cli.cmake test the bare tool;
-                          models/trial.py = weak local models writing scripts (by hand, not in ctest)
+                          models/trial.py, apps.py = weak local models writing scripts and apps (by hand, not in ctest);
+                          guide.cmake builds and tests every program in the guide's pages
 examples/                 one small program per feature; fluid/ = canvas showcase with its own shaders
 bench/                    benchmarks vs the browser (bench.ps1; README.md has the method and results)
 neural/                   the learned denoiser (Python, PyTorch): dataset.py loads / checks pathtrace dumps,
@@ -176,6 +179,16 @@ then update `bench/README.md` and the **Optimizations** list below. Keep `docs/G
 - GCC and MSVC Debug builds and headless suites passed before the final document regression; see current audit validation for the final run. MSVC reports existing CRT deprecation and Singularity C4701 warnings.
 
 ## Current status
+
+**2026-12-30: the guide for agents (branch `agent-guide`, ROADMAP).** One page teaches a model to write a Bare app; eight topic pages in
+`docs/agents/`, `starter/` to copy. `ctest -R guide` builds and tests every program on them, so run it after changing a page (a change to a
+page alone doesn't start CI). New beside the old API: `bare_fmt`, `bare_every`, `int` sliders, `.label` on any box, `bare_add_app()`. `bare cc`
+(`tools/bare/cc.c`) runs the compiler and explains its errors, with the names that exist; `bare test` hints at causes that Bare knows
+(`src/test/hints.c`): one hint per failure, and only when it is surely right. Weak models copy the programs and skip the text: change the
+programs first. Measured (`tests/models/apps.py`, TESTING.md), held-back apps of 6: `gemma4:12b` 5.3 (the sweet spot), `gpt-oss:20b` 5.0,
+`gemma4:e4b` and `qwen3:14b` 3.0 (aim 4), `llama3.2:3b` 0; with only the README 0 to 0.3. Whoever changes the guide
+doesn't read `tests/models/held_back.py`. All tests pass on Windows (GCC 923, MSVC 903), Arch (Clang) and macOS 26 (Intel, 8 GPU tests skipped). Limits: not run on Apple silicon or Ubuntu; an app that
+reads Enter in two ways can get a wrong hint about it.
 
 **2026-12-28 (later): one hidden desktop for all `bare test` runs (branch `one-test-desktop`, Windows).** Each run made its own, and Windows'
 compositor (`dwm.exe`) works for every new one. Measured from a fresh sign-in at 10 runs a second, in % of a core while a window moves: 15

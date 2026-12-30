@@ -116,7 +116,56 @@ bare tree build/bin/widgets -c 'click list-item "Kitchen"'
 
 A failure saves a picture in the folder `bare-test`, where the command was started. Paths in a script start from there too.
 Bare's own complaints fail a test as well: a duplicate ID, an unclosed container, a Bare call outside a frame, an image or
-font that can't be loaded. Read the notes of a test that passed: one often says that a check proves less than it seems to.
+font that can't be loaded, and a file that is loaded in every frame (`bare_image_load`, `bare_font_load`, `bare_doc_load`
+or `bare_sound_load` with the same path three frames in a row): load it once, before the loop. Read the notes of a test
+that passed: one often says that a check proves less than it seems to.
+
+A check that fails right after `wait` can come with a `hint`: nothing asked for a frame while the script waited. An app
+sleeps until there is input, so a clock of its own stands still. `bare_every(1)` or `bare_wake_in(1)` wakes it, and
+`bare_time()` is its clock, not `time()`.
+
+`hint     the app asked for the Enter key, but edit "Name" took it`: a focused field or button gets some keys before the app
+does, so `bare_key_pressed` said false. For Enter in a one-line field use its `.submitted`; a field keeps what it types with; else `bare_focus(0)` after the click.
+
+`hint     text "Are you sure?" was there for one frame only, right after the click`: `.clicked`, `.submitted`, `.changed` and
+`bare_key_pressed` are true in one frame, so what stands inside their `if` is drawn once. Set a bool there, `asking = true;`, and draw the
+question under `if (asking)`. The bool is declared before the loop: in the loop it starts over in every frame, which looks the same.
+The hint stays away when it isn't sure: if the app itself went on to something else after that frame, or if more than 1,024 elements have a name.
+
+`hint     the window is 300 x 150 and this needs at least 216 of height`: a click or a check is for something past the lower or right
+edge. Make the window larger. The number is the least that everything there now has room in, so what is shown later needs more. If that would
+be more than 1600 x 900, or the script or `--size` gave the window its size, the hint is to let a box around it scroll:
+`.scroll = BARE_SCROLL_Y`. It needs a `.height` for that, as `.height = BARE_GROW`. In nested boxes only the one that the hint names helps.
+
+`hint     it was there until click button "Delete"`: what the check looks for left then. Either that command shouldn't take it away, or
+something should have brought it back. `it was there in the first frame, and gone in the next one, without any input`: the app changes
+something by itself in every frame, such as `question++` in the loop.
+
+`hint     it stands in two texts: "Milk:" and "0"`: a check is for one text, and a screen reader says one line in one piece too. With
+`the only difference: the app's text has "$" before "0"` the text is there but for that sign. Change the app or the script, whichever is wrong.
+
+`hint     slider "Volume" was moved to 50, and then the app itself set its variable to 0`: something in the loop, such as `if (mute) volume = 0;`,
+runs in every frame and undoes what the user does. It belongs in the `if` of what it follows from: `if (bare_button("Mute").clicked) volume = 0;`.
+
+`hint     edit "Celsius" took Enter (.submitted was true), and no text on the screen changed`: nothing in the app reads the `.submitted` of
+that field, or what it does shows nowhere. `if (bare_button("Convert").clicked || in.submitted)` lets both do the same.
+
+`hint     a text beside a field doesn't name it`: `edit "Celsius"` is found by the field's `.label`, or by its `.placeholder` without one.
+
+`hint     only the numbers differ`: a wrong sum looks like this, and so does a clock that stands still. Look at how the number is
+worked out first. If time should change it, call `bare_every(1)` in each frame.
+
+`hint     "Score: 19 of 3" changed in 5 frames after one click`: the loop runs for every frame, so a `score++` in it counts them.
+What happens once belongs in `if (bare_button("Paris").clicked) { ... }`.
+`"35 of 5" changed in 6 frames without any input` is the same from the start: a count that is made anew in every frame starts with
+`count = 0;` inside the loop. It is said only when the number has gone past the wanted one: "Loading 6%" has yet to get to 100.
+
+`hint     only the numbers differ, and frames came`: the app draws, but the number stays. Look at how it is worked out first. If it is a
+clock: `time()` and `clock()` go by the real time, and in a test 5 seconds pass in a moment, so use `bare_time()`.
+
+`note only the test drew the frame that shows this`: the check passed, but in the app the text would come late or never. A test draws a
+frame when its waiting ends, and the app had asked for none: call `bare_every(1)` in each frame, or `bare_wake_in(3)` for one moment. It is
+said only of an app that calls `bare_time` or `bare_dt`: in others the change can come from a thread that is about to call `bare_wake`.
 
 `BARE_CAPTURE`, `BARE_RECORD`, `BARE_EVENTS` and the variables that go with them don't reach the app. A note says so. Use `shot`.
 
@@ -140,9 +189,29 @@ It adds every other box as `(box)`, with the line of the source it comes from, a
 | `covered by ...`, `out of sight`, `only a 2 px strip in view`, `has no size`, `fully transparent` | nobody can see it, or hardly |
 
 `bare tree` without `--all` prints the last row's marks too, and `no name`, `no role` and `.a11y.disabled doesn't stop clicks`: what a
-script or a screen reader can't find or use.
+script or a screen reader can't find or use. `! no name: give it .label` is for controls: `bare_slider(&volume, 0, 100, .label = "Volume")`.
+`! only 18 wide, can't be moved` (a slider) or `only 24 wide while empty` (an input) is often `.width = BARE_GROW` in a row
+that has no `.width`: a row is as large as its content, so there is nothing to grow into. A failure that has to do with the
+control says it too, as a `hint`.
 
 A mark is a hint. Bare can't know that an ellipsis is meant, or that a wallpaper is larger than the window on purpose.
+
+### Hints after a failed build
+
+An app made with `bare_add_app` is compiled through `bare cc`. When the compiler fails, up to three lines follow its own output,
+with the names that `bare.h` really has:
+
+```
+hint     main.c:10: BareTextStyle has no "font_size": use .size. It has: size id style font weight ...
+hint     main.c:12: Bare has no "bare_label": use bare_text(str, ...)
+hint     main.c:29: "muted" is a colour, not a style. Write .color = bare_theme()->muted
+```
+
+They know mistakes with Bare's names, styles and answers, and C's own functions without their `#include` (one line more for all of
+those), in the English messages of GCC, Clang and Visual Studio's compiler. No hint says nothing about the build. `-DBARE_HINTS=OFF`
+turns them off. They need CMake 3.25 and a Ninja or Makefiles generator: Visual Studio's own has no place for it. For another build
+system: `bare cc --header path/to/bare.h -- gcc -c main.c`.
+On Windows a command line has room for 32,767 characters, and the part up to `--` counts too.
 
 ### `bare time`
 
@@ -252,9 +321,11 @@ though its users never wait for the GPU.
 On Windows a `waitfor.exe` can stay for up to 5 minutes after a run. It keeps the hidden desktop for the next one, and can be ended at any time.
 
 Every test passes on Windows 11 (GCC, MSVC), Arch Linux (GCC, clang) and macOS 26 on an Intel processor, where those of `--gpu` are
-skipped (2026-12-28). Not run yet on Apple silicon, on a Mac's or a Linux computer's own graphics card, or on Ubuntu.
+skipped (2026-12-29). Not run yet on Apple silicon, on a Mac's or a Linux computer's own graphics card, or on Ubuntu.
 
 ## How weak models do with it
+
+### Writing tests
 
 `tests/models/trial.py` measures it, with `qwen3:14b` and `llama3.2:3b` on local Ollama. A model gets the page above and the output of
 `bare tree`, and writes scripts for six tasks. It may correct each script twice, from what `bare test` printed. A script counts
@@ -272,3 +343,47 @@ One run of each, 2026-12-27, temperature 0:
 - `llama3.2:3b` mostly misread the task, such as deleting all three items, and repeated a script that had failed.
 
 Six tasks on one small app say little about others. Read what a weak model writes: a script that passes can still test nothing.
+
+### Writing apps
+
+`tests/models/apps.py` measures [the guide for agents](../agents%20please%20read%20this%20file%20and%20do%20what%20it%20tells.md). A model reads it, and
+writes a whole app from a description. It has three tries: after each it gets what the compiler or `bare test` printed. An app counts if
+it passes a script that the model never sees. To compare, the same with only [README.md](../README.md).
+
+Measured 2026-12-29 and 30: the average of three runs at temperature 0.4, solved within three tries, of 6 (in brackets: at the first try).
+Context 20,480 tokens, thinking off where a model allows it, on an RTX 5070 with 12 GB. The time is for one app with all its tries and builds.
+
+| Model | Size | On the GPU | Tokens a second | Time | Held-back apps | Used apps | Open apps | Held-back, README only |
+|---|---|---|---|---|---|---|---|---|
+| `gemma4:12b` | 8.0 GB | 100 % | 172 | 9 s | **5.3** (2.7) | 5.0 (2.3) | 5.3 (5.3) | 0.0 (0.0) |
+| `gpt-oss:20b` | 13 GB | 70 % | 69 | 19 s | **5.0** (3.3) | 5.0 (3.3) | 6.0 (3.7) | 0.3 (0.0) |
+| `gemma4:e4b` | 6.6 GB | 100 % | 262 | 12 s | **3.0** (2.7) | 2.7 (1.7) | 3.7 (3.7) | 0.0 (0.0) |
+| `qwen3:14b` | 9.3 GB | 80 % | 14 | 75 s | **3.0** (2.7) | 2.7 (0.7) | 4.0 (2.7) | 0.0 (0.0) |
+| `ministral-3:8b` | 6.0 GB | 100 % | 86 | 18 s | **2.3** (1.0) | 3.3 (0.7) | 4.3 (3.0) | |
+| `qwen2.5-coder:14b` | 9.0 GB | 78 % | 12 | 75 s | **1.7** (0.7) | 3.3 (1.7) | 5.0 (3.0) | |
+| `qwen2.5-coder:7b` | 4.7 GB | 100 % | 109 | 18 s | **1.0** (0.3) | 1.3 (0.3) | 3.3 (2.3) | |
+| `qwen3.5:9b` | 6.6 GB | 100 % | 97 | 26 s | **0.7** (0.0) | 1.3 (0.0) | 3.0 (1.0) | |
+| `qwen3.5:4b` | 3.3 GB | 100 % | 146 | 19 s | **0.7** (0.0) | 0.7 (0.0) | 3.0 (1.3) | |
+| `deepseek-coder-v2:16b` | 8.9 GB | 67 % | 53 | 30 s | **0.0** (0.0) | 0.7 (0.7) | 2.3 (1.3) | |
+| `llama3.2:3b` | 2.0 GB | 100 % | 153 | 21 s | **0.0** (0.0) | 0.0 (0.0) | 0.0 (0.0) | |
+
+**Which cheap model to use:**
+
+- **`gemma4:12b` is the sweet spot.** It solves the most held-back apps, takes the least time for one, and fits on a graphics card with 12 GB.
+- `gpt-oss:20b` is as good, as far as three runs can tell, and takes twice as long on this card, where a third of it doesn't fit.
+- `gemma4:e4b` is for smaller cards. It solves half. When its first program fails, more tries seldom help.
+- The others aren't worth it. Size says little: `qwen3:14b` and `qwen2.5-coder:14b` are bigger than `gemma4:12b`, slower and worse.
+- Give a model a second try with what `bare test` printed: for most it brings the most. The third brings little.
+
+How to read the table:
+
+- **The held-back apps are the result; the aim was 4 of 6.** `gemma4:12b` and `gpt-oss:20b` reach it. `qwen3:14b`, with which the guide was
+  first tried, doesn't. Nobody who repaired the guide or the messages had seen these apps. They were repaired with the open and the used
+  ones, so those numbers flatter them.
+- With only the README these models solve next to nothing: the guide makes the difference. The other seven weren't tried without it this time.
+- Three runs of six apps are few: the runs of one model differ by up to three apps. A difference of one between two models means nothing.
+- The used apps were the held-back ones of 2026-12-28. The new ones check more, so numbers of that day can't be compared.
+- A program can be right and still fail, when it does what was asked in a way that the script doesn't expect.
+- The apps were built with GCC and Ninja, with the hints of `bare cc`. Afterwards some hints and one line of the guide were corrected.
+
+Hosted models weren't measured.

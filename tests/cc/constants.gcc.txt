@@ -1,0 +1,48 @@
+In file included from constants.c:1:
+constants.c: In function 'main':
+constants.c:6:27: error: 'BARE_FILL' undeclared (first use in this function); did you mean 'BARE_FIT'?
+    6 |         bare_row(.width = BARE_FILL, .align = BARE_ALIGN_CENTER, .color = BARE_GRAY) { bare_text("Hi"); }
+      |                           ^~~~~~~~~
+../../include/bare.h:1806:41: note: in definition of macro 'BARE__CONTAINER_'
+ 1806 |     for (int v = bare_open_(&(BareBox){ __VA_ARGS__ }, __FILE__, __LINE__); v; v = bare_close_())
+      |                                         ^~~~~~~~~~~
+../../include/bare.h:976:27: note: in expansion of macro 'BARE__CONTAINER'
+  976 | #define bare_row(...)     BARE__CONTAINER(.dir = BARE_ROW, __VA_ARGS__)
+      |                           ^~~~~~~~~~~~~~~
+constants.c:6:9: note: in expansion of macro 'bare_row'
+    6 |         bare_row(.width = BARE_FILL, .align = BARE_ALIGN_CENTER, .color = BARE_GRAY) { bare_text("Hi"); }
+      |         ^~~~~~~~
+constants.c:6:27: note: each undeclared identifier is reported only once for each function it appears in
+../../include/bare.h:1806:41: note: in definition of macro 'BARE__CONTAINER_'
+ 1806 |     for (int v = bare_open_(&(BareBox){ __VA_ARGS__ }, __FILE__, __LINE__); v; v = bare_close_())
+      |                                         ^~~~~~~~~~~
+../../include/bare.h:976:27: note: in expansion of macro 'BARE__CONTAINER'
+  976 | #define bare_row(...)     BARE__CONTAINER(.dir = BARE_ROW, __VA_ARGS__)
+      |                           ^~~~~~~~~~~~~~~
+constants.c:6:9: note: in expansion of macro 'bare_row'
+    6 |         bare_row(.width = BARE_FILL, .align = BARE_ALIGN_CENTER, .color = BARE_GRAY) { bare_text("Hi"); }
+      |         ^~~~~~~~
+constants.c:6:47: error: 'BARE_ALIGN_CENTER' undeclared (first use in this function); did you mean 'BARE_EDIT_ENTER'?
+    6 |         bare_row(.width = BARE_FILL, .align = BARE_ALIGN_CENTER, .color = BARE_GRAY) { bare_text("Hi"); }
+      |                                               ^~~~~~~~~~~~~~~~~
+../../include/bare.h:1806:41: note: in definition of macro 'BARE__CONTAINER_'
+ 1806 |     for (int v = bare_open_(&(BareBox){ __VA_ARGS__ }, __FILE__, __LINE__); v; v = bare_close_())
+      |                                         ^~~~~~~~~~~
+../../include/bare.h:976:27: note: in expansion of macro 'BARE__CONTAINER'
+  976 | #define bare_row(...)     BARE__CONTAINER(.dir = BARE_ROW, __VA_ARGS__)
+      |                           ^~~~~~~~~~~~~~~
+constants.c:6:9: note: in expansion of macro 'bare_row'
+    6 |         bare_row(.width = BARE_FILL, .align = BARE_ALIGN_CENTER, .color = BARE_GRAY) { bare_text("Hi"); }
+      |         ^~~~~~~~
+constants.c:6:75: error: 'BARE_GRAY' undeclared (first use in this function); did you mean 'BARE_GROW'?
+    6 |         bare_row(.width = BARE_FILL, .align = BARE_ALIGN_CENTER, .color = BARE_GRAY) { bare_text("Hi"); }
+      |                                                                           ^~~~~~~~~
+../../include/bare.h:1806:41: note: in definition of macro 'BARE__CONTAINER_'
+ 1806 |     for (int v = bare_open_(&(BareBox){ __VA_ARGS__ }, __FILE__, __LINE__); v; v = bare_close_())
+      |                                         ^~~~~~~~~~~
+../../include/bare.h:976:27: note: in expansion of macro 'BARE__CONTAINER'
+  976 | #define bare_row(...)     BARE__CONTAINER(.dir = BARE_ROW, __VA_ARGS__)
+      |                           ^~~~~~~~~~~~~~~
+constants.c:6:9: note: in expansion of macro 'bare_row'
+    6 |         bare_row(.width = BARE_FILL, .align = BARE_ALIGN_CENTER, .color = BARE_GRAY) { bare_text("Hi"); }
+      |         ^~~~~~~~

@@ -1,0 +1,32 @@
+In file included from mixed_color.c:1:
+mixed_color.c: In function 'main':
+mixed_color.c:7:37: error: incompatible types when initializing type 'unsigned char' using type 'BareTextStyle'
+    7 |         bare_text("Hello", .color = bare_theme()->title);
+      |                                     ^~~~~~~~~~
+../../include/bare.h:1004:66: note: in definition of macro 'bare_text'
+ 1004 | #define bare_text(str, ...)  bare_text_((str), &(BareTextStyle){ __VA_ARGS__ }, __FILE__, __LINE__)
+      |                                                                  ^~~~~~~~~~~
+mixed_color.c:8:41: error: incompatible types when initializing type 'unsigned char' using type 'BareBox'
+    8 |         bare_row(.padding = 8, .color = t->card) { bare_text("In a card"); }
+      |                                         ^
+../../include/bare.h:1809:41: note: in definition of macro 'BARE__CONTAINER_'
+ 1809 |     for (int v = bare_open_(&(BareBox){ __VA_ARGS__ }, __FILE__, __LINE__); v; v = bare_close_())
+      |                                         ^~~~~~~~~~~
+../../include/bare.h:979:27: note: in expansion of macro 'BARE__CONTAINER'
+  979 | #define bare_row(...)     BARE__CONTAINER(.dir = BARE_ROW, __VA_ARGS__)
+      |                           ^~~~~~~~~~~~~~~
+mixed_color.c:8:9: note: in expansion of macro 'bare_row'
+    8 |         bare_row(.padding = 8, .color = t->card) { bare_text("In a card"); }
+      |         ^~~~~~~~
+mixed_color.c:9:34: error: incompatible types when initializing type 'unsigned char' using type 'BareTextStyle'
+    9 |         bare_row(.border_color = t->heading) { bare_text("In a border"); }
+      |                                  ^
+../../include/bare.h:1809:41: note: in definition of macro 'BARE__CONTAINER_'
+ 1809 |     for (int v = bare_open_(&(BareBox){ __VA_ARGS__ }, __FILE__, __LINE__); v; v = bare_close_())
+      |                                         ^~~~~~~~~~~
+../../include/bare.h:979:27: note: in expansion of macro 'BARE__CONTAINER'
+  979 | #define bare_row(...)     BARE__CONTAINER(.dir = BARE_ROW, __VA_ARGS__)
+      |                           ^~~~~~~~~~~~~~~
+mixed_color.c:9:9: note: in expansion of macro 'bare_row'
+    9 |         bare_row(.border_color = t->heading) { bare_text("In a border"); }
+      |         ^~~~~~~~

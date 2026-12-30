@@ -201,6 +201,63 @@ BareSpawnResult bare_spawn(const BareSpawn *s) {
     return r;
 }
 
+/* ---- the same command, once more (bare cc) ------------------------------------ */
+
+static volatile sig_atomic_t told, child_pid;
+
+/* A terminal tells both programs, but make tells only this one. */
+static void pass_on(int sig) {
+    int was = errno;
+    told = sig;
+    if (child_pid > 0) kill((pid_t)child_pid, sig);
+    errno = was;
+}
+
+int bare_run_rest(int from, char *const *argv, const char *output, bool *stopped) {
+    posix_spawn_file_actions_t files;
+    posix_spawnattr_t attr;
+    struct sigaction ours, before[STOPS], child;
+    sigset_t held, was;
+    pid_t pid = 0;
+    if (posix_spawn_file_actions_init(&files) || posix_spawnattr_init(&attr)) return 127;
+    if (output) {
+        posix_spawn_file_actions_addopen(&files, 0, "/dev/null", O_RDONLY, 0);
+        posix_spawn_file_actions_addopen(&files, 1, output, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0600);
+        posix_spawn_file_actions_adddup2(&files, 1, 2);
+    }
+    memset(&ours, 0, sizeof ours);
+    ours.sa_handler = pass_on;
+    sigemptyset(&ours.sa_mask);
+    told = 0, child_pid = 0;
+    keep_exit_codes(&child);
+    sigemptyset(&held);
+    for (int i = 0; i < STOPS; i++) sigaddset(&held, stops[i]);
+    sigprocmask(SIG_BLOCK, &held, &was);        /* one that comes before the child has its number would be lost */
+    for (int i = 0; i < STOPS; i++) {
+        sigaction(stops[i], NULL, &before[i]);
+        if (before[i].sa_handler != SIG_IGN) sigaction(stops[i], &ours, NULL);
+    }
+    posix_spawnattr_setsigmask(&attr, &was);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK);
+    int error = posix_spawnp(&pid, argv[from], &files, &attr, argv + from, environ), status = 0;
+    if (!error) child_pid = pid;
+    sigprocmask(SIG_SETMASK, &was, NULL);
+    pid_t got = -1;
+    if (!error) do got = waitpid(pid, &status, 0);
+    while (got < 0 && errno == EINTR);
+    child_pid = 0;
+    for (int i = 0; i < STOPS; i++) sigaction(stops[i], &before[i], NULL);
+    sigaction(SIGCHLD, &child, NULL);
+    posix_spawnattr_destroy(&attr);
+    posix_spawn_file_actions_destroy(&files);
+    if (error && !output) fprintf(stderr, "bare: can't start %s: %s\n", argv[from], strerror(error));
+    bool by_signal = got == pid && !error && WIFSIGNALED(status);
+    *stopped = told || by_signal;
+    /* So that ninja and make see the same end. Not with an output: its folder is still there, and the caller deletes it. */
+    if (!output && by_signal && told == WTERMSIG(status)) raise(told);
+    return error || got != pid ? 127 : by_signal ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
+}
+
 /* ---- files ------------------------------------------------------------------ */
 
 char **bare_arguments(int *argc, char **argv) { (void)argc; return argv; }

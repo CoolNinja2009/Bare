@@ -1,0 +1,2 @@
+hint     theme.c:6: BareTheme has no "warning": the theme has no such colour. Write .color = BARE_RGB(240, 170, 40). It has: background surface text muted accent border selection (colours: .color = bare_theme()->muted); panel card button primary row input (box styles: .style of a box or a button); title heading body caption (text styles: .style of bare_text)
+hint     theme.c:7: BareTheme has no "subtitle". The closest: .title

@@ -57,7 +57,11 @@ class Model(unittest.TestCase):
 
     def test_variadic_functions_are_left_out(self):
         self.assertNotIn("bare_textf_", {f.name for f in M.functions})
-        self.assertEqual(M.variadic, ["bare_textf_"])
+        self.assertEqual(M.variadic, ["bare_fmt", "bare_textf_"])
+
+    def test_format_attributes_are_not_code(self):
+        plain = parse(HEADER.replace("\nBARE__FORMAT(1, 2)\n", "\n").replace("\nBARE__FORMAT_TEXTF\n", "\n"))
+        self.assertEqual(plain, M)
 
     def test_callbacks(self):
         self.assertEqual([p.name for p in named(M.callbacks, "BareHighlighter").params],

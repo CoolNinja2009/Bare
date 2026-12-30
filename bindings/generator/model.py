@@ -87,7 +87,8 @@ def _split(header):
         m = re.match(r"\s*#\s*define\s+(\w+)(\()?(.*)", line)
         if m:
             macros[m[1]] = (bool(m[2]), m[3].strip())
-    return "\n".join(code), macros
+    # Bare's own words for those attributes: BARE__FORMAT(1, 2)
+    return re.sub(r"\bBARE__FORMAT\w*(?:\([^()]*\))?", "", "\n".join(code)), macros
 
 
 def _constants(macros):

@@ -1,0 +1,8 @@
+input.c
+input.c(7): error C2039: 'focused': is not a member of 'BareInput'
+../../include\bare.h(1088): note: see declaration of 'BareInput'
+input.c(8): error C2039: 'hint': is not a member of 'BareInput'
+../../include\bare.h(1088): note: see declaration of 'BareInput'
+input.c(8): warning C4047: 'initializing': 'BareId' differs in levels of indirection from 'char [5]'
+input.c(9): error C2039: 'click': is not a member of 'BareState'
+../../include\bare.h(956): note: see declaration of 'BareState'

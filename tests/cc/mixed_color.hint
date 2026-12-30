@@ -1,0 +1,3 @@
+hint     mixed_color.c:7: "title" is a text style, not a colour. Write .style = &bare_theme()->title
+hint     mixed_color.c:8: "card" is a style for a box, not a colour. Write .style = &t->card
+hint     mixed_color.c:9: "heading" is a text style, not a colour. The theme's colours: .border_color = bare_theme()->background (or surface text muted accent border selection)
